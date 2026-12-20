@@ -1588,7 +1588,7 @@ struct InMailFolderEditorSheet: View {
                             } label: {
                                 Circle()
                                     .fill(Color(inMailHex: hex) ?? .gray)
-                                    .frame(width: 28, height: 28)
+                                    .frame(width: 28, height: 28).frame(minWidth: 44, minHeight: 44).contentShape(Circle())
                                     .overlay {
                                         if colour == hex {
                                             Image(systemName: "checkmark")
@@ -1762,7 +1762,7 @@ struct InMailComposer: View {
                         }
                     } else {
                         field(title: "From") {
-                            Text("No Modula mailbox yet — you can still write to Modula users.")
+                            Text("No modula mailbox yet — you can still write to modula users.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                                 .accessibilityIdentifier("inmail.compose.from.unavailable")
@@ -1782,7 +1782,7 @@ struct InMailComposer: View {
                             .accessibilityIdentifier("inmail.compose.from.loading")
                     }
                 }
-                ModulaSegmentedControl("Send to", selection: $mail.draft.isExternal, segments: [(false, "Modula user"), (true, "Email address")])
+                ModulaSegmentedControl("Send to", selection: $mail.draft.isExternal, segments: [(false, "modula user"), (true, "Email address")])
                     .accessibilityIdentifier("inmail.compose.mode")
                 if mail.draft.isExternal {
                     field(title: "To") {

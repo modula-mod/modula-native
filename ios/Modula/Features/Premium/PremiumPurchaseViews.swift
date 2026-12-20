@@ -31,11 +31,11 @@ enum PremiumStoreKitError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .signedOut: "Sign in to Modula before purchasing."
+        case .signedOut: "Sign in to modula before purchasing."
         case .mappingUnavailable: "Apple Sandbox products are not configured for this QA environment."
         case .productUnavailable: "The selected product is not available from the App Store."
         case .unverified: "StoreKit could not verify this transaction on the device."
-        case .accountMismatch: "This transaction belongs to a different Modula account."
+        case .accountMismatch: "This transaction belongs to a different modula account."
         case .serverMismatch: "GreenField rejected the verified transaction details."
         }
     }
@@ -398,7 +398,7 @@ struct PremiumWelcomeView: View {
                 .frame(maxWidth: .infinity, minHeight: 44)
             PremiumDisclaimerText()
         }
-        .navigationTitle(store.plan.isPaid ? "You’re Premium" : "Modula Core")
+        .navigationTitle(store.plan.isPaid ? "You’re Premium" : "modula Core")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("premium.welcome")
     }

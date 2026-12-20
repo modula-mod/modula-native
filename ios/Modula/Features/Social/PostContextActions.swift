@@ -1137,7 +1137,7 @@ enum PostMenuExecutor {
             if caps.reactionsList || caps.reactionsSummary {
                 app.navigation.present(.postReactions(postID: post.id))
             } else {
-                app.navigation.flash("Post interactions are coming soon", symbol: "chart.bar")
+                app.navigation.flash("Post interactions aren’t available on this server yet", symbol: "chart.bar")
             }
         case "community-note":
             // P15: open the composer when the server supports it; otherwise the
@@ -1145,7 +1145,7 @@ enum PostMenuExecutor {
             if app.postActions.capabilities.communityNotesCreate {
                 app.navigation.presented = .communityNoteComposer(postID: post.id)
             } else {
-                app.navigation.flash("Community Notes are coming soon", symbol: "megaphone")
+                app.navigation.flash("Community Notes aren’t available on this server yet", symbol: "megaphone")
             }
         case "hide", "not-interested":
             // Find 164A: until the server honours feedback, either id

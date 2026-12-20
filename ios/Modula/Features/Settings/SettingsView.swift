@@ -480,7 +480,7 @@ struct SettingsView: View {
                         }, style: .settingsTile)
                         if PremiumFeatureFlags.premiumEnabled() {
                             SettingsDivider()
-                            ModulaListRow(title: "Modula Premium", symbol: "sun.horizon.fill", action: {
+                            ModulaListRow(title: "modula Premium", symbol: "sun.horizon.fill", action: {
                                 app.navigation.open(.settings(.premium(.root)))
                             }, style: .settingsTile, value: PremiumEntitlementStore.shared.plan.shortTitle)
                             .accessibilityIdentifier("settings.premium")
@@ -602,7 +602,7 @@ struct SettingsView: View {
                     }
 
                     #if DEBUG
-                    SettingsGroup(title: "Developer", subtitle: "Debug builds only. Tools for building Modula — never in the App Store build.") {
+                    SettingsGroup(title: "Developer", subtitle: "Debug builds only. Tools for building modula — never in the App Store build.") {
                         row("Developer", "hammer.fill", value: nil, .developer(.root))
                         SettingsDivider()
                         row("Labs", "flask.fill", value: nil, .labs(.root))
@@ -633,7 +633,7 @@ struct SettingsView: View {
                             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                             .disabled(app.auth.busy)
                             .accessibilityIdentifier("settings.sign-out")
-                            .confirmationDialog("Sign out of Modula?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                            .confirmationDialog("Sign out of modula?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                                 Button("Sign Out", role: .destructive) {
                                     Task { await app.performSignOut() }
                                 }
@@ -811,7 +811,7 @@ struct SettingsView: View {
     private var identityDisplayName: String {
         if let name = app.profile.ownProfile?.displayName, !name.isEmpty { return name }
         if let handle = app.auth.account?.primaryHandle, !handle.isEmpty { return handle }
-        return "Modula"
+        return "modula"
     }
 
     private var identityHandle: String? {
@@ -836,7 +836,7 @@ struct SettingsView: View {
     private var versionSummary: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
-        return "Modula \(version) (\(build))"
+        return "modula \(version) (\(build))"
     }
 
     private func searchItems(for query: String) -> [SettingsSearchItem] {
@@ -1323,7 +1323,7 @@ struct AppearancePreviewView: View {
                     Spacer()
                     ModulaBadge(title: "Live", symbol: "sparkles")
                 }
-                ModulaText(text: "Trying out a new look for my Modula. What do you think? 🎨", role: compact ? .body : .headline)
+                ModulaText(text: "Trying out a new look for my modula. What do you think? 🎨", role: compact ? .body : .headline)
                 // A realistic mini post, so accent / theme / density changes are visible live.
                 HStack(spacing: 18) {
                     Image(systemName: "heart.fill").foregroundStyle(.primary)
@@ -1893,7 +1893,7 @@ struct ComponentCatalogView: View {
                             onContinue: {},
                             onDelete: {}
                         )
-                        SharePreview(payload: .module(id: "digital.modula.vault-notes", name: "Vault Notes", publisher: "Modula"))
+                        SharePreview(payload: .module(id: "digital.modula.vault-notes", name: "Vault Notes", publisher: "modula"))
                         CollectionCard(collection: ModulaCollection(
                             id: "sample",
                             name: "Design inspiration",
@@ -1947,7 +1947,7 @@ private struct ProfileCatalogLabView: View {
                         if let url = app.profile.ownProfile?.avatarURL { avatarState("Live", url: url) }
                     }
                 }
-                lab("Cover states", note: "The fallback is intentional Modula artwork; unavailable remote media exposes retry instead of appearing absent.") {
+                lab("Cover states", note: "The fallback is intentional modula artwork; unavailable remote media exposes retry instead of appearing absent.") {
                     VStack(spacing: ModulaSpacing.sm) {
                         ProfileCover(coverURL: nil, coverColour: "#369CAA", safeAreaTop: 0)
                             .frame(height: 170).clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium))
@@ -2311,6 +2311,7 @@ struct CustomNavigationSettingsView: View {
                         .font(.footnote.weight(.bold))
                         .foregroundStyle(.primary)
                         .frame(width: 30, height: 30)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.borderless)
@@ -2348,7 +2349,7 @@ struct CustomNavigationSettingsView: View {
                 Image(systemName: "plus")
                     .font(.footnote.weight(.bold))
                     .foregroundStyle(full ? Color.secondary : Color.modulaOnPrimary)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 30, height: 30).frame(minWidth: 44, minHeight: 44).contentShape(Circle())
                     .background(full ? Color.clear : Color.modulaPrimaryFill, in: Circle())
                     .contentShape(Circle())
             }
@@ -2903,7 +2904,7 @@ struct FinanceDiscoverySheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Finance").font(.largeTitle.weight(.bold))
                     .accessibilityAddTraits(.isHeader)
-                Text("What you earned on Modula, what is still pending, and your own bookkeeping beside it — invoices, expenses and receipts. Finance, not a bank: Modula holds no client money, and money only counts when the server confirms it.")
+                Text("What you earned on modula, what is still pending, and your own bookkeeping beside it — invoices, expenses and receipts. Finance, not a bank: modula holds no client money, and money only counts when the server confirms it.")
                     .foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 10) {
                     Label("Overview — creator earnings, in and out, invoices due", systemImage: "chart.bar")
@@ -2922,7 +2923,7 @@ struct FinanceDiscoverySheet: View {
                         .buttonStyle(.modulaPrimary)
                         .accessibilityIdentifier("settings.finance.open")
                 } else if published {
-                    Text("Finance is in Product Hub. Installing there shows its permissions first — seeing your Modula earnings, and keeping your invoices and expenses.")
+                    Text("Finance is in Product Hub. Installing there shows its permissions first — seeing your modula earnings, and keeping your invoices and expenses.")
                         .foregroundStyle(.secondary)
                     Button("View in Product Hub") {
                         go(.productHub(.module(FinanceBridge.moduleID, .overview)))

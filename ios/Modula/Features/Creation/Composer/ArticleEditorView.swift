@@ -586,7 +586,7 @@ struct ArticleEditorView: View {
             Image(systemName: systemImage)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(destructive ? Color.red : Color.primary)
-                .frame(width: 30, height: 30)
+                .frame(width: 30, height: 30).frame(minWidth: 44, minHeight: 44).contentShape(Circle())
                 .background(Color.primary.opacity(0.05), in: Circle())
                 .contentShape(Circle())
         }

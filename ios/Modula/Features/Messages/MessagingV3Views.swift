@@ -429,7 +429,7 @@ struct MessageVoicePlayer: View {
                         .font(.caption2.weight(.bold).monospacedDigit())
                         .foregroundStyle(accent)
                         .padding(.horizontal, 6)
-                        .frame(minWidth: 34, minHeight: 22)
+                        .frame(minWidth: 44, minHeight: 44)
                         .background(Capsule().fill(accent.opacity(0.14)))
                         .fixedSize()
                 }

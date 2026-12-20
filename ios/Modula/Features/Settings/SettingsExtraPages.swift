@@ -39,8 +39,8 @@ struct HelpSettingsHost: View {
                 SettingsGroup(title: "Tips", subtitle: "Occasional hints in context, at most one a day. They stop once you have done the thing they describe.") {
                     VStack(spacing: 0) {
                         ModulaListRow(title: "Replay tips", subtitle: tipsReplayRequested
-                                ? "Tips will start again next time you open Modula"
-                                : "Show Modula’s hints again from the beginning", symbol: "lightbulb", action: {
+                                ? "Tips will start again next time you open modula"
+                                : "Show modula’s hints again from the beginning", symbol: "lightbulb", action: {
                             // TipKit can only wipe its datastore before it
                             // configures, so this takes effect next launch
                             // and says so (ModulaTips).
@@ -50,7 +50,7 @@ struct HelpSettingsHost: View {
                         .accessibilityIdentifier("settings.help.replayTips")
                     }
                 }
-                SettingsAPIFootnote(text: "Support requests and status come straight from Modula’s servers.")
+                SettingsAPIFootnote(text: "Support requests and status come straight from modula’s servers.")
             }
             .navigationTitle("Help")
             .navigationBarTitleDisplayMode(.inline)
@@ -212,7 +212,7 @@ struct FocusSettingsHost: View {
         switch route {
         case .root:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Focus", subtitle: "How Modula behaves when iOS Focus is on.", symbol: "moon.stars", showsTitle: false)
+                SettingsHeroBanner(title: "Focus", subtitle: "How modula behaves when iOS Focus is on.", symbol: "moon.stars", showsTitle: false)
                 FocusAdaptationGraphic(dimActivity: dimActivity, hideBadges: hideBadges, allowMentions: allowMentions)
                 SettingsToggleCard {
                     Toggle("Hide tab badges during Focus", isOn: $hideBadges)
@@ -222,7 +222,7 @@ struct FocusSettingsHost: View {
                     Toggle("Still allow @mentions", isOn: $allowMentions)
                         .settingsAnchor("focus.mentions")
                 }
-                SettingsAPIFootnote(text: "To use these, add the Modula filter to a Focus: iOS Settings → Focus → choose a Focus → Add Filter → Modula. While that Focus is on, the Activity and Chats tab badges and the Activity list follow these choices. Nothing is hidden inside Chats or Activity themselves.")
+                SettingsAPIFootnote(text: "To use these, add the modula filter to a Focus: iOS Settings → Focus → choose a Focus → Add Filter → modula. While that Focus is on, the Activity and Chats tab badges and the Activity list follow these choices. Nothing is hidden inside Chats or Activity themselves.")
             }
             .navigationTitle("Focus")
             .navigationBarTitleDisplayMode(.inline)
@@ -321,11 +321,11 @@ struct QRCodeSettingsHost: View {
         switch route {
         case .root:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Modula Code", subtitle: "Your identity code and scanner.", symbol: "qrcode", showsTitle: false)
+                SettingsHeroBanner(title: "modula Code", subtitle: "Your identity code and scanner.", symbol: "qrcode", showsTitle: false)
                 preview
                 SettingsGroup(title: "Actions") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "Show My Modula Code", subtitle: "Share, save or copy your identity code", symbol: "qrcode", action: {
+                        ModulaListRow(title: "Show My modula Code", subtitle: "Share, save or copy your identity code", symbol: "qrcode", action: {
                             presentedMode = .myCode
                         }, style: .settingsTile)
                         SettingsDivider()
@@ -336,7 +336,7 @@ struct QRCodeSettingsHost: View {
                 }
                 SettingsAPIFootnote(text: "Your code only contains your public identity link.")
             }
-            .navigationTitle("Modula Code")
+            .navigationTitle("modula Code")
             .navigationBarTitleDisplayMode(.inline)
             .fullScreenCover(item: $presentedMode) { mode in
                 SettingsQRModal(initialMode: mode) { presentedMode = nil }
@@ -375,7 +375,7 @@ struct QRCodeSettingsHost: View {
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
         .padding(.vertical, ModulaSpacing.xs)
-        .accessibilityLabel("Open my Modula Code")
+        .accessibilityLabel("Open my modula Code")
     }
 }
 
@@ -444,7 +444,7 @@ struct TimeUnitsSettingsHost: View {
                     }
                   }
                 }
-                SettingsAPIFootnote(text: "Applies to timestamps across Modula (feed, comments, chats, Activity, drafts) and is shared with modules for distances and temperatures. Doesn’t change your iOS region settings.")
+                SettingsAPIFootnote(text: "Applies to timestamps across modula (feed, comments, chats, Activity, drafts) and is shared with modules for distances and temperatures. Doesn’t change your iOS region settings.")
             }
             .navigationTitle("Time & Units")
             .navigationBarTitleDisplayMode(.inline)
@@ -463,7 +463,7 @@ struct KeyboardSettingsHost: View {
         switch route {
         case .root:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Keyboard", subtitle: "Typing shortcuts inside Modula.", symbol: "keyboard", showsTitle: false)
+                SettingsHeroBanner(title: "Keyboard", subtitle: "Typing shortcuts inside modula.", symbol: "keyboard", showsTitle: false)
                 SettingsSceneGraphic(style: .pulse)
                 SettingsToggleCard {
                     Toggle("Autocorrect in composers", isOn: $periodShortcut)

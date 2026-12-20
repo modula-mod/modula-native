@@ -1482,7 +1482,7 @@ struct ConversationListView: View {
                 Label("Quick Reactions", systemImage: "face.smiling")
             }
             Button { showsModulaNumber = true } label: {
-                Label("Modula Number", systemImage: "circle.grid.3x3")
+                Label("modula Number", systemImage: "circle.grid.3x3")
             }
             Button {
                 if let hub { hub.showHome(.voice) } else { app.navigation.push(.messages(.calls)) }
@@ -1730,7 +1730,7 @@ struct ConversationListView: View {
     private func hideSelected(ids: [ConversationID]? = nil) async {
         let targets = ids ?? Array(selectedIDs)
         guard MessagePrivacyAuth.isAvailable else {
-            hideNotice = "Turn on a device passcode or Face ID in iOS Settings first. Hidden chats are locked with that, not a new Modula password."
+            hideNotice = "Turn on a device passcode or Face ID in iOS Settings first. Hidden chats are locked with that, not a new modula password."
             return
         }
         let ok = await MessagePrivacyAuth.confirm(reason: "Hide these chats")
@@ -2394,7 +2394,7 @@ struct ConversationView: View {
                 // Design section 10.2 preview: exactly what will be
                 // sent, in plain language, before anything leaves the
                 // device. Only the reported message is disclosed.
-                Text("Encryption is turned on for this chat, so this message travelled as ciphertext. Reporting shares the message you selected — \u{201C}\(disclosureReportFor?.body.text ?? "")\u{201D} — with Modula's safety team, exactly as it appears on your phone. Nothing else from this chat is sent.")
+                Text("Encryption is turned on for this chat, so this message travelled as ciphertext. Reporting shares the message you selected — \u{201C}\(disclosureReportFor?.body.text ?? "")\u{201D} — with modula's safety team, exactly as it appears on your phone. Nothing else from this chat is sent.")
             }
             // Composer floats over the thread so messages scroll under its glass.
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -7271,7 +7271,7 @@ struct DirectMessageView: View {
                         app.navigation.push(.profile(handle, .overview))
                         HapticEngine.shared.play(.navigation)
                     } label: {
-                        Label("View profile", systemImage: "person.crop.circle")
+                        Label("View identity", systemImage: "person.crop.circle")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
                     }

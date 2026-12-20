@@ -44,7 +44,7 @@ struct PremiumDashboardView: View {
                 TelegramSettingsCard {
                     let included = PremiumFeature.allCases.filter { store.plan.includes($0.minimumPlan) }
                     if included.isEmpty {
-                        Text("Core already includes today’s Modula. Premium only adds.")
+                        Text("Core already includes today’s modula. Premium only adds.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .padding(ModulaSpacing.md)
@@ -92,7 +92,7 @@ struct PremiumDashboardView: View {
 
     private var statusLine: String {
         if store.isPreviewing { return "Previewing \(store.plan.title) on this device. This is not a purchase." }
-        return store.plan.isPaid ? "Server-verified membership." : "You’re on Modula Core — free."
+        return store.plan.isPaid ? "Server-verified membership." : "You’re on modula Core — free."
     }
 
     private func catalogueLine(_ feature: PremiumFeature) -> String {
@@ -526,7 +526,7 @@ struct PremiumVisitorsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Identity visitors").font(.headline)
                 Text("Coming soon").font(.title2.weight(.semibold))
-                Text("Identity views aren’t shown. Modula doesn’t estimate them.")
+                Text("Identity views aren’t shown. modula doesn’t estimate them.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }

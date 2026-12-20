@@ -99,7 +99,7 @@ struct CommandCenterView: View {
                 commands: [
                     ModulaCommand(
                         id: CommandID(rawValue: "search.fallback"),
-                        title: "Search Modula for “\(trimmed)”",
+                        title: "Search modula for “\(trimmed)”",
                         icon: .init("magnifyingglass"),
                         category: .search,
                         action: .searchStart(query: trimmed),
@@ -611,7 +611,7 @@ struct CommandCenterView: View {
     private func hitRow<Icon: View>(icon: Icon, title: String, subtitle: String?, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                icon.frame(width: 32, height: 32)
+                icon.frame(width: 32, height: 32).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.body.weight(.medium)).lineLimit(2)
                     if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
@@ -722,7 +722,7 @@ struct CommandRow: View {
             HStack(spacing: 12) {
                 Image(systemName: command.icon.systemName)
                     .font(.body.weight(.semibold))
-                    .frame(width: 28, height: 28)
+                    .frame(width: 28, height: 28).frame(minWidth: 44, minHeight: 44).contentShape(Circle())
                     .foregroundStyle(.primary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(command.title)

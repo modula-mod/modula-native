@@ -3429,11 +3429,7 @@ enum StoryLayoutSharePolicy {
 }
 
 enum StoryMusicCatalog {
-    static let tracks: [(title: String, artist: String)] = [
-        ("Midnight Drive", "Modula FM"), ("Soft Focus", "Studio Waves"), ("Neon Pulse", "City Lights"),
-        ("Golden Hour", "Sunroom"), ("Low Battery", "Lo-Fi Lab"), ("Afterglow", "Night Bus"),
-        ("Paper Planes", "Loft Tapes"), ("Slow Motion", "Velvet Room"),
-    ]
+    static let tracks: [(title: String, artist: String)] = []
 }
 
 /// Speed: picked photos are decoded straight to the editor's working size with ImageIO, off the
@@ -4897,6 +4893,7 @@ struct StoryCreateView: View {
                 ), supportsOpacity: false)
                 .labelsHidden()
                 .frame(width: 30, height: 30)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 .accessibilityLabel("Custom colour or eyedropper")
                 ForEach(Self.palette, id: \.self) { hex in
                     Button {
@@ -5091,6 +5088,19 @@ struct StoryCreateView: View {
                 .padding(.vertical, 8)
                 .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
+            if StoryMusicCatalog.tracks.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "music.note")
+                        .font(.subheadline.weight(.semibold))
+                    Text("No tracks available yet — music library isn’t connected yet.")
+                        .font(.caption)
+                }
+                .foregroundStyle(.white.opacity(0.75))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 16)
+            } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(StoryMusicCatalog.tracks, id: \.title) { track in
@@ -5120,6 +5130,7 @@ struct StoryCreateView: View {
                 .padding(.horizontal, 16)
             }
             .modulaHorizontalRail()
+            }
         }
     }
 

@@ -757,7 +757,7 @@ struct ReelPageView: View {
                             } else {
                                 app.navigation.presented = .universalShare(.content(.init(
                                     kind: .reel, title: "Reel", url: ModulaShareLink.reel(reel.id),
-                                    access: .unavailable("Modula could not check who can see this reel, so no link was made."))))
+                                    access: .unavailable("modula could not check who can see this reel, so no link was made."))))
                             }
                         },
                         onReactionsRequested: { frame in

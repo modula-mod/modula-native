@@ -246,7 +246,7 @@ struct PrivacySecurityHost: View {
                 apiNote: SettingsRegistry.destination(for: .privacy(.glassPrivacy))?.unavailableReason
                     ?? "Protected Chat / Vault Chat are not cryptographically complete.",
                 alternatives: [
-                    ("App Lock", "Hide Modula behind Face ID or a passcode", "lock.fill", .privacy(.appLock))
+                    ("App Lock", "Hide modula behind Face ID or a passcode", "lock.fill", .privacy(.appLock))
                 ]
             )
         case .blocked:
@@ -264,7 +264,7 @@ struct AppLockSettingsView: View {
     var body: some View {
         let lock = app.appLock
         SettingsScrollCanvas {
-            SettingsGroup(title: "", subtitle: "App Lock protects the already signed-in Modula app on this device. It does not replace account login.") {
+            SettingsGroup(title: "", subtitle: "App Lock protects the already signed-in modula app on this device. It does not replace account login.") {
                 SettingsToggleCard {
                     Toggle("Enable App Lock", isOn: Binding(
                         get: { lock.enabled },
@@ -281,7 +281,7 @@ struct AppLockSettingsView: View {
             
                 }
             }
-            SettingsGroup(title: "Require lock", subtitle: "How soon Modula asks again after you leave it.") {
+            SettingsGroup(title: "Require lock", subtitle: "How soon modula asks again after you leave it.") {
                 SettingsToggleCard {
                     ForEach(AppLockInterval.allCases, id: \.self) { interval in
                         Button {
@@ -379,7 +379,7 @@ struct BiometricsSettingsView: View {
                                     set: { app.appLock.setBiometricsEnabled($0) }
                                 ))
                                 .disabled(!availability.isUsable)
-                                Text("Biometric unlock falls back to your Modula passcode. Failed biometric attempts never open Home.")
+                                Text("Biometric unlock falls back to your modula passcode. Failed biometric attempts never open Home.")
                                     .foregroundStyle(.secondary)
                 }
             }
@@ -513,7 +513,7 @@ struct ModuleSettingsHost: View {
                         }, style: .settingsTile)
                     }
                 }
-                Text("Your version stays yours. Modula offers updates here; it never upgrades a module behind your back, and you can always go back to a version you liked from the product page.")
+                Text("Your version stays yours. modula offers updates here; it never upgrades a module behind your back, and you can always go back to a version you liked from the product page.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .modulaSoftScrollEdge()
@@ -675,8 +675,8 @@ private struct ModuleInstalledList: View {
                     }
                 }
                 if !included.isEmpty {
-                    SettingsGroup(title: "Included with Modula",
-                                  subtitle: "Ships inside Modula. Not installed by you, and not counted above.") {
+                    SettingsGroup(title: "Included with modula",
+                                  subtitle: "Ships inside modula. Not installed by you, and not counted above.") {
                         ForEach(included) { product in
                             ModuleLibraryRow(product: product, line: includedLine(product)) {
                                 app.navigation.open(.settings(.modules(.module(product.id, .general))))
@@ -810,8 +810,8 @@ private struct ModulePermissionsOverview: View {
                     }
                 }
                 if !included.isEmpty {
-                    SettingsGroup(title: "Included with Modula",
-                                  subtitle: "Declared access for code that ships inside Modula. Declared is not granted.") {
+                    SettingsGroup(title: "Included with modula",
+                                  subtitle: "Declared access for code that ships inside modula. Declared is not granted.") {
                         ForEach(included) { product in
                             ModuleLibraryRow(product: product, line: "Included · declared access") {
                                 app.navigation.open(.settings(.modules(.module(product.id, .permissions))))
@@ -914,7 +914,7 @@ private struct ModulePermissionsDetail: View {
                     .padding(.top, ModulaSpacing.xs)
                 }
                 .font(.subheadline)
-                Text("There is no switch here because Modula cannot yet revoke one permission on its own. Removing the product from its page ends all of it.")
+                Text("There is no switch here because modula cannot yet revoke one permission on its own. Removing the product from its page ends all of it.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -929,7 +929,7 @@ private struct ModulePermissionsDetail: View {
             installed: installed, declared: declared.map(\.permission),
             verifiedGrants: grants, failed: grantsFailed) {
         case .notInstalled:
-            return "Included with Modula, or not installed for this identity. This is what it declares — a declaration grants nothing."
+            return "Included with modula, or not installed for this identity. This is what it declares — a declaration grants nothing."
         case .checking:
             return "Checking which permissions are granted…"
         case .unverified:
@@ -1003,7 +1003,7 @@ private struct InstalledModuleSettings: View {
                                     yourVersion: yourVersion, latestVersion: product.latestVersion,
                                     updateOffered: ProductHubCatalogue.hasUpdate(
                                         product, installations: app.catalogue.installations))
-                                 : "Included with Modula · not installed for this identity")
+                                 : "Included with modula · not installed for this identity")
                                 .font(.subheadline).foregroundStyle(.secondary)
                             if !product.publisherName.isEmpty {
                                 Text(product.publisherName).font(.subheadline).foregroundStyle(.secondary)
@@ -1361,7 +1361,7 @@ private struct PackageStorageDownloadsView: View {
             if let usage {
                 SettingsGroup(title: "Usage") {
                     VStack(spacing: 0) {
-                        LabeledContent("Modula Core", value: bytes(usage.coreBytes))
+                        LabeledContent("modula Core", value: bytes(usage.coreBytes))
                         SettingsDivider()
                         LabeledContent("Modules", value: bytes(usage.moduleBytes))
                         SettingsDivider()
@@ -1500,7 +1500,7 @@ struct AccessibilitySettingsHost: View {
         SettingsScrollCanvas {
             switch route {
             case .root, .text:
-                SettingsGroup(title: "Text", subtitle: "Modula follows the text size and Bold Text you set in iOS. Modula Text Size adds a small extra scale on top and never overrides Dynamic Type.") {
+                SettingsGroup(title: "Text", subtitle: "modula follows the text size and Bold Text you set in iOS. modula Text Size adds a small extra scale on top and never overrides Dynamic Type.") {
     SettingsToggleCard {
         AccessibilityPreviewGraphic(
             sample: "modula text follows the system size you choose.",
@@ -1510,7 +1510,7 @@ struct AccessibilitySettingsHost: View {
         LabeledContent("Bold Text", value: legibilityWeight == .bold ? "On" : "Off")
         if route == .root {
             Button { app.navigation.open(.settings(.appearance(.textSize))) } label: {
-                Label("Modula Text Size", systemImage: "textformat.size")
+                Label("modula Text Size", systemImage: "textformat.size")
             }
             .foregroundStyle(.primary)
         }
@@ -1547,7 +1547,7 @@ struct AccessibilitySettingsHost: View {
             Label("Remind me about media descriptions", systemImage: "text.below.photo")
         }
         .accessibilityIdentifier("settings.accessibility.mediaDescriptionReminder")
-        Text("Before posting a photo or video with no description, Modula asks once. This choice stays on this iPhone.")
+        Text("Before posting a photo or video with no description, modula asks once. This choice stays on this iPhone.")
             .font(.footnote).foregroundStyle(.secondary)
                     
     }
@@ -1555,9 +1555,9 @@ struct AccessibilitySettingsHost: View {
                     // M04: openSettingsURLString is Modula’s own page in iOS Settings, and iOS
                     // offers no public link to Accessibility. Name the destination honestly and
                     // give the manual path; never a private or undocumented settings URL.
-                    SettingsGroup(title: "", subtitle: "These are iOS settings, so changing them affects every app on your iPhone. iOS gives Modula no direct link to Accessibility, so open Settings and choose Accessibility. This button only opens Modula’s own page in iOS Settings; go back to the main Settings list from there.") {
+                    SettingsGroup(title: "", subtitle: "These are iOS settings, so changing them affects every app on your iPhone. iOS gives modula no direct link to Accessibility, so open Settings and choose Accessibility. This button only opens modula’s own page in iOS Settings; go back to the main Settings list from there.") {
     SettingsToggleCard {
-        Button("Open Modula in iOS Settings") {
+        Button("Open modula in iOS Settings") {
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         }
         .accessibilityIdentifier("settings.accessibility.openModulaInIOSSettings")
@@ -1572,18 +1572,18 @@ struct AccessibilitySettingsHost: View {
         LabeledContent("Reduce Transparency", value: reduceTransparency ? "On" : "Off")
     }
 }
-                SettingsGroup(title: "In Modula") {
+                SettingsGroup(title: "In modula") {
                     ModulaListRow(title: "Contrast & Transparency", subtitle: "Stronger contrast and calmer glass", symbol: "circle.lefthalf.filled", action: {
                         app.navigation.open(.settings(.appearance(.contrastTransparency)))
                     }, style: .settingsTile)
                 }
             case .motion:
-                SettingsGroup(title: "What iOS is set to", subtitle: "Modula never overrides Reduce Motion. Motion personality only applies when the system allows motion; otherwise animations become simple fades.") {
+                SettingsGroup(title: "What iOS is set to", subtitle: "modula never overrides Reduce Motion. Motion personality only applies when the system allows motion; otherwise animations become simple fades.") {
     SettingsToggleCard {
         LabeledContent("Reduce Motion", value: reduceMotion ? "On" : "Off")
     }
 }
-                SettingsGroup(title: "In Modula") {
+                SettingsGroup(title: "In modula") {
                     ModulaListRow(title: "Motion", subtitle: "Personality and effects, when iOS allows motion", symbol: "figure.walk.motion", action: {
                         app.navigation.open(.settings(.appearance(.motion)))
                     }, style: .settingsTile)
@@ -1671,7 +1671,7 @@ struct UpdateSettingsHost: View {
                             .font(.subheadline).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     case .versionLock:
-                        Text("Keeping a version applies to modules, not to the Modula app itself.")
+                        Text("Keeping a version applies to modules, not to the modula app itself.")
                             .font(.subheadline).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1877,7 +1877,7 @@ struct AboutSettingsHost: View {
     SettingsToggleCard {
         LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
         LabeledContent("Build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
-        LabeledContent("Name", value: "Modula")
+        LabeledContent("Name", value: "modula")
                 
     }
 }
@@ -1889,19 +1889,19 @@ struct AboutSettingsHost: View {
                         }
                     }
                     AboutPerformanceSection()
-                    SettingsGroup(title: "Legal", subtitle: "The Privacy Policy explains what Modula stores and why; the Terms explain the rules for using it. Both open inside the app.") {
+                    SettingsGroup(title: "Legal", subtitle: "The Privacy Policy explains what modula stores and why; the Terms explain the rules for using it. Both open inside the app.") {
     VStack(spacing: 0) {
-        ModulaListRow(title: "Privacy Policy", subtitle: "What Modula stores, and why", symbol: "hand.raised", action: { app.navigation.open(.settings(.about(.privacy))) }, style: .settingsTile)
+        ModulaListRow(title: "Privacy Policy", subtitle: "What modula stores, and why", symbol: "hand.raised", action: { app.navigation.open(.settings(.about(.privacy))) }, style: .settingsTile)
         SettingsDivider()
-        ModulaListRow(title: "Terms of Service", subtitle: "The rules for using Modula", symbol: "doc.text", action: { app.navigation.open(.settings(.about(.terms))) }, style: .settingsTile)
+        ModulaListRow(title: "Terms of Service", subtitle: "The rules for using modula", symbol: "doc.text", action: { app.navigation.open(.settings(.about(.terms))) }, style: .settingsTile)
         SettingsDivider()
-        ModulaListRow(title: "Open-source licences", subtitle: "Components Modula is built with", symbol: "doc.plaintext", action: { app.navigation.open(.settings(.about(.licenses))) }, style: .settingsTile)
+        ModulaListRow(title: "Open-source licences", subtitle: "Components modula is built with", symbol: "doc.plaintext", action: { app.navigation.open(.settings(.about(.licenses))) }, style: .settingsTile)
     }
 }
                     .foregroundStyle(.primary)
-                    SettingsGroup(title: "Service", subtitle: "Status shows live health from Modula’s servers, so you can tell whether a problem is on our side.") {
+                    SettingsGroup(title: "Service", subtitle: "Status shows live health from modula’s servers, so you can tell whether a problem is on our side.") {
     VStack(spacing: 0) {
-        ModulaListRow(title: "Service Status", subtitle: "Live health from Modula’s servers", symbol: "waveform.path.ecg", action: { app.navigation.open(.settings(.help(.status))) }, style: .settingsTile)
+        ModulaListRow(title: "Service Status", subtitle: "Live health from modula’s servers", symbol: "waveform.path.ecg", action: { app.navigation.open(.settings(.help(.status))) }, style: .settingsTile)
         SettingsDivider()
         ModulaListRow(title: "What’s New", subtitle: "What changed, honestly", symbol: "sparkles", action: { app.navigation.open(.settings(.whatsNew(.root))) }, style: .settingsTile)
         SettingsDivider()
@@ -2015,14 +2015,14 @@ struct ModulaStorageOverview: View {
                     }
                     VStack(spacing: 2) {
                         Text(fmt(u.totalBytes)).font(.title3.bold().monospacedDigit()).minimumScaleFactor(0.6).lineLimit(1)
-                        Text("used by Modula").font(.caption2).foregroundStyle(.secondary)
+                        Text("used by modula").font(.caption2).foregroundStyle(.secondary)
                     }
                     .padding(18)
                 }
                 .frame(width: 140, height: 140)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.9), value: appeared)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Modula uses \(fmt(u.totalBytes)) on this device")
+                .accessibilityLabel("modula uses \(fmt(u.totalBytes)) on this device")
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(parts) { slice in
                         HStack(spacing: 8) {
@@ -2058,7 +2058,7 @@ struct ModulaStorageOverview: View {
             HStack(spacing: 12) {
                 Image("SceneStorageCloud").resizable().scaledToFit().frame(width: 72).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("MODULA PREMIUM").font(.caption2.weight(.bold)).foregroundStyle(app.appearance.liveAccent)
+                    Text("modula PREMIUM").font(.caption2.weight(.bold)).foregroundStyle(app.appearance.liveAccent)
                     Text("Premium, honestly labelled.").font(.headline)
                     Text("What is live today and what is only planned — no storage is added here.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -2155,7 +2155,7 @@ private struct AboutPerformanceSection: View {
                 let version = info?["CFBundleShortVersionString"] as? String ?? "?"
                 let build = info?["CFBundleVersion"] as? String ?? "?"
                 let device = UIDevice.current
-                UIPasteboard.general.string = "Modula \(version) (\(build)) · \(device.systemName) \(device.systemVersion)"
+                UIPasteboard.general.string = "modula \(version) (\(build)) · \(device.systemName) \(device.systemVersion)"
                 HapticEngine.shared.play(.confirmation)
             } label: {
                 Label("Copy version info", systemImage: "doc.on.doc")
@@ -2423,13 +2423,13 @@ enum DeviceSettingsBackup {
         var userMessage: String {
             switch self {
             case .unsupportedVersion(let version) where version < DeviceSettingsBackup.currentVersion:
-                return "That file was made by an older Modula and isn’t restored — older exports could contain private activity. Export again from the other phone."
+                return "That file was made by an older modula and isn’t restored — older exports could contain private activity. Export again from the other phone."
             case .unsupportedVersion:
-                return "That file was made by a newer Modula than this one. Update Modula here, then restore it."
+                return "That file was made by a newer modula than this one. Update modula here, then restore it."
             case .nothingToExport:
                 return "There are no stored device preferences to export yet — change a setting first."
             case .tooLarge, .malformed, .unknownKey, .invalidValue:
-                return "That file isn’t a valid Modula Settings export. Nothing was changed."
+                return "That file isn’t a valid modula Settings export. Nothing was changed."
             case .applyFailed:
                 return "The restore didn’t take, so your settings were put back as they were."
             }
@@ -2688,7 +2688,7 @@ struct DeviceSettingsBackupGroup: View {
                 withAnimation(motionPolicy.animation(.snappy)) { status = error.userMessage }
             } catch {
                 HapticEngine.shared.play(.failure)
-                withAnimation(motionPolicy.animation(.snappy)) { status = "That file isn’t a valid Modula Settings export. Nothing was changed." }
+                withAnimation(motionPolicy.animation(.snappy)) { status = "That file isn’t a valid modula Settings export. Nothing was changed." }
             }
         }
         .sheet(item: $pendingPlan) { plan in
@@ -2851,7 +2851,7 @@ struct ModuleExtensionsView: View {
         case "disabled", "installedDisabled":
             return "Its module is off, so this tab stays hidden until the module is on."
         case nil:
-            return "Modula couldn’t confirm its module is on, so this tab stays hidden."
+            return "modula couldn’t confirm its module is on, so this tab stays hidden."
         default:
             return "Its module isn’t on, so this tab stays hidden."
         }

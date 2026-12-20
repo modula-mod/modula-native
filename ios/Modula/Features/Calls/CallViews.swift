@@ -2183,8 +2183,8 @@ struct CallsMyCard: View {
     private var link: URL? { handle.isEmpty ? nil : ModulaShareLink.profile(handle) }
     private var numberText: String {
         let store = ModulaNumberStore.shared
-        guard store.enabled else { return "Modula Number off" }
-        return "Modula Number " + ModulaNumberStore.grouped(store.number)
+        guard store.enabled else { return "modula Number off" }
+        return "modula Number " + ModulaNumberStore.grouped(store.number)
     }
 
     var body: some View {
@@ -2202,7 +2202,7 @@ struct CallsMyCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("My card, \(name). \(numberText)")
-            .accessibilityHint("Opens your Modula Number")
+            .accessibilityHint("Opens your modula Number")
             Button { showsQR = true } label: {
                 Image(systemName: "qrcode").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                     .frame(width: 36, height: 36).modulaGlass(in: Circle(), interactive: true)
@@ -2313,7 +2313,7 @@ struct CallsMyCardQRSheet: View {
         let card = VStack(spacing: 14) {
             qrCard
             Text(name).font(.title3.bold()).foregroundStyle(.black)
-            Text("@\(handle) on Modula").font(.subheadline).foregroundStyle(.black.opacity(0.6))
+            Text("@\(handle) on modula").font(.subheadline).foregroundStyle(.black.opacity(0.6))
         }
         .padding(28)
         .background(Color.white)
@@ -2592,7 +2592,7 @@ struct CallsDeviceContactsSheet: View {
                 switch phase {
                 case .intro:
                     Section {
-                        Text("Modula checks your iPhone Contacts on this device to spot people you already know here. Nothing is uploaded.")
+                        Text("modula checks your iPhone Contacts on this device to spot people you already know here. Nothing is uploaded.")
                             .fixedSize(horizontal: false, vertical: true)
                         Button("Continue") { Task { await load() } }
                             .font(.body.weight(.semibold)).foregroundStyle(.primary)
@@ -2603,7 +2603,7 @@ struct CallsDeviceContactsSheet: View {
                     Text("Contacts access is off. Turn it on in Settings › Privacy & Security › Contacts.")
                         .fixedSize(horizontal: false, vertical: true)
                 case .done:
-                    Section("On Modula") {
+                    Section("On modula") {
                         if onModula.isEmpty { Text("No matches yet.").foregroundStyle(.secondary) }
                         ForEach(onModula) { contact in CallsPersonRow(contact: contact) }
                     }
@@ -2613,7 +2613,7 @@ struct CallsDeviceContactsSheet: View {
                                 Text(name).fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 8)
                                 Button {
-                                    shareItem = ShareSheetItem(.link(url: Self.invite, title: "Join me on Modula"))
+                                    shareItem = ShareSheetItem(.link(url: Self.invite, title: "Join me on modula"))
                                 } label: {
                                     Text("Invite").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                                 }
@@ -2980,7 +2980,7 @@ struct CallsKeypad: View {
 
     private var hint: String {
         if entry.isEmpty { return "Call ID, or tap @ for a handle" }
-        return caps.callIDs ? "Modula call ID" : "Call IDs are coming soon"
+        return caps.callIDs ? "modula call ID" : "Call IDs are coming soon"
     }
 
     /// Phone's suggestion row: best match (+ "N more"), or recent dials while empty.
@@ -3324,7 +3324,7 @@ struct CallIDSettingsRow: View {
             HStack(spacing: 12) {
                 Image(systemName: "number").font(.body.weight(.semibold)).frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Modula call ID").font(.headline)
+                    Text("modula call ID").font(.headline)
                     Text(subtitle)
                         .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -3361,7 +3361,7 @@ struct CallIDClaimSheet: View {
         let caps = app.calls.capabilities
         NavigationStack {
             VStack(alignment: .leading, spacing: 16) {
-                Text("A short number people can type on the Modula keypad to call you. It's an app ID, not a phone number, and it never reaches the phone network.")
+                Text("A short number people can type on the modula keypad to call you. It's an app ID, not a phone number, and it never reaches the phone network.")
                     .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if let current = app.calls.myCallID {
                     HStack {
@@ -3418,7 +3418,7 @@ struct CallIDClaimSheet: View {
                 Spacer()
             }
             .padding(ModulaLayout.contentInset)
-            .navigationTitle("Modula Call ID")
+            .navigationTitle("modula Call ID")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
         }
@@ -3444,7 +3444,7 @@ struct ConnectPhoneNumbersRow: View {
                 ModulaConnectMark(size: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Phone Numbers").font(.headline)
-                    Text("Modula Connect · Preview").font(.footnote).foregroundStyle(.secondary)
+                    Text("modula Connect · Preview").font(.footnote).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
@@ -3468,8 +3468,8 @@ struct ConnectDockTile: View {
             HStack(spacing: ModulaSpacing.sm) {
                 ModulaConnectMark(size: 32)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Modula Connect").font(.body).foregroundStyle(.primary)
-                    Text("Get your Modula Number · Preview").font(.caption).foregroundStyle(.secondary)
+                    Text("modula Connect").font(.body).foregroundStyle(.primary)
+                    Text("Get your modula Number · Preview").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
             }
@@ -3544,7 +3544,7 @@ struct ModulaConnectLogo: View {
         HStack(spacing: markSize * 0.32) {
             ModulaConnectMark(size: markSize, animated: animated)
             VStack(alignment: .leading, spacing: 1) {
-                (Text("Modula ").font(.system(size: markSize * 0.5, weight: .regular))
+                (Text("modula ").font(.system(size: markSize * 0.5, weight: .regular))
                  + Text("Connect").font(.system(size: markSize * 0.5, weight: .heavy)))
                     .foregroundStyle(.primary)
                     .fixedSize()
@@ -3557,7 +3557,7 @@ struct ModulaConnectLogo: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(showsTagline ? "Modula Connect. Your number. Your way." : "Modula Connect")
+        .accessibilityLabel(showsTagline ? "modula Connect. Your number. Your way." : "modula Connect")
     }
 }
 
@@ -3572,7 +3572,7 @@ struct ConnectOpeningSplash: View {
                 .scaleEffect(breathe ? 1.04 : 1)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 1.1).repeatForever(autoreverses: true), value: breathe)
             VStack(spacing: 4) {
-                (Text("Modula ").font(.title2) + Text("Connect").font(.title2.weight(.heavy)))
+                (Text("modula ").font(.title2) + Text("Connect").font(.title2.weight(.heavy)))
                 Text("Your number. Your way.").font(.subheadline).foregroundStyle(.secondary)
             }
             .multilineTextAlignment(.center)
@@ -3581,7 +3581,7 @@ struct ConnectOpeningSplash: View {
         .background(.regularMaterial)
         .onAppear { breathe = true }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Opening Modula Connect")
+        .accessibilityLabel("Opening modula Connect")
         .accessibilityAddTraits(.updatesFrequently)
         .accessibilityIdentifier("module.host.loading")
     }
@@ -3988,7 +3988,7 @@ struct CallsContactExtrasSection: View {
                     }
                     Button { addingLabel = true } label: {
                         Image(systemName: "plus").font(.subheadline.weight(.bold)).foregroundStyle(.primary)
-                            .frame(width: 32, height: 32)
+                            .frame(width: 32, height: 32).frame(minWidth: 44, minHeight: 44).contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .modulaGlass(in: Circle(), interactive: true)
@@ -4107,7 +4107,7 @@ struct CallsPreferencesSheet: View {
                 }
 
                 Section {
-                    Toggle("Picture in Picture when you leave Modula", isOn: $autoPictureInPicture)
+                    Toggle("Picture in Picture when you leave modula", isOn: $autoPictureInPicture)
                         .tint(.accentColor)
                         .listRowBackground(CallsRowGlass())
                 } footer: {
@@ -4128,7 +4128,7 @@ struct CallsPreferencesSheet: View {
                 } header: {
                     Text("Do Not Disturb")
                 } footer: {
-                    Text(store.inQuietHours() ? "Quiet now: incoming Modula calls won't ring." : "Incoming Modula calls won't ring during these hours; they show in Recents as missed.")
+                    Text(store.inQuietHours() ? "Quiet now: incoming modula calls won't ring." : "Incoming modula calls won't ring during these hours; they show in Recents as missed.")
                 }
 
                 Section {
@@ -4148,7 +4148,7 @@ struct CallsPreferencesSheet: View {
                 } header: {
                     Text("Blocked callers")
                 } footer: {
-                    Text("Their Modula calls never ring this iPhone. They can still message you; block them in Chats to stop that too.")
+                    Text("Their modula calls never ring this iPhone. They can still message you; block them in Chats to stop that too.")
                 }
 
                 Section {
@@ -4169,7 +4169,7 @@ struct CallsPreferencesSheet: View {
                 } header: {
                     Text("Ringtone")
                 } footer: {
-                    Text("Tap to preview. Calls that arrive while Modula is closed use your iPhone ringtone for now.")
+                    Text("Tap to preview. Calls that arrive while modula is closed use your iPhone ringtone for now.")
                 }
 
                 Section {
@@ -4432,7 +4432,7 @@ struct ModulaNumberSettingsRow: View {
             HStack(spacing: 12) {
                 Image(systemName: "circle.grid.3x3").font(.body.weight(.semibold)).frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Modula Number").font(.body.weight(.semibold))
+                    Text("modula Number").font(.body.weight(.semibold))
                     Text(store.enabled ? ModulaNumberStore.grouped(store.number) + " · " + store.reach.title : "Off")
                         .font(.footnote.monospacedDigit()).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -4494,7 +4494,7 @@ struct ModulaNumberSheet: View {
                 VStack(alignment: .leading, spacing: 22) {
                     hero
                     actionRow
-                    ModulaNumberCard(footer: "Hidden: your number isn't shown on your profile or in calls. People who already have it can still reach you by your rules below.") {
+                    ModulaNumberCard(footer: "Hidden: your number isn't shown on your identity or in calls. People who already have it can still reach you by your rules below.") {
                         toggleRow("Enabled", isOn: Binding(get: { store.enabled }, set: { v in animate { store.enabled = v } }))
                         ModulaNumberDivider()
                         toggleRow("Hide number from others", isOn: Binding(get: { store.hidden }, set: { v in animate { store.hidden = v } }))
@@ -4516,7 +4516,7 @@ struct ModulaNumberSheet: View {
                 .padding(.bottom, 32)
             }
             .scrollContentBackground(.hidden)
-            .navigationTitle("Modula Number")
+            .navigationTitle("modula Number")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -4586,7 +4586,7 @@ struct ModulaNumberSheet: View {
                 if isPreview { statusPill("Preview", "sparkles") }
             }
             ModulaNumberDigits(number: store.number, hidden: store.hidden, dimmed: !store.enabled, glow: glow)
-            Text("Share it instead of your handle. It's a Modula number for chats and calls, not a phone number.")
+            Text("Share it instead of your handle. It's a modula number for chats and calls, not a phone number.")
                 .font(.footnote).foregroundStyle(.primary.opacity(0.78)).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -4639,7 +4639,7 @@ struct ModulaNumberSheet: View {
                 guard canExport else { return }
                 shareBounce += 1
                 shareItem = ShareSheetItem(.content(.init(
-                    kind: .link, title: "My Modula Number",
+                    kind: .link, title: "My modula Number",
                     subtitle: ModulaNumberStore.grouped(store.number),
                     url: store.shareLink, access: .link)))
             } label: {
@@ -4757,7 +4757,7 @@ struct ModulaNumberSheet: View {
                     Image(systemName: revealSecret ? "eye.slash" : "eye")
                         .contentTransition(.symbolEffect(.replace))
                         .foregroundStyle(.secondary)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 32, height: 32).frame(minWidth: 44, minHeight: 44).contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(revealSecret ? "Hide secret" : "Show secret")
@@ -4851,7 +4851,7 @@ struct ModulaNumberSheet: View {
     private var activitySection: some View {
         ModulaNumberCard(header: "Reached you by number") {
             if store.visits.isEmpty {
-                Text(isPreview ? "Shows here once Modula Numbers are live." : "No one has used your number yet.")
+                Text(isPreview ? "Shows here once modula Numbers are live." : "No one has used your number yet.")
                     .font(.footnote).foregroundStyle(.secondary)
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -4986,7 +4986,7 @@ struct ModulaNumberDigits: View {
         }
         .onChange(of: number) { _, value in shown = value }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(hidden ? "Number hidden" : "Modula Number " + number.map(String.init).joined(separator: " "))
+        .accessibilityLabel(hidden ? "Number hidden" : "modula Number " + number.map(String.init).joined(separator: " "))
     }
 }
 
@@ -5059,7 +5059,7 @@ struct ModulaTemporaryNumberCard: View {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
                             .contentTransition(.symbolEffect(.replace))
                             .font(.footnote.weight(.semibold)).foregroundStyle(.primary)
-                            .frame(width: 34, height: 34)
+                            .frame(width: 34, height: 34).frame(minWidth: 44, minHeight: 44).contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .modulaGlass(in: Circle(), interactive: true)

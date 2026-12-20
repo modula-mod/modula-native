@@ -343,7 +343,7 @@ struct AppearanceSettingsView: View {
                     select(store, theme: .system)
                 }
             }
-            Text(store.theme == .system ? "System follows your iPhone, switching to dark at night if you've set that up in iOS." : "Modula stays \(store.theme == .dark ? "dark" : "light") whatever your iPhone is set to.")
+            Text(store.theme == .system ? "System follows your iPhone, switching to dark at night if you've set that up in iOS." : "modula stays \(store.theme == .dark ? "dark" : "light") whatever your iPhone is set to.")
                 .font(.footnote).foregroundStyle(.secondary)
 
             Text("Light canvas").font(.subheadline.weight(.semibold))
@@ -458,7 +458,7 @@ struct AppearanceSettingsView: View {
                 if let downloadedThemeRefusal {
                     Text(downloadedThemeRefusal).font(.footnote).foregroundStyle(.red)
                 }
-                Text("A downloaded theme changes colours only, and its accent is in use while it is applied. Tapping a built-in canvas above leaves it. Warnings, destructive actions, text size and your accessibility settings stay Modula's.")
+                Text("A downloaded theme changes colours only, and its accent is in use while it is applied. Tapping a built-in canvas above leaves it. Warnings, destructive actions, text size and your accessibility settings stay modula's.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -531,7 +531,7 @@ struct AppearanceSettingsView: View {
                 Button { showsAccentPicker = true } label: {
                     Circle()
                         .fill(AngularGradient(colors: [.red, .orange, .yellow, .green, .teal, .blue, .purple, .red], center: .center))
-                        .frame(width: 34, height: 34)
+                        .frame(width: 34, height: 34).frame(minWidth: 44, minHeight: 44).contentShape(Circle())
                         .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
                         .overlay {
                             if !themeApplied && store.customAccentHex != nil {
@@ -574,7 +574,7 @@ struct AppearanceSettingsView: View {
                     }
                 }
             }
-            Text("The wordmark at the top of Home. It only changes how Modula looks to you.")
+            Text("The wordmark at the top of Home. It only changes how modula looks to you.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -726,7 +726,7 @@ struct AppearanceSettingsView: View {
                     .accessibilityHidden(true)
                 Text("60%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-            Text("Used only where Modula knows a real percentage — model downloads, module progress and game loading. The percentage always stays readable.")
+            Text("Used only where modula knows a real percentage — model downloads, module progress and game loading. The percentage always stays readable.")
                 .font(.footnote).foregroundStyle(.secondary)
             Divider()
             Text("Writing surface").font(.headline)
@@ -736,7 +736,7 @@ struct AppearanceSettingsView: View {
                         .accessibilityIdentifier("appearance.writing.\(surface.rawValue)")
                 }
             }
-            Text("Writing in Modula, in your own hand.")
+            Text("Writing in modula, in your own hand.")
                 .font(.system(.body, design: store.writingSurface.fontDesign(appDesign: store.fontDesign)))
                 .lineSpacing(store.writingSurface.lineSpacing)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1441,7 +1441,7 @@ struct AccentColourPickerView: View {
                     .accessibilityLabel("Chosen colour, \(draft.spokenDescription)")
 
                     if !draft.isReadable {
-                        Label("This colour is too close to a light or dark background to stay visible (worst contrast \(String(format: "%.1f", draft.worstContrast)) to 1; Modula needs 3 to 1). It cannot be saved as your accent.",
+                        Label("This colour is too close to a light or dark background to stay visible (worst contrast \(String(format: "%.1f", draft.worstContrast)) to 1; modula needs 3 to 1). It cannot be saved as your accent.",
                               systemImage: "exclamationmark.triangle")
                             .font(.footnote)
                             .accessibilityIdentifier("appearance.accent.picker.contrast-warning")

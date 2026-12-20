@@ -923,7 +923,7 @@ struct CommunityRulesSheet: View {
                 }
                 Section {
                     ForEach(Array(Self.guidelines.enumerated()), id: \.offset) { i, r in row(r).modulaAppear(delay: 0.12 + Double(i) * 0.04) }
-                } header: { Text("Modula community guidelines") } footer: {
+                } header: { Text("modula community guidelines") } footer: {
                     Text("Moderators can remove posts or members that break these rules.")
                 }
             }

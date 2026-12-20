@@ -727,7 +727,7 @@ struct CreationStudioView: View {
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.tertiary)
                         .padding(.top, 1)
-                    Text("Only the photos you pick are shared with Modula.")
+                    Text("Only the photos you pick are shared with modula.")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)

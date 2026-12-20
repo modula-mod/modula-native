@@ -33,13 +33,13 @@ struct CameraSettingsHost: View {
                     }.settingsAnchor("settings.camera.format")
                 }
             }
-            SettingsGroup(title: "Access", subtitle: "What iOS has actually granted Modula. Change it in iOS Settings.") {
+            SettingsGroup(title: "Access", subtitle: "What iOS has actually granted modula. Change it in iOS Settings.") {
                 VStack(spacing: 0) {
                     accessRow("Camera", symbol: "camera", status: cameraStatus)
                     SettingsDivider()
                     accessRow("Microphone", symbol: "mic", status: microphoneStatus)
                     SettingsDivider()
-                    ModulaListRow(title: "Open iOS Settings", subtitle: "Modula’s own page, with Camera and Microphone", symbol: "gear", action: {
+                    ModulaListRow(title: "Open iOS Settings", subtitle: "modula’s own page, with Camera and Microphone", symbol: "gear", action: {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
                             UIApplication.shared.open(url)
                         }
@@ -129,9 +129,9 @@ struct LocationSettingsHost: View {
                 symbol: "map",
                 tiles: [],
                 previewRows: [],
-                apiNote: "Adding places to posts isn’t available yet, so Modula does not ask for your location for this.",
+                apiNote: "Adding places to posts isn’t available yet, so modula does not ask for your location for this.",
                 alternatives: [
-                    ("Privacy", "What Modula can see, and your controls", "hand.raised", .privacy(.root))
+                    ("Privacy", "What modula can see, and your controls", "hand.raised", .privacy(.root))
                 ]
             )
         }
@@ -158,7 +158,7 @@ struct WidgetsSettingsHost: View {
                         app.navigation.push(.board)
                     }, style: .settingsTile)
                 }
-                SettingsAPIFootnote(text: "Home Screen and Lock Screen widgets aren’t available yet, so there is nothing to add from here. The Board inside Modula is real today.")
+                SettingsAPIFootnote(text: "Home Screen and Lock Screen widgets aren’t available yet, so there is nothing to add from here. The Board inside modula is real today.")
             }
             .navigationTitle("Widgets")
             .navigationBarTitleDisplayMode(.inline)
