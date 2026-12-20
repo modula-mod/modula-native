@@ -1,4 +1,8 @@
 import SwiftUI
+
+extension Notification.Name {
+    static let modulaMolibooRequestRoomReset = Notification.Name("modula.moliboo.requestRoomReset")
+}
 import UIKit
 
 // A room of their own (Andrei, 2026-12-17: "Apparently it has an room
@@ -113,7 +117,9 @@ struct MolibooRoomView: View {
                 room(in: geo)
                 panel(in: geo)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                floatingHeader
+                if !embeddedInShell {
+                    floatingHeader
+                }
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -139,6 +145,11 @@ struct MolibooRoomView: View {
         .onReceive(NotificationCenter.default.publisher(
             for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .modulaMolibooRequestRoomReset)) { _ in
+            if selection.sanitised != .starter {
+                confirmReset = true
+            }
         }
         .accessibilityIdentifier("world.room")
     }
@@ -168,7 +179,8 @@ struct MolibooRoomView: View {
         // top edge: the panel rests against the geometry reader's
         // bottom, which sits one top safe area above the screen's
         // bottom, hence the added inset.
-        let sceneHeight = max(0, geo.size.height + geo.safeAreaInsets.top
+        let topExtension: CGFloat = embeddedInShell ? 0 : geo.safeAreaInsets.top
+        let sceneHeight = max(0, geo.size.height + topExtension
                                  - panelHeight(in: geo))
         return GeometryReader { sceneGeo in
             let frame = MolibooRoomSceneLayout.fittedRect(
@@ -179,7 +191,7 @@ struct MolibooRoomView: View {
                 being(in: frame)
                 lightChip
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.top, geo.safeAreaInsets.top + 60)
+                    .padding(.top, embeddedInShell ? ModulaSpacing.sm : geo.safeAreaInsets.top + 60)
                     .padding(.leading, ModulaSpacing.md)
             }
         }
@@ -198,7 +210,7 @@ struct MolibooRoomView: View {
     /// disagree about where the panel begins.
     private func panelHeight(in geo: GeometryProxy) -> CGFloat {
         let fullHeight = geo.size.height
-            + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
+            + (embeddedInShell ? 0 : geo.safeAreaInsets.top) + geo.safeAreaInsets.bottom
         let resting = panelDetent.fraction * fullHeight
         return min(fullHeight * 0.97,
                    max(fullHeight * 0.30, resting - panelDrag))
@@ -262,7 +274,7 @@ struct MolibooRoomView: View {
     /// nearest resting height when let go.
     private func panel(in geo: GeometryProxy) -> some View {
         let fullHeight = geo.size.height
-            + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
+            + (embeddedInShell ? 0 : geo.safeAreaInsets.top) + geo.safeAreaInsets.bottom
         let height = panelHeight(in: geo)
         return VStack(spacing: 0) {
             panelHandle(fullHeight: fullHeight)
@@ -293,10 +305,7 @@ struct MolibooRoomView: View {
     }
 
     private func panelHandle(fullHeight: CGFloat) -> some View {
-        Capsule()
-            .fill(Color.primary.opacity(0.28))
-            .frame(width: 40, height: 5)
-            .padding(.vertical, 9)
+        ModulaSheetHandle(topPadding: 9, bottomPadding: 9)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .gesture(panelDragGesture(fullHeight: fullHeight))

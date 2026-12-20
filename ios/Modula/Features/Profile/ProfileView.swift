@@ -482,11 +482,14 @@ struct ProfileView: View {
             // bottom of the screen (2026-12-15 video). The people
             // shelves on show go in too, so the editor accounts
             // for every word in the row.
-            ProfileTabsEditorView(peopleTitles: shelfTabs
-                .filter { [.followers, .following, .connections, .links].contains($0) }
-                .map(\.title), account: accountHandle, handle: profile?.handle)
-                .presentationDetents([.large])
-                .modulaSheetStyle()
+            Group {
+                ModulaSheet(sizing: .full) {
+                    ProfileTabsEditorView(peopleTitles: shelfTabs
+                        .filter { [.followers, .following, .connections, .links].contains($0) }
+                        .map(\.title), account: accountHandle, handle: profile?.handle)
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $showsFrames) {
             Group {
@@ -828,7 +831,7 @@ struct ProfileView: View {
                             } label: {
                                 Image(systemName: "qrcode")
                             }
-                            .accessibilityLabel(isOwnProfile ? "My Modula Code" : "Modula Code")
+                            .accessibilityLabel(isOwnProfile ? "My modula Code" : "modula Code")
                             .accessibilityIdentifier("profile.qr.toolbar")
                         }
                         if isOwnProfile {
@@ -2399,7 +2402,7 @@ struct ProfileView: View {
     private var likedShelf: some View {
         ModulaEmptyState(
             title: "Likes aren’t public yet",
-            message: "Posts this identity likes will show here once Modula supports public likes.",
+            message: "Posts this identity likes will show here once modula supports public likes.",
             symbol: "heart"
         )
         .padding(.vertical, 8)

@@ -914,7 +914,7 @@ private struct SearchScreenContent: View {
                     }
                 }
                 .accessibilityLabel("\(person.displayName), @\(person.handle)")
-                .accessibilityHint("Opens their profile")
+                .accessibilityHint("Opens their identity")
                 .accessibilityIdentifier(isOverlay ? "spatial.search.recent.\(person.id)"
                                                    : "search.recent-person.\(person.id)")
             }

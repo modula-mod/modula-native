@@ -36,7 +36,7 @@ enum MolibooRoomSceneLayout {
     /// The scene's design proportion, width over height -- the
     /// aspect the World's door card renders it at (371 x 190 pt on
     /// the 440 pt phone the card was tuned on).
-    static let designAspect: CGFloat = 1.95
+    static let designAspect: CGFloat = 1.42
 
     /// The height a scene of the given width stands at, for
     /// surfaces that size themselves to the scene (the door card).

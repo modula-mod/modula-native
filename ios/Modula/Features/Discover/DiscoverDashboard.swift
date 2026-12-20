@@ -273,7 +273,7 @@ struct DiscoverHeroCarousel: View {
     }
     private func title(_ item: DiscoverHeroItem) -> String {
         switch item {
-        case .welcome: "Welcome to Modula"
+        case .welcome: "Welcome to modula"
         case .topic(let t): t.label
         case .post(let p): p.text.map { String($0.prefix(80)) } ?? "Post"
         case .module(let m): m.name

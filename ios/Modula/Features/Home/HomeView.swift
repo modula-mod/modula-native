@@ -306,13 +306,11 @@ struct HomeView: View {
     /// every frame each page is whole, one beside the other.
     /// Opacity only with Reduce Motion.
     private var boardBranchTransition: AnyTransition {
-        reduceMotion ? .opacity
-            : .asymmetric(insertion: .move(edge: .leading), removal: .move(edge: .leading))
+        .opacity
     }
 
     private var feedBranchTransition: AnyTransition {
-        reduceMotion ? .opacity
-            : .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .trailing))
+        .opacity
     }
 
     /// Pull-to-refresh (and the back-to-top long-press) refresh only the
@@ -330,26 +328,16 @@ struct HomeView: View {
         let state = app.home.state(for: mode)
         // Speed: the Edit Home layout string is parsed once per render (it was parsed twice).
         let visibleSections = HomeSectionLayout.visible(homeSectionsRaw)
-        ZStack(alignment: .top) {
+        VStack(spacing: 0) {
+          homeFeedSwitcher
+              .padding(.top, ModulaSpacing.xxs)
+              .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { height in
+                  if height > 0, abs(height - homeTabsHeight) > 0.5 { homeTabsHeight = height }
+              }
+          ZStack(alignment: .top) {
           if showsBoard {
-            // The Board as a tab, in place: the tab row stays on top
-            // and the Board fills the content area under the same
-            // Home chrome, exactly as a feed does -- no sheet, no
-            // panel, no overlay. Embedded, so it stays inside the
-            // frame Home gives it instead of claiming the safe
-            // areas, and its own toolbar (page name, +, options,
-            // Done while editing) takes the bar below.
-            VStack(spacing: 0) {
-                homeFeedSwitcher
-                BoardView(isEmbedded: true)
-            }
-            // The feed's content opens with this same top padding
-            // (homeScrollContent), so the tab row rests at the
-            // identical Y on the Board as on a feed and cannot
-            // nudge the few points between the two states
-            // (Andrei, 2026-12-18 recording).
-            .padding(.top, ModulaSpacing.xxs)
-            .transition(boardBranchTransition)
+            BoardView(isEmbedded: true)
+                .transition(boardBranchTransition)
           } else {
             ScrollView {
                 homeScrollContent(state, visibleSections: visibleSections)
@@ -434,6 +422,7 @@ struct HomeView: View {
                 ModulaMascotEvent.post(.refresh)
             }
           }
+          }
         }
         // The one animation for the Board <-> feed page change,
         // whichever door flipped it (tab row, picker, the showBoard
@@ -500,7 +489,7 @@ struct HomeView: View {
         // Only Home's Search / Activity / Messages capsule stays
         // feed-only -- those act on feeds, and the Board's own
         // group already fills that side of its bar.
-        .navigationTitle(showsBoard ? boardTitle : "")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if showsBoard {
@@ -865,11 +854,7 @@ struct HomeView: View {
             // Vertical rhythm on the spacing scale: sections 12pt apart, a section's own
             // header and content 8pt apart (Gestalt proximity), matching the Home reference.
             LazyVStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                // Tabs + Filters/+ at the top, scrolling away normally.
-                homeFeedSwitcher
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { height in
-                        if height > 0, abs(height - homeTabsHeight) > 0.5 { homeTabsHeight = height }
-                    }
+
                 if !isServerFeed, state.newerAvailable {
                     newerPill(state.newer)
                         .frame(maxWidth: .infinity)
@@ -1615,12 +1600,13 @@ struct HomeView: View {
             }
             .foregroundStyle(Color.primary)
             .overlay(alignment: .bottom) {
-                if showsBoard {
-                    Capsule()
-                        .fill(palette.accent)
-                        .frame(height: ModulaQuietTextTabMetrics.underlineHeight)
-                        .accessibilityHidden(true)
-                }
+                Capsule()
+                    .fill(palette.accent)
+                    .frame(height: ModulaQuietTextTabMetrics.underlineHeight)
+                    .opacity(showsBoard ? 1 : 0)
+                    .scaleEffect(x: showsBoard ? 1 : 0.4, y: 1, anchor: .center)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: showsBoard)
+                    .accessibilityHidden(true)
             }
         }
         .buttonStyle(.plain)
@@ -2081,26 +2067,36 @@ struct HomeView: View {
     private var emptyState: some View {
         Group {
             if mode == .following && app.auth.isSignedIn {
-                ContentUnavailableView {
-                    Label("Your feed is quiet", systemImage: "moon.zzz")
-                } description: {
+                VStack(spacing: ModulaSpacing.xs) {
+                    Image(systemName: "moon.zzz")
+                        .font(.title2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text("Your feed is quiet")
+                        .font(.headline)
                     Text("Follow people to fill your Following feed.")
-                } actions: {
-                    Button("Discover people") {
-                        app.navigation.open(.discover(.people))
-                        HapticEngine.shared.play(.navigation)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    HStack(spacing: ModulaSpacing.sm) {
+                        Button("Discover people") {
+                            app.navigation.open(.discover(.people))
+                            HapticEngine.shared.play(.navigation)
+                        }
+                        .buttonStyle(.modulaPrimary)
+                        .tint(.primary)
+                        .accessibilityIdentifier("home.empty.discover")
+                        Button("See For You") {
+                            app.navigation.replaceContext(with: .home(HomeMode.forYou.rawValue))
+                            HapticEngine.shared.play(.navigation)
+                        }
+                        .buttonStyle(.modulaSecondary)
+                        .accessibilityIdentifier("home.empty.for-you")
                     }
-                    .buttonStyle(.modulaPrimary)
-                    .tint(.primary)
-                    .accessibilityIdentifier("home.empty.discover")
-                    // A quiet Following feed is not a dead end: the public
-                    // feed is one tap away, in place.
-                    Button("See For You") {
-                        app.navigation.replaceContext(with: .home(HomeMode.forYou.rawValue))
-                        HapticEngine.shared.play(.navigation)
-                    }
-                    .accessibilityIdentifier("home.empty.for-you")
+                    .padding(.top, ModulaSpacing.xxs)
                 }
+                .padding(.vertical, ModulaSpacing.sm)
+                .padding(.horizontal, ModulaSpacing.md)
+                .frame(maxWidth: .infinity)
             } else {
                 ModulaEmptyState(
                     title: emptyTitle,
@@ -2110,6 +2106,7 @@ struct HomeView: View {
             }
         }
         .frame(maxWidth: .infinity)
+        .padding(.bottom, shellChromeMetrics.reservedBottomHeight + ModulaSpacing.xl)
         .accessibilityIdentifier("home.empty.\(mode.rawValue)")
     }
 
@@ -3319,7 +3316,7 @@ private struct HomeCatchUpSection: View {
                             name: post.author?.displayName
                         )
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(post.author?.displayName ?? "Modula")
+                            Text(post.author?.displayName ?? "modula")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
                             if let text = post.text, !text.isEmpty {
@@ -5395,7 +5392,7 @@ private struct HomeReportDialogs: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) { reportTarget = nil }
             } message: { post in
-                Text("Reports about @\(post.author?.handle ?? "this account") are reviewed by Modula.")
+                Text("Reports about @\(post.author?.handle ?? "this account") are reviewed by modula.")
             }
             .confirmationDialog(
                 "Block this account?",

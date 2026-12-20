@@ -1078,7 +1078,7 @@ final class ProductHubStore {
             // installation that only looks installed. Bundled modules
             // keep their plan-less path; local development returned above.
             guard packagePlan != nil || bundledCodeIDs.contains(id) else {
-                lifecycleErrors[id] = "This product has no signed package this version of Modula can run yet."
+                lifecycleErrors[id] = "This product has no signed package this version of modula can run yet."
                 return false
             }
             _ = try await client.installModule(id, version: product(id)?.latestVersion, approvedPermissions: permissions,
@@ -2108,7 +2108,7 @@ final class ProductHubStore {
 
     static func message(_ error: Error, verb: String) -> String {
         switch error {
-        case APIError.unauthenticated, APIError.rejected(401, "UNAUTHENTICATED"), APIError.rejected(401, "SESSION_EXPIRED"): "Sign in to Modula to \(verb) modules."
+        case APIError.unauthenticated, APIError.rejected(401, "UNAUTHENTICATED"), APIError.rejected(401, "SESSION_EXPIRED"): "Sign in to modula to \(verb) modules."
         case APIError.rejected(_, "CAPABILITY_DISABLED"): "Installing modules is turned off on this server."
         case APIError.dependencyRejected(_, "DEPENDENCY_UNSATISFIED", let details):
             dependencyMessage(details, blocked: false)
@@ -2529,7 +2529,7 @@ struct ProductHubView: View {
         .navigationTitle("Product Hub")
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: Binding(get: { session.query }, set: { session.query = $0 }),
-                    isPresented: $isSearchPresented, prompt: "Search everything")
+                    isPresented: $isSearchPresented, prompt: "Search Product Hub")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 ModulaHeaderActionGroup {
@@ -3001,7 +3001,7 @@ struct ProductHubView: View {
                 Button {
                     app.navigation.open(.developer(.studio))
                 } label: {
-                    doorRow(symbol: "hammer", title: "Make something for Modula",
+                    doorRow(symbol: "hammer", title: "Make something for modula",
                             message: "Developer Studio — your projects, in work mode.")
                 }
                 .buttonStyle(.plain)
@@ -3044,7 +3044,7 @@ struct ProductHubView: View {
             VStack(spacing: 14) {
                 ModulaEmptyState(
                     title: "This list couldn’t be loaded",
-                    message: "Part of the Hub is missing, so Modula can’t say whether anything is here yet.",
+                    message: "Part of the Hub is missing, so modula can’t say whether anything is here yet.",
                     symbol: "exclamationmark.triangle")
                 Button("Try again") { Task { await reload() } }
                     .font(.subheadline.weight(.semibold))
@@ -3138,7 +3138,7 @@ struct ProductHubView: View {
         if app.auth.busy {
             ProgressView("Restoring secure session…")
         } else if app.auth.account == nil {
-            ModulaButton(title: "Sign in to Modula", symbol: "person.crop.circle") { app.navigation.open(.auth(.login)) }
+            ModulaButton(title: "Sign in to modula", symbol: "person.crop.circle") { app.navigation.open(.auth(.login)) }
         }
     }
 

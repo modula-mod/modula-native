@@ -764,7 +764,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .clock: "Clock"
         case .worldClock: "World Clock"
-        case .activity: "Time in Modula"
+        case .activity: "Time in modula"
         case .weather: "Weather"
         case .today: "Today"
         case .notes: "Notes"
@@ -779,7 +779,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .countdown: "Countdown"
         case .stopwatch: "Stopwatch"
         case .callsFavourites: "Favourites"
-        case .connectNumber: "Modula Number"
+        case .connectNumber: "modula Number"
         case .focus: "Focus"
         case .decide: "Decide"
         case .quote: "Daily line"
@@ -880,8 +880,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .clock: "Analog or digital, with seconds"
         case .worldClock: "Three cities at a glance"
-        case .activity: "Your time in Modula today"
-        case .weather: "Not available — Modula has no weather service"
+        case .activity: "Your time in modula today"
+        case .weather: "Not available — modula has no weather service"
         case .today: "Date, week and day progress"
         case .notes: "A note you pin to the Board"
         case .battery: "Battery level and charging"
@@ -895,7 +895,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .countdown: "Days until something good"
         case .stopwatch: "Start, stop, lap"
         case .callsFavourites: "Call your favourites"
-        case .connectNumber: "Not available — no Modula Number has been issued"
+        case .connectNumber: "Not available — no modula Number has been issued"
         case .focus: "A focus timer with a ring"
         case .decide: "Flip a coin, roll a die, yes or no"
         case .quote: "A short line for the day, with no claimed author"
@@ -926,7 +926,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .scheduled: "Your next scheduled post, and any that failed"
         case .recents: "Places you opened recently on this iPhone"
         case .stories: "Stories from you and people you follow"
-        case .dayHeatmap: "Your days in Modula, private on this iPhone"
+        case .dayHeatmap: "Your days in modula, private on this iPhone"
         case .greeting: "The time of day, your name and the date"
         case .composer: "Start a post, photo, video or article"
         case .connect: "A look at phone numbers inside modula"
@@ -1290,7 +1290,7 @@ enum BoardDayHeatmap {
     static func summary(days: [Day], weeks: Int) -> String {
         let active = activeDays(days)
         if active == 0 { return "No days recorded yet on this iPhone." }
-        return "\(active) \(active == 1 ? "day" : "days") in Modula in the last \(weeks) weeks, \(minutes(days)) minutes in all. Blank days are just blank."
+        return "\(active) \(active == 1 ? "day" : "days") in modula in the last \(weeks) weeks, \(minutes(days)) minutes in all. Blank days are just blank."
     }
 }
 
@@ -2483,7 +2483,7 @@ struct BoardActivityFace: View {
                 .padding(22)
             case .square:
                 VStack(alignment: .leading, spacing: 6) {
-                    BoardFaceHeader(title: "Time in Modula", symbol: "chart.bar.fill")
+                    BoardFaceHeader(title: "Time in modula", symbol: "chart.bar.fill")
                     Spacer(minLength: 0)
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text("\(today)").font(.system(size: 44, weight: .bold, design: .rounded)).monospacedDigit()
@@ -2494,7 +2494,7 @@ struct BoardActivityFace: View {
                 .padding(BoardMetrics.padding)
             case .wide, .big, .tall:
                 VStack(alignment: .leading, spacing: 10) {
-                    BoardFaceHeader(title: "Time in Modula", symbol: "chart.bar.fill", trailing: "Goal \(goal) min")
+                    BoardFaceHeader(title: "Time in modula", symbol: "chart.bar.fill", trailing: "Goal \(goal) min")
                     HStack(alignment: .bottom, spacing: 16) {
                         VStack(alignment: .leading, spacing: 0) {
                             Text("\(today)").font(.system(size: 52, weight: .bold, design: .rounded)).monospacedDigit()
@@ -2519,7 +2519,7 @@ struct BoardActivityFace: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Time in Modula: \(today) minutes today")
+        .accessibilityLabel("Time in modula: \(today) minutes today")
     }
 
     private func ring(_ progress: Double, line: CGFloat) -> some View {
@@ -2598,7 +2598,7 @@ struct BoardStreakFace: View {
                 // yet there is no strip at all, only the count.
                 let recorded = BoardStore.shared.recordedDays
                 if recorded.isEmpty {
-                    Text("Days you open Modula will show here.")
+                    Text("Days you open modula will show here.")
                         .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                 } else {
                     HStack(spacing: 8) {
@@ -2669,7 +2669,7 @@ struct BoardDayHeatmapFace: View {
                                     trailing: "\(BoardDayHeatmap.activeDays(days)) days")
                     if BoardDayHeatmap.activeDays(days) == 0 {
                         Spacer(minLength: 0)
-                        Text("Days you open Modula will show here, on this iPhone only.")
+                        Text("Days you open modula will show here, on this iPhone only.")
                             .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                         Spacer(minLength: 0)
                     } else {
@@ -3008,8 +3008,8 @@ struct BoardGatedFace: View {
 
     private var reason: String {
         switch kind {
-        case .weather: "Modula has no weather service, so there is no forecast to show."
-        case .connectNumber: "No Modula Number has been issued to you, so there is no number to show."
+        case .weather: "modula has no weather service, so there is no forecast to show."
+        case .connectNumber: "No modula Number has been issued to you, so there is no number to show."
         default: "This widget has no data source."
         }
     }
@@ -4173,7 +4173,7 @@ struct BoardView: View {
         VStack(spacing: 14) {
             Image(systemName: "square.grid.2x2").font(.system(size: 40, weight: .semibold)).symbolEffect(.bounce, value: page)
             Text("An empty page").font(.title3.weight(.bold))
-            Text("Add clocks, notes, chats, your Modula Number and more.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text("Add clocks, notes, chats, your modula Number and more.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button("Add Widget") { showsGallery = true }.buttonStyle(.modulaPrimary)
         }
         .padding(28)
@@ -4787,12 +4787,12 @@ struct BoardWidgetSettingsSheet: View {
                 }
             }
         case .activity:
-            group("Daily goal", footer: "Minutes in Modula a day. Counted on this iPhone only, while the app is in front of you.") {
+            group("Daily goal", footer: "Minutes in modula a day. Counted on this iPhone only, while the app is in front of you.") {
                 ModulaSegmentedControl(segments: ["15", "30", "60", "120"].map { .init(id: $0, title: "\($0) min") },
                                        selection: binding(widget, "goal", "30"), accessibilityLabel: "Daily goal", identifier: { "board.activity.goal.\($0)" })
             }
         case .dayHeatmap:
-            group("Your Days", footer: "Counted on this iPhone only, from the time Modula is in front of you. Never shared, never on your identity, and removed when the account changes. Removing the widget hides it too; the days themselves are the same local count Time in Modula uses.") {
+            group("Your Days", footer: "Counted on this iPhone only, from the time modula is in front of you. Never shared, never on your identity, and removed when the account changes. Removing the widget hides it too; the days themselves are the same local count Time in Modula uses.") {
                 Toggle("Hide your days", isOn: Binding(get: { widget.setting("hidden", "0") == "1" },
                                                        set: { v in set(widget, "hidden", v ? "1" : "0") }))
                     .frame(minHeight: 44)
@@ -4907,8 +4907,8 @@ struct BoardWidgetSettingsSheet: View {
             if widget.kind.isGated {
                 group(widget.kind.title) {
                     Text(widget.kind == .weather
-                         ? "Modula has no weather service, so this widget cannot show a forecast. It is no longer offered in the gallery; remove it below."
-                         : "No Modula Number has been issued to you, so there is no number to show. It is no longer offered in the gallery; remove it below.")
+                         ? "modula has no weather service, so this widget cannot show a forecast. It is no longer offered in the gallery; remove it below."
+                         : "No modula Number has been issued to you, so there is no number to show. It is no longer offered in the gallery; remove it below.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -5295,7 +5295,7 @@ struct CallScreenPreview: View {
                 ModulaAvatar(initials: party.initials, url: party.avatarURL, size: 44, name: party.name)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(party.name).font(.subheadline.weight(.semibold))
-                    Text("Modula voice call").font(.caption).foregroundStyle(.white.opacity(0.7))
+                    Text("modula voice call").font(.caption).foregroundStyle(.white.opacity(0.7))
                 }
                 Spacer(minLength: 8)
                 Button { state = .declined } label: {
@@ -6528,7 +6528,7 @@ enum BoardWidgetCategory: String, CaseIterable, Identifiable {
     case modula, all, time, productivity, wellbeing, fun
     var id: String { rawValue }
     var title: String {
-        switch self { case .modula: "Modula"; case .all: "All"; case .time: "Time"; case .productivity: "Productivity"; case .wellbeing: "Wellbeing"; case .fun: "Fun" }
+        switch self { case .modula: "modula"; case .all: "All"; case .time: "Time"; case .productivity: "Productivity"; case .wellbeing: "Wellbeing"; case .fun: "Fun" }
     }
     var symbol: String {
         switch self { case .modula: "square.grid.2x2.fill"; case .all: "square.grid.2x2"; case .time: "clock"; case .productivity: "checklist"; case .wellbeing: "heart"; case .fun: "sparkles" }

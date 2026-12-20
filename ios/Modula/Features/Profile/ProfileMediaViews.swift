@@ -902,7 +902,6 @@ private struct IdentityPhotoAdjustmentSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
         .accessibilityIdentifier("profile.media.adjust")
     }
 

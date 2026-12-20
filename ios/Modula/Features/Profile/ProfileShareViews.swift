@@ -438,7 +438,7 @@ struct ModulaCodeView: View {
             }
             .background(background)
             .modulaSoftScrollEdge()
-            .navigationTitle(mode == .scan ? "Scan" : "Modula Code")
+            .navigationTitle(mode == .scan ? "Scan" : "modula Code")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -516,7 +516,7 @@ struct ModulaCodeView: View {
                     actions(shown)
                     Text(subject.isIdentityCard
                          ? "The code and link open this identity exactly as it is normally visible. Your choices above control what is printed on this card; they do not change who can see the identity in Modula, and there is no expiring link yet."
-                         : "Anyone who scans this opens this \(subject.kind.lowercased()) on Modula.")
+                         : "Anyone who scans this opens this \(subject.kind.lowercased()) on modula.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -528,7 +528,7 @@ struct ModulaCodeView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         } else {
-            ContentUnavailableView("No code yet", systemImage: "qrcode", description: Text("Sign in to get your Modula Code."))
+            ContentUnavailableView("No code yet", systemImage: "qrcode", description: Text("Sign in to get your modula Code."))
         }
     }
 
@@ -592,7 +592,7 @@ struct ModulaCodeView: View {
             // Bigger code = faster, longer-range scans (fills the sheet width on phones).
             .frame(maxWidth: 340)
             .accessibilityElement()
-            .accessibilityLabel("Modula Code for \(subject.subtitle ?? subject.title)")
+            .accessibilityLabel("modula Code for \(subject.subtitle ?? subject.title)")
             .accessibilityHint("Scanning it opens \(subject.url.absoluteString)")
             .accessibilityIdentifier("modulaCode.qr")
 
@@ -680,7 +680,7 @@ struct ModulaCodeView: View {
                             item: Image(uiImage: exportImage),
                             subject: Text(subject.title),
                             message: Text(subject.url.absoluteString),
-                            preview: SwiftUI.SharePreview("Modula Code · \(subject.title)", image: Image(uiImage: exportImage))
+                            preview: SwiftUI.SharePreview("modula Code · \(subject.title)", image: Image(uiImage: exportImage))
                         ) {
                             actionLabel("Share Code", symbol: "square.and.arrow.up", prominent: true)
                         }
@@ -861,7 +861,7 @@ struct ModulaCodeExportCard: View {
                         .truncationMode(.middle)
                 }
             }
-            Text("Scan with your camera to open on Modula")
+            Text("Scan with your camera to open on modula")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.white.opacity(0.7))
         }
@@ -926,7 +926,7 @@ struct ModulaCodeScanner: View {
             }
 
             controls
-            Text(result == nil ? "Point your camera at a Modula Code or any QR." : "Code found")
+            Text(result == nil ? "Point your camera at a modula Code or any QR." : "Code found")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .contentTransition(.opacity)
@@ -977,7 +977,7 @@ struct ModulaCodeScanner: View {
                 .foregroundStyle(Color.modulaOnPrimary)
                 .multilineTextAlignment(.center)
             Text(status == .denied || status == .restricted
-                 ? "Turn on camera access for Modula in Settings, or pick a photo of a code."
+                 ? "Turn on camera access for modula in Settings, or pick a photo of a code."
                  : "You can still scan a code from a photo.")
                 .font(.subheadline)
                 .foregroundStyle(Color.modulaOnPrimary.opacity(0.75))
@@ -1028,8 +1028,8 @@ struct ModulaCodeScanner: View {
     private func resultCard(_ code: ModulaScannedCode) -> some View {
         let (symbol, title, detail, action): (String, String, String, String) = {
             switch code {
-            case .modula(let url): ("sparkles", "Modula link", url.path.isEmpty ? "modula.digital" : url.path, "Open")
-            case .web(let url): ("safari", url.host ?? "Website", "Opens outside Modula", "Open")
+            case .modula(let url): ("sparkles", "modula link", url.path.isEmpty ? "modula.digital" : url.path, "Open")
+            case .web(let url): ("safari", url.host ?? "Website", "Opens outside modula", "Open")
             case .text(let text): ("text.quote", "Text", text, "Copy")
             }
         }()

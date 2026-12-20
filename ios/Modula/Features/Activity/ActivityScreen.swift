@@ -298,7 +298,7 @@ struct ActivityScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             ModulaEmptyState(
                 title: copy.0, message: copy.1, symbol: copy.2,
-                footnote: isMoliboo ? "Coming soon" : nil,
+                footnote: nil,
                 primaryTitle: isMoliboo ? "Visit your Moliboo" : (offersPeople ? "Find people" : nil),
                 primaryAction: emptyAction(moliboo: isMoliboo),
                 fillsHeight: false

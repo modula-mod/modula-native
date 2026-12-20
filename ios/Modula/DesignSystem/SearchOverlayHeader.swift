@@ -143,13 +143,13 @@ struct SearchOverlayHeader: View {
                         keyboardIdentity: nil,
                         keyboardEligible: true)
                     .frame(maxWidth: .infinity)
-                    .accessibilityLabel("Search Modula")
+                    .accessibilityLabel("Search modula")
                     .accessibilityIdentifier("spatial.search.field")
                 }
                 ModulaVoiceInputControl(
                     dictation: dictation,
                     idleLabel: "Search by voice",
-                    listeningStatus: "Listening on this iPhone — audio is not uploaded. Only the words in the search field are sent to Modula to find results.",
+                    listeningStatus: "Listening on this iPhone — audio is not uploaded. Only the words in the search field are sent to modula to find results.",
                     identifier: "spatial.search.voice",
                     current: { query },
                     apply: { query = $0 }

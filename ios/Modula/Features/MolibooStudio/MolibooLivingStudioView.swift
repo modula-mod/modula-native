@@ -419,7 +419,7 @@ struct MolibooLivingStudioView: View {
         }
         // A certificate is read, not tried on: it may take the whole
         // sheet. Dressing panels keep the stage in view.
-        .presentationDetents(p == .certificates ? [.fraction(0.72), .large] : Self.sheetDetents)
+
         .modulaSheetStyle()
         .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         .presentationBackground {

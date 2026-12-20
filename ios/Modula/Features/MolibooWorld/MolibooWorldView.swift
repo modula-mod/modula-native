@@ -574,7 +574,21 @@ struct MolibooWorldView: View {
                 navBar.padding(.top, 6).padding(.horizontal, ModulaSpacing.lg)
             }
         }
+        .padding(.bottom, ModulaSpacing.xs)
         .frame(maxWidth: .infinity, alignment: .top)
+        .background(alignment: .top) {
+            LinearGradient(
+                colors: [
+                    Color(uiColor: .systemBackground).opacity(colorScheme == .dark ? 0.52 : 0.42),
+                    Color(uiColor: .systemBackground).opacity(colorScheme == .dark ? 0.18 : 0.12),
+                    Color.clear
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+        }
         )
     }
 
@@ -587,14 +601,6 @@ struct MolibooWorldView: View {
     private var homeTab: AnyView {
         AnyView(
         ZStack(alignment: .topLeading) {
-            MolibooHomeStageMetricsReader { metrics in
-                settleHomeStageMetrics(metrics)
-            }
-            MolibooHomeStageView(scene: residentScene, period: period, dnaSky: dnaSky,
-                                 careDimAmount: careProfile.stageDimAmount,
-                                 focusDimAmount: modeEffects.stageDimAmount,
-                                 ambienceAnimating: motionAllowed && scrollSteps.ambienceNear,
-                                 placement: homeStagePlacement)
             // The composer docks on this container, not on the scroll
             // view: a bottom safe-area inset hung on a ScrollView only
             // extends its scrollable range, so the sheet still ran
@@ -675,20 +681,18 @@ struct MolibooWorldView: View {
                     // above the floating chat field and tab bar: the
                     // At home card used to end cut off behind the
                     // composer with nowhere left to scroll.
-                    .padding(.bottom, 36)
+                    .padding(.bottom, max(44, composerHeight + shellChromeMetrics.reservedBottomHeight + 24))
                     .frame(maxWidth: .infinity)
                     .background(
                         Color(uiColor: .systemBackground),
-                        in: UnevenRoundedRectangle(topLeadingRadius: 36, topTrailingRadius: 36,
+                        in: UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32,
                                                    style: .continuous))
-                    .shadow(color: .black.opacity(0.14), radius: 24, y: -6)
-                    // The mode flag owns its edge: the whole sheet
-                    // is laid out in the width left after reserving
-                    // the notch's side and centres there, so no card
-                    // or action ever runs underneath the flag and
-                    // the column never centres on space the flag
-                    // owns (Andrei, 2026-12-18).
-                    .padding(notchEdge, contentReservation)
+                    .overlay(
+                        UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32,
+                                               style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    )
+                    .shadow(color: .black.opacity(0.16), radius: 22, y: -6)
                 }
             }
             .scrollIndicators(.hidden)
@@ -721,17 +725,7 @@ struct MolibooWorldView: View {
             // the Hub: simultaneous, so the home keeps every scroll and
             // tap -- this only closes the panel above it.
             .simultaneousGesture(TapGesture().onEnded { modeReelPanelOpen = false })
-            // Header (back · moliboos title · sparkle · more) is pinned
-            // below the safe area (never under the Dynamic Island) and
-            // stays put while content scrolls: floating glass straight
-            // over the scene, no blur strip behind it.
-            .safeAreaInset(edge: .top, spacing: 8) {
-                if shows("header") {
-                    header
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, ModulaSpacing.xs)
-                }
-            }
+
             }
             // Sticky chat bar: pinned above the safe area / keyboard
             // (safeAreaInset follows the keyboard), floating as its own
@@ -744,10 +738,18 @@ struct MolibooWorldView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if shows("composer"), residentState.isResident {
                     composer
-                        .padding(.horizontal, ModulaSpacing.md).padding(.top, 10).padding(.bottom, ModulaSpacing.xs)
-                        // The chat bar lives in the same reserved
-                        // column as the sheet above it.
-                        .padding(notchEdge, contentReservation)
+                        .padding(.horizontal, ModulaSpacing.md)
+                        .padding(.top, 10)
+                        .padding(.bottom, ModulaSpacing.sm)
+                        .background(
+                            Color(uiColor: .systemBackground).opacity(0.96)
+                                .ignoresSafeArea(edges: .bottom)
+                        )
+                        .overlay(alignment: .top) {
+                            Rectangle()
+                                .fill(Color.primary.opacity(0.08))
+                                .frame(height: 0.5)
+                        }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                             if abs($0 - composerHeight) > 0.5 { composerHeight = $0 }
                         }
@@ -780,6 +782,18 @@ struct MolibooWorldView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .transition(.opacity)
                     .allowsHitTesting(false)
+            }
+        }
+        .background {
+            ZStack(alignment: .topLeading) {
+                MolibooHomeStageMetricsReader { metrics in
+                    settleHomeStageMetrics(metrics)
+                }
+                MolibooHomeStageView(scene: residentScene, period: period, dnaSky: dnaSky,
+                                     careDimAmount: careProfile.stageDimAmount,
+                                     focusDimAmount: modeEffects.stageDimAmount,
+                                     ambienceAnimating: motionAllowed && scrollSteps.ambienceNear,
+                                     placement: homeStagePlacement)
             }
         }
         .animation(reduceMotion ? nil : MolibooMotionLanguage.calm,
@@ -960,7 +974,7 @@ struct MolibooWorldView: View {
             if let y = MOL03DebugHarness.arg("-MOLWorldScrollY").flatMap(Double.init) {
                 Task { try? await Task.sleep(for: .seconds(1.5)); scrollPosition.scrollTo(y: y) }
             }
-            if MOL03DebugHarness.arg("-MOLWorldPush") == "studio", route == nil { try? await Task.sleep(for: .seconds(2)); selectTab(.studio) }
+            if let pushArg = MOL03DebugHarness.arg("-MOLWorldPush"), let tab = Section(rawValue: pushArg), route == nil { try? await Task.sleep(for: .seconds(2)); selectTab(tab) }
             #endif
             // The composer exists before any network read, so its
             // safe-area inset is in the first layout and the home
@@ -1153,6 +1167,14 @@ struct MolibooWorldView: View {
                     .buttonStyle(MolibooSpringPressStyle())
                     .accessibilityIdentifier("world.sparkle").accessibilityLabel("Surprise")
                     Menu {
+                        if selectedTab == .room {
+                            Button(role: .destructive) {
+                                NotificationCenter.default.post(name: .modulaMolibooRequestRoomReset, object: nil)
+                            } label: {
+                                Label("Start again with the starter room", systemImage: "arrow.counterclockwise")
+                            }
+                            Divider()
+                        }
                         Button { route = .settings } label: { Label("Moliboo settings", systemImage: "gearshape") }
                         Button { route = .districts } label: { Label("Districts", systemImage: "map") }
                         if MolibooCardFlags.enabled {
@@ -1410,7 +1432,7 @@ struct MolibooWorldView: View {
     private var heroDashboardCard: AnyView {
         // The selected character's own catalogue number. 2D-only characters have no 3D descriptor,
         // and the old fallback (index in the Originals list, else 0 → "#001") pinned them all to #001.
-        let familyName = (resident?.displayFamilyLabel ?? "Modula Genesis").uppercased()
+        let familyName = (resident?.displayFamilyLabel ?? "modula Genesis").uppercased()
         return AnyView(VStack(alignment: .center, spacing: ModulaSpacing.md) {
             if shows("identity") {
                 VStack(alignment: .center, spacing: 10) {

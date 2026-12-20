@@ -374,7 +374,7 @@ struct DiscoverScreen: View {
             // promised a ranking this tab does not have.
             ModulaEmptyState(
                 title: "No topics yet.",
-                message: "Topic feeds will show up here as Modula adds them.",
+                message: "Topic feeds will show up here as modula adds them.",
                 symbol: "number"
             )
             .padding(.top, 28)
@@ -497,14 +497,14 @@ struct DiscoverScreen: View {
                 if !state.featured.isEmpty, !app.discover.modules.filter.isActive {
                     ProductShelf(
                         title: "Featured",
-                        subtitle: "Picked by the Modula team",
+                        subtitle: "Picked by the modula team",
                         products: state.featured,
                         installedIDs: app.catalogue.installedIDs,
                         action: openModule
                     )
                 }
                 ProductShelf(
-                    title: state.featured.isEmpty ? "From Modula" : "All Modules",
+                    title: state.featured.isEmpty ? "From modula" : "All Modules",
                     products: items,
                     installedIDs: app.catalogue.installedIDs,
                     action: openModule
