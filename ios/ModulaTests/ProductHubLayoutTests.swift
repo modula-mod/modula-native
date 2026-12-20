@@ -1150,4 +1150,34 @@ final class ProductHubMoreTests: XCTestCase {
             MiniAppCataloguePresentation.resolve(isLoading: true, hasLoaded: false, loadError: nil, isEmpty: false),
             .content)
     }
+
+    // MARK: Audit B1 -- geometry the Hub publishes is whole points
+
+    func testMeasuredScrollFrameRoundsToWholePoints() {
+        let frame = ProductHubScrollFrame(
+            location: "discover.all", sectionID: "s", itemID: "i",
+            frame: CGRect(x: 0, y: 100.25, width: 350, height: 120.5))
+        XCTAssertEqual(frame.minY, 100)
+        XCTAssertEqual(frame.maxY, 221)
+    }
+
+    func testMeasuredScrollFrameIsStableAcrossSubPointJitter() {
+        let a = ProductHubScrollFrame(
+            location: "discover.all", sectionID: "s", itemID: "i",
+            frame: CGRect(x: 0, y: 100.2, width: 350, height: 120.4))
+        let b = ProductHubScrollFrame(
+            location: "discover.all", sectionID: "s", itemID: "i",
+            frame: CGRect(x: 0, y: 100.3, width: 350, height: 120.3))
+        XCTAssertEqual(a, b, "sub-point jitter must not read as a new frame")
+    }
+
+    func testNotchWindowSpanRoundsAndIsIdempotent() {
+        let span = ProductHubDistricts.notchWindowSpan(minY: 300.4, maxY: 520.6)
+        XCTAssertEqual(span.minY, 300)
+        XCTAssertEqual(span.maxY, 521)
+        let again = ProductHubDistricts.notchWindowSpan(minY: span.minY, maxY: span.maxY)
+        XCTAssertEqual(again.minY, span.minY)
+        XCTAssertEqual(again.maxY, span.maxY)
+    }
+
 }
