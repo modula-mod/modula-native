@@ -28,11 +28,14 @@ enum Base64URL {
 /// `POST /v1/auth/totp/enroll` (step-up) → QR / otpauth link / secret preview → `POST /v1/auth/totp/verify`.
 /// Psychology: three numbered steps with one action each (chunking, progress), and a single bold CTA per step.
 struct TOTPSetupSheet: View {
+    var expectedAccount: GreenfieldClient.AccountBinding? = nil
     var onFinished: () -> Void
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var enrollment: JSONValue?
+    @State private var recovery: [String] = []
     @State private var code = ""
     @State private var busy = false
     @State private var error: String?
@@ -47,8 +50,18 @@ struct TOTPSetupSheet: View {
                     SettingsGroup(title: "", subtitle: "Next time you sign in on a new device, Modula asks for a 6-digit code from your authenticator app. Keep your recovery codes somewhere safe in case you lose this phone.") {
     SettingsToggleCard {
         Label("Two-factor authentication is on", systemImage: "checkmark.shield.fill")
-            .foregroundStyle(.green)
-                    
+        if !recovery.isEmpty && phase == .active {
+            Text("Save these one-time codes in a safe place before you leave this screen. Never share them.")
+                .font(.footnote)
+            Text(recovery.joined(separator: "\n"))
+                .font(.system(.body, design: .monospaced))
+                .privacySensitive()
+                .textSelection(.enabled)
+            Button("Hide recovery codes") { recovery.removeAll() }
+        } else {
+            Text("If you didn’t save the codes, generate a new set in Security.")
+                .font(.footnote)
+        }
     }
 }
                 } else if let enrollment {
@@ -121,13 +134,24 @@ struct TOTPSetupSheet: View {
                 Group {
                     // Shared-sheet step 5.
                     ModulaSheet(sizing: .form) {
-                        PasswordStepUpSheet(reason: "Confirm your password to set up two-factor authentication.") { Task { await enroll() } }
+                        PasswordStepUpSheet(reason: "Confirm your password to set up two-factor authentication.",
+                                            expectedAccount: expectedAccount) { Task { await enroll() } }
                     }
                 }
                 .modulaSheetStyle()
             }
         }
         .accessibilityIdentifier("settings.totp.setup")
+        .privacySensitive()
+        .onChange(of: app.auth.account?.accountId) { _, _ in
+            code = ""
+            recovery.removeAll()
+            enrollment = nil
+            dismiss()
+        }
+        .onChange(of: phase) { _, value in
+            if value == .background { recovery.removeAll(); code = "" }
+        }
     }
 
     private func qrImage(_ value: JSONValue) -> UIImage? {
@@ -138,7 +162,8 @@ struct TOTPSetupSheet: View {
     private func enroll() async {
         busy = true; error = nil; defer { busy = false }
         do {
-            enrollment = try await app.client.authenticatedJSON("POST", path: "/v1/auth/totp/enroll", body: .object(["label": .string("Modula iOS")]))
+            enrollment = try await app.client.authenticatedJSON("POST", path: "/v1/auth/totp/enroll",
+                body: .object(["label": .string("Modula iOS")]), expectedAccount: expectedAccount)
             codeFocused = true
         } catch where SettingsAuthStepUp.isRequired(error) {
             needsStepUp = true
@@ -148,11 +173,22 @@ struct TOTPSetupSheet: View {
     }
 
     private func verify() async {
-        guard let challengeId = enrollment?["challengeId"]?.string else { return }
+        guard !busy, let challengeId = enrollment?["challengeId"]?.string else { return }
+        let submittedCode = code
+        code = ""
         busy = true; error = nil; defer { busy = false }
         do {
-            _ = try await app.client.authenticatedJSON("POST", path: "/v1/auth/totp/verify",
-                                                       body: .object(["challengeId": .string(challengeId), "code": .string(code)]))
+            let result = try await app.client.authenticatedJSON("POST", path: "/v1/auth/totp/verify",
+                body: .object(["challengeId": .string(challengeId), "code": .string(submittedCode)]),
+                expectedAccount: expectedAccount)
+            guard result["enabled"]?.bool == true else {
+                error = "Couldn’t confirm authenticator setup. Check Security before retrying."
+                return
+            }
+            enrollment = nil
+            if phase == .active {
+                recovery = result["recoveryCodes"]?["codes"]?.array?.compactMap(\.string) ?? []
+            }
             HapticEngine.shared.play(.success)
             done = true
         } catch {

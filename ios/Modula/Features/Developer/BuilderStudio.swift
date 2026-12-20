@@ -1,0 +1,211 @@
+import Foundation
+
+/// These are presentation hints. The API checks the bound account, session,
+/// step-up, grant and candidate on every privileged operation.
+enum StudioTool: String, CaseIterable, Identifiable, Sendable {
+    case overview, programme, publishing, packages, codes, accounts, builders, grants, approval, recovery, security, guide
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .overview: "Overview"
+        case .programme: "Builder Programme"
+        case .publishing: "My publishing"
+        case .packages: "Packages"
+        case .codes: "Install codes"
+        case .accounts: "Accounts"
+        case .builders: "Builder governance"
+        case .grants: "Signing grants"
+        case .approval: "Release approval"
+        case .recovery: "Vault recovery"
+        case .security: "Security"
+        case .guide: "Step-by-step guide"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .overview: "house"
+        case .programme: "person.crop.circle.badge.checkmark"
+        case .publishing: "shippingbox"
+        case .packages: "shippingbox.and.arrow.backward"
+        case .codes: "ticket"
+        case .accounts: "person.text.rectangle"
+        case .builders: "person.2"
+        case .grants: "key"
+        case .approval: "checkmark.seal"
+        case .recovery: "lock.shield"
+        case .security: "lock"
+        case .guide: "book"
+        }
+    }
+
+    func visible(to handle: String) -> Bool {
+        let handle = handle.lowercased()
+        switch self {
+        case .accounts, .recovery: return handle == "modula.digital"
+        case .builders, .grants: return handle == "modula.digital" || handle == "muse"
+        case .approval: return handle == "modula.digital" || handle == "nicola"
+        default: return true
+        }
+    }
+
+    /// The browser only gets this fixed origin and an allowlisted destination.
+    /// No account, bearer, MFA response or local file is forwarded.
+    var consoleURL: URL {
+        let base = URL(string: "https://sign.modula.digital/")!
+        switch self {
+        case .overview: return base
+        case .accounts, .guide: return base.appendingPathComponent(rawValue)
+        default: return base.appending(queryItems: [URLQueryItem(name: "tab", value: rawValue)])
+        }
+    }
+}
+
+enum StudioFailure: Error, LocalizedError {
+    case identifier, changed, reason, package, proof, digest, invitation, file, account, pair, distribution
+
+    var errorDescription: String? {
+        switch self {
+        case .identifier: "Check the identifier or GitHub owner/repository."
+        case .changed: "The selection changed. Reload it and review the current details."
+        case .reason: "Add an audit reason of at least eight characters. Omit secrets."
+        case .package: "The package, file inventory or declared bundles don’t match. Choose the original MPS 1.1 development archive."
+        case .proof: "Select an active account other than yourself and check its eligibility."
+        case .digest: "Review the exact candidate and provide a valid evidence reference."
+        case .invitation: "Choose 1–90 days and 1–1,000 uses."
+        case .file: "Choose an original modula.product.json or an MPS 1.1 .modula or .tgz file."
+        case .account: "This session changed. Reopen Developer Studio."
+        case .pair: "Choose the original .tgz and .provenance.json together. Check the names, release details and package checksum."
+        case .distribution: "Couldn’t match this version with an eligible, verified release. Check the product, permissions and device version in Product Hub."
+        }
+    }
+}
+
+enum StudioInput {
+    static func cursor(_ value: String?) -> String {
+        guard let value, !value.isEmpty, let cursor = value.addingPercentEncoding(withAllowedCharacters: .alphanumerics)
+        else { return "" }
+        return "&cursor=" + cursor
+    }
+
+    static func id(_ value: String) throws -> String {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.wholeMatch(of: /[a-zA-Z0-9][a-zA-Z0-9._-]{0,179}/) != nil,
+              !text.contains("..") else { throw StudioFailure.identifier }
+        return text
+    }
+
+    static func repository(_ input: String) throws -> String {
+        var name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "https://github.com/"
+        if name.lowercased().hasPrefix(prefix) { name.removeFirst(prefix.count) }
+        if name.hasSuffix("/") { name.removeLast() }
+        if name.hasSuffix(".git") { name.removeLast(4) }
+        guard name.wholeMatch(of: /[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_.-]{1,100}/) != nil,
+              !name.hasSuffix("/."), !name.hasSuffix("/..") else { throw StudioFailure.identifier }
+        return name
+    }
+
+    static func reason(_ value: String) throws -> JSONValue {
+        let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (8...500).contains(clean.count) else { throw StudioFailure.reason }
+        return .string(clean)
+    }
+
+    static func grant(publisher: String, account: String, actor: String, firstParty: Bool,
+                      probation: Bool, reason: String) throws -> [String: JSONValue] {
+        let target = try id(account)
+        guard !actor.isEmpty, target.lowercased() != actor.lowercased(), !(firstParty && probation) else {
+            throw StudioFailure.proof
+        }
+        return ["publisherId": .string(try id(publisher)), "accountId": .string(target),
+                "firstPartyAuthorized": .bool(firstParty), "probationary": .bool(probation),
+                "reason": try self.reason(reason)]
+    }
+
+    static func invitation(days: Int, limit: Int, release: String, now: Date = Date()) throws -> [String: JSONValue] {
+        guard (1...90).contains(days), (1...1000).contains(limit) else { throw StudioFailure.invitation }
+        var body: [String: JSONValue] = ["maxUses": .number(Double(limit)), "maxAccounts": .number(Double(limit)),
+            "expiresAt": .string(ISO8601DateFormatter().string(from: now.addingTimeInterval(Double(days) * 86400)))]
+        if !release.isEmpty { body["developerReleaseId"] = .string(try id(release)) }
+        return body
+    }
+
+    static func freshHealth(_ sample: JSONValue, now: Date) -> Bool {
+        guard let time = sample["observedAt"]?.number, time.isFinite,
+              ["active", "sealed", "standby", "uninitialized", "unknown"].contains(sample["vault"]?.string),
+              ["present", "unavailable", "unknown"].contains(sample["credential"]?.string) else { return false }
+        let age = now.timeIntervalSince1970 * 1000 - time
+        return age >= -5000 && age < 90000
+    }
+}
+
+extension JSONValue {
+    func studioText(_ key: String) -> String { self[key]?.string ?? "" }
+    func studioRows(_ key: String) -> [JSONValue] { self[key]?.array ?? [] }
+
+    var studioDescription: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let bytes = try? encoder.encode(self) else { return "" }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+}
+
+struct StudioCandidate: Equatable, Sendable {
+    let job: String
+    let row: JSONValue
+    var digest: String { row.studioText("approval_candidate_sha256") }
+    var path: String { "/v1/admin/signing/approval-candidates/" + job }
+
+    init(_ row: JSONValue, job: String) throws {
+        guard job.wholeMatch(of: /prj_[0-9a-f-]{36}/) != nil, row.studioText("job_id") == job,
+              !row.studioText("module_id").isEmpty, !row.studioText("publisher_id").isEmpty,
+              !row.studioText("created_by_account_id").isEmpty else { throw StudioFailure.changed }
+        self.row = row
+        self.job = job
+    }
+
+    func canApprove(actor: String) -> Bool {
+        guard !actor.isEmpty, row.studioText("created_by_account_id").lowercased() != actor.lowercased(),
+              row.studioText("state") == "awaiting_approval", row["approval_sha256"] == .null,
+              row.studioText("artifact_sha256").wholeMatch(of: /[a-f0-9]{64}/) != nil,
+              digest.wholeMatch(of: /[a-f0-9]{64}/) != nil,
+              !row.studioText("source_commit").isEmpty, !row.studioText("source_repository").isEmpty,
+              !row.studioText("release_tag").isEmpty, case .object(let facts) = row["approval_candidate_facts"],
+              !facts.isEmpty, let permissions = row["permission_delta"], permissions != .null else { return false }
+        return true
+    }
+
+    func approval(actor: String, reviewed: Bool, evidence: String) throws -> [String: JSONValue] {
+        let ref = evidence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard reviewed, canApprove(actor: actor),
+              ref.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._:\/@+-]{2,239}/) != nil else { throw StudioFailure.digest }
+        return ["candidateSha256": .string(digest), "evidenceReference": .string(ref)]
+    }
+}
+
+extension BuilderSession {
+    func studioWrite(_ path: String, method: String = "POST", _ fields: [String: JSONValue] = [:]) async throws -> JSONValue {
+        try Task.checkCancellation()
+        guard await client.isCurrent(binding) else { throw StudioFailure.account }
+        let response = try await client.authenticatedJSON(method, path: path,
+            body: method == "DELETE" ? nil : .object(fields), idempotencyKey: UUID().uuidString, expectedAccount: binding)
+        guard await client.isCurrent(binding) else { throw StudioFailure.account }
+        return response
+    }
+
+    func decide(_ candidate: StudioCandidate, invalidate: Bool, reviewed: Bool, note: String) async throws {
+        let body: [String: JSONValue]
+        if invalidate {
+            guard reviewed, candidate.row.studioText("state") == "ready_for_signing",
+                  !candidate.row.studioText("approval_sha256").isEmpty else { throw StudioFailure.changed }
+            body = ["reason": try StudioInput.reason(note)]
+        } else {
+            body = try candidate.approval(actor: binding.accountID, reviewed: reviewed, evidence: note)
+        }
+        guard try await read(candidate.path) == candidate.row else { throw StudioFailure.changed }
+        _ = try await studioWrite(candidate.path + (invalidate ? "/invalidate" : "/approve"), body)
+    }
+}

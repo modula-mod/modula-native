@@ -21,7 +21,7 @@ enum DeveloperStudioLanguage {
 struct DeveloperStudioView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.scenePhase) private var phase
-    @State private var access: BuilderAccess?
+    @State private var studioSession: BuilderSession?
     private var builderAccount: String? { app.auth.accountChangeInFlight ? nil : app.auth.account?.accountId }
     @State private var projects: [DeveloperModuleDraft] = []
     @State private var draft = DeveloperModuleDraft.new(name: "", template: "records")
@@ -41,8 +41,8 @@ struct DeveloperStudioView: View {
             if editing {
                 editor
             } else {
-                if let access, access.session.binding.accountID == builderAccount {
-                    BuilderSigningSection(access: access)
+                if let studioSession, studioSession.binding.accountID == builderAccount {
+                    BuilderSigningSection(session: studioSession)
                 }
                 gallery
                 creator
@@ -58,22 +58,20 @@ struct DeveloperStudioView: View {
             }
         }
         .onAppear { reload() }
-        .task(id: builderAccount) { await checkMembership() }
+        .task(id: builderAccount) { await bindStudioSession() }
         .onChange(of: phase) { _, value in
-            if value == .active { Task { await checkMembership() } }
+            if value == .active { Task { await bindStudioSession() } }
         }
         .accessibilityIdentifier("developer.studio")
     }
 
-    private func checkMembership() async {
+    private func bindStudioSession() async {
         guard let id = builderAccount, let binding = await app.client.currentAccountBinding(), binding.accountID == id else {
-            access = nil
+            studioSession = nil
             return
         }
-        let session = BuilderSession(client: app.client, binding: binding)
-        let products = try? await session.products()
         guard !Task.isCancelled, builderAccount == id, await app.client.isCurrent(binding) else { return }
-        access = products.map { BuilderAccess(session: session, products: $0) }
+        studioSession = BuilderSession(client: app.client, binding: binding)
     }
 
     private var gallery: some View {

@@ -944,14 +944,18 @@ actor GreenfieldClient {
     }
 
     /// Downloads an immutable registry artifact and requires the expected SHA-256.
-    func downloadVerifiedArtifact(ref: String, expectedSha256: String, maximumBytes: Int = 1_048_576) async throws -> Data {
+    func downloadVerifiedArtifact(ref: String, expectedSha256: String, maximumBytes: Int = 1_048_576,
+                                  expectedAccount: AccountBinding? = nil) async throws -> Data {
+        try requireCurrent(expectedAccount)
         guard InstallDescriptorVerifier.isHex64(expectedSha256) else { throw APIError.invalidResponse }
         guard let baseURL else { throw APIError.invalidResponse }
         let url = try Self.registryArtifactURL(ref: ref, expectedSha256: expectedSha256, baseURL: baseURL)
         var request = try await mediaRequest(for: url)
+        try requireCurrent(expectedAccount)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.allowsCellularAccess = UserDefaults.standard.bool(forKey: "settings.downloads.allowCellular")
         let (data, response) = try await artifactTransport.data(for: request)
+        try requireCurrent(expectedAccount)
         guard let http = response as? HTTPURLResponse,
               (200...299).contains(http.statusCode),
               data.count <= maximumBytes else { throw APIError.invalidResponse }

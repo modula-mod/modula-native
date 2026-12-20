@@ -417,6 +417,14 @@
 		M90100000000000000000008 /* ModuleProjectGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000008 /* ModuleProjectGenerator.swift */; };
 		B7F0803D79C993F64808F671 /* BuilderSigning.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDAAB97A9E402CFBE3232BDE /* BuilderSigning.swift */; };
 		3240B6B84CEF3F74E09A3FAA /* BuilderSigningView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */; };
+		86D866944CABF7E6FDA5415E /* BuilderStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */; };
+		72AC538DEAA295D32C5927B2 /* StudioPackage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFCAC676DB20AA107EB21D8E /* StudioPackage.swift */; };
+		C898C3F656D3F49525E95AAF /* StudioDistribution.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72DACE759AB59EF41E946351 /* StudioDistribution.swift */; };
+		A9F3AA3BF13DC7307D33A3BF /* StudioDistributionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5AE012AAF5E6B9726454278 /* StudioDistributionView.swift */; };
+		225BF65607E259AE0C1122A6 /* BuilderWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5272A919CFC69543B36206E /* BuilderWorkspaceView.swift */; };
+		C87E0047809D698D9EFAD169 /* StudioPublishingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF9F853656F293145B1FCB4C /* StudioPublishingView.swift */; };
+		440CEE978560F81629E5DD1D /* StudioCodesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ED352ED38B89A52BB320A1B /* StudioCodesView.swift */; };
+		C73C9B6DBC0B20BB0958D229 /* StudioOperatorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15BF1505F8B6CF41E334BD7A /* StudioOperatorView.swift */; };
 		M90100000000000000000009 /* DeveloperStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000009 /* DeveloperStudioView.swift */; };
 		93AFDE81000E32DA131CDFB4 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46F14EB7791E789BBE2A473A /* HomeView.swift */; };
 		98B1FF0A78D3F224FB40C690 /* IntelligenceToolValidation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4CC36E2CB4875EBEDB19A1A /* IntelligenceToolValidation.swift */; };
@@ -1522,6 +1530,14 @@
 		M80100000000000000000008 /* ModuleProjectGenerator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleProjectGenerator.swift; path = Features/Developer/ModuleProjectGenerator.swift; sourceTree = "<group>"; };
 		DDAAB97A9E402CFBE3232BDE /* BuilderSigning.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderSigning.swift; path = Features/Developer/BuilderSigning.swift; sourceTree = "<group>"; };
 		96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderSigningView.swift; path = Features/Developer/BuilderSigningView.swift; sourceTree = "<group>"; };
+		FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderStudio.swift; path = Features/Developer/BuilderStudio.swift; sourceTree = "<group>"; };
+		BFCAC676DB20AA107EB21D8E /* StudioPackage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioPackage.swift; path = Features/Developer/StudioPackage.swift; sourceTree = "<group>"; };
+		72DACE759AB59EF41E946351 /* StudioDistribution.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioDistribution.swift; path = Features/Developer/StudioDistribution.swift; sourceTree = "<group>"; };
+		D5AE012AAF5E6B9726454278 /* StudioDistributionView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioDistributionView.swift; path = Features/Developer/StudioDistributionView.swift; sourceTree = "<group>"; };
+		E5272A919CFC69543B36206E /* BuilderWorkspaceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderWorkspaceView.swift; path = Features/Developer/BuilderWorkspaceView.swift; sourceTree = "<group>"; };
+		CF9F853656F293145B1FCB4C /* StudioPublishingView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioPublishingView.swift; path = Features/Developer/StudioPublishingView.swift; sourceTree = "<group>"; };
+		2ED352ED38B89A52BB320A1B /* StudioCodesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioCodesView.swift; path = Features/Developer/StudioCodesView.swift; sourceTree = "<group>"; };
+		15BF1505F8B6CF41E334BD7A /* StudioOperatorView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioOperatorView.swift; path = Features/Developer/StudioOperatorView.swift; sourceTree = "<group>"; };
 		M80100000000000000000009 /* DeveloperStudioView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DeveloperStudioView.swift; path = Features/Developer/DeveloperStudioView.swift; sourceTree = "<group>"; };
 		AD892F52CC60A67EF80BCB01 /* IntelligenceError.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceError.swift; path = Core/Intelligence/Contracts/IntelligenceError.swift; sourceTree = "<group>"; };
 		ADB419E3CAE3BA05CB1C1E59 /* ModulaDesignSystem.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaDesignSystem.swift; path = DesignSystem/ModulaDesignSystem.swift; sourceTree = "<group>"; };
@@ -3134,6 +3150,14 @@
 				M80100000000000000000008 /* ModuleProjectGenerator.swift */,
 				DDAAB97A9E402CFBE3232BDE /* BuilderSigning.swift */,
 				96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */,
+				FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */,
+				BFCAC676DB20AA107EB21D8E /* StudioPackage.swift */,
+				72DACE759AB59EF41E946351 /* StudioDistribution.swift */,
+				D5AE012AAF5E6B9726454278 /* StudioDistributionView.swift */,
+				E5272A919CFC69543B36206E /* BuilderWorkspaceView.swift */,
+				CF9F853656F293145B1FCB4C /* StudioPublishingView.swift */,
+				2ED352ED38B89A52BB320A1B /* StudioCodesView.swift */,
+				15BF1505F8B6CF41E334BD7A /* StudioOperatorView.swift */,
 				M80100000000000000000009 /* DeveloperStudioView.swift */,
 				A60100000000000000000001 /* NodusAnswer.swift */,
 				A60100000000000000000002 /* NodusFreshnessClassifier.swift */,
@@ -4280,6 +4304,14 @@
 				M90100000000000000000008 /* ModuleProjectGenerator.swift in Sources */,
 				B7F0803D79C993F64808F671 /* BuilderSigning.swift in Sources */,
 				3240B6B84CEF3F74E09A3FAA /* BuilderSigningView.swift in Sources */,
+				86D866944CABF7E6FDA5415E /* BuilderStudio.swift in Sources */,
+				72AC538DEAA295D32C5927B2 /* StudioPackage.swift in Sources */,
+				C898C3F656D3F49525E95AAF /* StudioDistribution.swift in Sources */,
+				A9F3AA3BF13DC7307D33A3BF /* StudioDistributionView.swift in Sources */,
+				225BF65607E259AE0C1122A6 /* BuilderWorkspaceView.swift in Sources */,
+				C87E0047809D698D9EFAD169 /* StudioPublishingView.swift in Sources */,
+				440CEE978560F81629E5DD1D /* StudioCodesView.swift in Sources */,
+				C73C9B6DBC0B20BB0958D229 /* StudioOperatorView.swift in Sources */,
 				M90100000000000000000009 /* DeveloperStudioView.swift in Sources */,
 				36217ECF8FA82AEF220905B2 /* ModuleSession.swift in Sources */,
 				EE84C2D615FD8B38CF506921 /* ModuleCompatibility.swift in Sources */,

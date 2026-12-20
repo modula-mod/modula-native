@@ -60,6 +60,12 @@ struct BuilderTag: Equatable, Identifiable, Sendable {
 
 struct BuilderJob: Equatable, Identifiable, Sendable {
     enum Step: String { case validate, sign, publish }
+    enum Control: String { case cancel, resume }
+    var control: Control? {
+        guard let actions = data["actions"], !["published", "conflicted"].contains(state) else { return nil }
+        if state == "cancelled" { return actions["canResume"]?.bool == true ? .resume : nil }
+        return actions["canCancel"]?.bool == true ? .cancel : nil
+    }
     let id: String
     let tag: String
     let source: String
@@ -107,7 +113,9 @@ struct BuilderJob: Equatable, Identifiable, Sendable {
         if state == "ready_for_review", actions["canPublish"]?.bool == true,
            data["signature"]?["state"]?.string == "verified",
            let receipt = data["signing"]?["receipt"], receipt["provider"]?.string == "VAULT_TRANSIT",
-           receipt["approvalSha256"]?.string == approval, receipt["verifiedAt"]?.string != nil {
+           receipt["approvalSha256"]?.string == approval, receipt["verifiedAt"]?.string != nil,
+           receipt["grantId"]?.string == grant, let epoch = receipt["productEpoch"]?.number,
+           epoch >= 0, epoch.rounded() == epoch {
             return .publish
         }
         return nil
@@ -151,6 +159,15 @@ struct BuilderSession: Sendable {
             throw Failure.changed
         }
         return job
+    }
+
+    func change(_ job: BuilderJob, for product: BuilderProduct, control: BuilderJob.Control) async throws -> BuilderJob {
+        guard job.control == control, try await products().contains(product),
+              try await BuilderJob(read(job.path), for: product) == job else { throw Failure.changed }
+        let row = try await studioWrite(job.path + "/" + control.rawValue)
+        guard let result = BuilderJob(row, for: product), result.id == job.id,
+              result.tag == job.tag, result.source == job.source else { throw Failure.changed }
+        return result
     }
 
     func advance(_ job: BuilderJob, for product: BuilderProduct, grantID: String?,
