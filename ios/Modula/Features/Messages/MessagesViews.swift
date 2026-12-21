@@ -210,7 +210,9 @@ struct ConversationListView: View {
         nonmutating set { filterRaw = newValue.rawValue }
     }
     /// Remembered, so "Your circle" doesn't pop in and out each time you come back to the inbox.
-    @AppStorage("messages.circle.open") private var circleOpen = false
+    @AppStorage("messages.circle.open") private var circleOpen = true
+    @State private var circlePinned = false
+    @State private var circleManualCompact = false
     @State private var showCompose = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selecting = false
@@ -619,9 +621,12 @@ struct ConversationListView: View {
                 .opacity(titleCollapsed ? 0 : 1)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: titleCollapsed)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { largeTitleHeight = $0 }
-            if circleOpen && !circle.isEmpty && app.messaging.conversationQuery.isEmpty {
+            if circleOpen && !circle.isEmpty && app.messaging.conversationQuery.isEmpty && !circleManualCompact {
                 circleRow
-                    .transition(.opacity)
+                    .opacity(circlePinned ? 0 : 1)
+                    .scaleEffect(circlePinned ? 0.94 : 1.0, anchor: .top)
+                    .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: circlePinned)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
             MessagesGlassSearchField(text: Bindable(app.messaging).conversationQuery, prompt: "Find a conversation", focusTick: searchFocusTick)
                 .padding(.horizontal, ModulaLayout.contentInset)
@@ -798,43 +803,74 @@ struct ConversationListView: View {
         }
     }
 
-    /// The circle springs open into a scrollable row; tap a face to jump into that chat (Fitts: big targets).
+    /// Refined "Your circle" rail at the top of Chats; smoothly hands off to
+    /// pinnedCircleBar under the collapsed nav bar as the list scrolls.
     private var circleRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Your circle")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, ModulaLayout.contentInset)
-                .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text("Your circle")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                    .tracking(0.5)
+                    .accessibilityAddTraits(.isHeader)
+                Text("\(circle.count)")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Color.primary.opacity(0.08), in: Capsule())
+                Spacer(minLength: 0)
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)) {
+                        circleManualCompact = true
+                    }
+                } label: {
+                    Label("Pin", systemImage: "pin")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.primary.opacity(0.07), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("messages.circle.pin")
+            }
+            .padding(.horizontal, ModulaLayout.contentInset)
             ScrollView(.horizontal, showsIndicators: false) {
                 let value = InboxCircle.compute(app.messaging.conversations)
-                HStack(alignment: .top, spacing: 16) {
-                    ForEach(value.people, id: \.0) { item in
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(circle, id: \.0) { item in
                         let unread = value.unread.contains(item.0)
                         Button {
-                            HapticEngine.shared.play(.navigation)
-                            app.navigation.push(.messages(.conversation(item.0)))
+                            if let convo = app.messaging.conversations.first(where: { $0.id == item.0 }) { open(convo) }
                         } label: {
                             VStack(spacing: 6) {
-                                ModulaAvatar(initials: item.1.initials, url: item.1.avatarURL, size: 58, name: item.1.displayName)
-                                    // Round 49: unread chats in your circle get an accent dot.
-                                    .overlay(alignment: .topTrailing) {
-                                        if unread {
-                                            Circle().fill(app.appearance.liveAccent)
-                                                .frame(width: 14, height: 14)
-                                                .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
-                                                .offset(x: 1, y: -1)
-                                                .transition(.scale.combined(with: .opacity))
-                                        }
+                                ZStack {
+                                    Circle()
+                                        .strokeBorder(
+                                            unread ? app.appearance.liveAccent : Color.primary.opacity(0.14),
+                                            lineWidth: unread ? 2.2 : 1.0
+                                        )
+                                        .frame(width: 62, height: 62)
+                                    ModulaAvatar(initials: item.1.initials, url: item.1.avatarURL, size: 54)
+                                }
+                                .overlay(alignment: .topTrailing) {
+                                    if unread {
+                                        Circle().fill(app.appearance.liveAccent)
+                                            .frame(width: 13, height: 13)
+                                            .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
+                                            .offset(x: 1, y: 1)
+                                            .transition(.scale.combined(with: .opacity))
                                     }
-                                // Wraps to a second line instead of cutting a long first name off.
+                                }
                                 Text(item.1.displayName.split(separator: " ").first.map(String.init) ?? item.1.displayName)
-                                    .font(.caption.weight(unread ? .bold : .medium))
-                                    .foregroundStyle(.primary)
+                                    .font(.caption.weight(unread ? .semibold : .medium))
+                                    .foregroundStyle(unread ? .primary : .secondary)
                                     .multilineTextAlignment(.center)
-                                    .lineLimit(2)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(width: 66)
+                                    .lineLimit(1)
+                                    .frame(width: 64)
                             }
                         }
                         .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
@@ -847,7 +883,84 @@ struct ConversationListView: View {
             .scrollClipDisabled()
         }
         .padding(.top, 4)
+        .padding(.bottom, 2)
         .accessibilityIdentifier("messages.circle")
+    }
+
+    /// Compact Liquid Glass pinned circle strip that morphs in below the
+    /// collapsed "Chats" header when scrolling down, keeping circle chats
+    /// one tap away with zero harsh clipping behind the nav bar.
+    private func pinnedCircleBar(proxy: ScrollViewProxy) -> some View {
+        let value = InboxCircle.compute(app.messaging.conversations)
+        return HStack(spacing: 10) {
+            HStack(spacing: 5) {
+                Image(systemName: "person.2.fill")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text("Circle")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.leading, 4)
+
+            HStack(spacing: 6) {
+                ForEach(Array(circle.prefix(6)), id: \.0) { item in
+                        let unread = value.unread.contains(item.0)
+                        Button {
+                            if let convo = app.messaging.conversations.first(where: { $0.id == item.0 }) { open(convo) }
+                        } label: {
+                            ModulaAvatar(initials: item.1.initials, url: item.1.avatarURL, size: 32)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(unread ? app.appearance.liveAccent : Color.primary.opacity(0.14),
+                                                      lineWidth: unread ? 1.8 : 0.8)
+                                )
+                                .overlay(alignment: .topTrailing) {
+                                    if unread {
+                                        Circle().fill(app.appearance.liveAccent)
+                                            .frame(width: 9, height: 9)
+                                            .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
+                                    }
+                                }
+                        }
+                        .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
+                        .accessibilityLabel(unread ? "Chat with \(item.1.displayName), unread" : "Chat with \(item.1.displayName)")
+                    }
+            }
+            Spacer(minLength: 0)
+
+            Button {
+                HapticEngine.shared.play(.selection)
+                withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
+                    circleManualCompact = false
+                    proxy.scrollTo(Self.topRowID, anchor: .top)
+                }
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, height: 26)
+                    .background(Color.primary.opacity(0.08), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back to top of Chats")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .modulaGlass(in: Capsule(), interactive: true, specular: true)
+        .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
+        .background(
+            LinearGradient(
+                colors: [Color(uiColor: .systemBackground).opacity(0.92),
+                         Color(uiColor: .systemBackground).opacity(0.0)],
+                startPoint: .top, endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+        )
+        .accessibilityIdentifier("messages.circle.pinned")
     }
 
     /// Hardware keyboard, from the one registry (find 247): ⌘N new
@@ -969,7 +1082,7 @@ struct ConversationListView: View {
             .frame(maxHeight: .infinity, alignment: .top)
             // Nothing scrolls here, so a collapse left over from
             // the list must not keep the only title invisible.
-            .onAppear { titleCollapsed = false }
+            .onAppear { titleCollapsed = false; circlePinned = false }
             .transition(.opacity)
         } else {
             ScrollViewReader { proxy in
@@ -1028,9 +1141,23 @@ struct ConversationListView: View {
                                            titleHeight: largeTitleHeight)
             } action: { _, zone in
                 switch zone {
-                case .collapsed: titleCollapsed = true
-                case .expanded: titleCollapsed = false
+                case .collapsed:
+                    titleCollapsed = true
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)) {
+                        circlePinned = true
+                    }
+                case .expanded:
+                    titleCollapsed = false
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)) {
+                        circlePinned = false
+                    }
                 case .holding: break
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if (circlePinned || circleManualCompact) && circleOpen && !circle.isEmpty && app.messaging.conversationQuery.isEmpty {
+                    pinnedCircleBar(proxy: proxy)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
             // Find 387: depth grades the stage, release commits exactly

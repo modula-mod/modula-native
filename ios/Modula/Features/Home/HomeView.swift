@@ -97,6 +97,7 @@ struct HomeView: View {
     /// because vertical space matters; the row's own vertical drag
     /// and the small control beside the heading both write this.
     @State private var storiesCardsExpanded = false
+    @State private var storiesMorphProgress: CGFloat = 0
     @AccessibilityFocusState private var feedPickerFocused: Bool
     @AccessibilityFocusState private var feedPillFocused: Bool
     @ScaledMetric(relativeTo: .body) private var feedPickerRowHeight: CGFloat = 50
@@ -1059,11 +1060,7 @@ struct HomeView: View {
                                             Image(systemName: "chevron.down")
                                                 .font(.caption.weight(.bold))
                                                 .foregroundStyle(.primary)
-                                                .rotationEffect(.degrees(storiesCardsExpanded ? 180 : 0))
-                                                // One glyph, one clean turn, on the morph's own
-                                                // critically damped curve: the overshooting spring
-                                                // on the whole glass button swung it past upside
-                                                // down and back through odd angles (2026-12-17 video).
+                                                .rotationEffect(.degrees(Double(storiesMorphProgress) * 180))
                                                 .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 1.0),
                                                            value: storiesCardsExpanded)
                                                 .frame(width: 28, height: 28)
@@ -1105,7 +1102,8 @@ struct HomeView: View {
                                             app.navigation.push(.stories(.create))
                                             HapticEngine.shared.play(.navigation)
                                         },
-                                        cardsExpanded: $storiesCardsExpanded
+                                        cardsExpanded: $storiesCardsExpanded,
+                                        morphLiveProgress: $storiesMorphProgress
                                     )
                                     // Edge to edge: bleed past both content insets so rings scroll off-screen
                                     // under the trailing fade instead of being clipped mid-ring.
@@ -4700,19 +4698,24 @@ struct HomeSectionEditor: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                previewHeader
-                ScrollViewReader { proxy in
-                    List {
-                        presetsSection
-                        onHomeSection(proxy: proxy)
-                        gallerySection
-                        widgetsSection
-                        savedSection
+            ScrollViewReader { proxy in
+                List {
+                    Section {
+                        previewHeader
+                            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                     }
-                    .environment(\.editMode, .constant(.active))
-                    .customiseHomePreviewScroll(state: previewCollapse)
+                    presetsSection
+                    onHomeSection(proxy: proxy)
+                    gallerySection
+                    widgetsSection
+                    savedSection
                 }
+                .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
+                .background(Color(uiColor: .systemGroupedBackground))
+                .environment(\.editMode, .constant(.active))
             }
             .navigationTitle("Customise Home")
             .navigationBarTitleDisplayMode(.inline)
@@ -4748,7 +4751,14 @@ struct HomeSectionEditor: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    MessagesDoneButton { dismiss() }
+                    Button {
+                        dismiss()
+                    } label: {
+                        Text("Done")
+                            .font(.subheadline.weight(.semibold))
+                            .fixedSize()
+                    }
+                    .accessibilityIdentifier("home.edit.done")
                 }
             }
             .sheet(isPresented: $showsWidgetGallery) {
@@ -4782,9 +4792,7 @@ struct HomeSectionEditor: View {
                 stagedBar(stagedPreset)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
+        .padding(.vertical, 2)
         .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: stagedPreset)
     }
 
