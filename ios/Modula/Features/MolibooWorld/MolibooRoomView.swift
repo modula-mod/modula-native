@@ -182,30 +182,39 @@ struct MolibooRoomView: View {
         // top edge: the panel rests against the geometry reader's
         // bottom, which sits one top safe area above the screen's
         // bottom, hence the added inset.
-        let topExtension: CGFloat = embeddedInShell ? 0 : geo.safeAreaInsets.top
+        // Full-bleed from the very top edge: both pushed and embedded in the
+        // World shell, the room reaches up behind the status bar, title, and
+        // floating Liquid Glass nav pill, matching how Home bleeds from top.
+        let topExtension: CGFloat = geo.safeAreaInsets.top
         let sceneHeight = max(0, geo.size.height + topExtension
                                  - panelHeight(in: geo))
+        let chipTopPadding: CGFloat = embeddedInShell
+            ? geo.safeAreaInsets.top
+                + MolibooHomeStageGeometry.headerInsetHeight
+                + MolibooHomeStageGeometry.sectionBarHeight
+                + ModulaSpacing.xs
+            : geo.safeAreaInsets.top + 60
         return GeometryReader { sceneGeo in
             let frame = MolibooRoomSceneLayout.fittedRect(
                 in: CGRect(origin: .zero, size: sceneGeo.size))
             ZStack {
                 MolibooRoomScene(selection: selection, period: period, now: now)
-                MolibooRoomAtmosphereOverlay(period: period, animating: !reduceMotion && !lowPower && scenePhase == .active)
-                    .allowsHitTesting(false)
+                MolibooRoomAtmosphereOverlay(
+                    period: period,
+                    lampLit: MolibooRoomLight.lampLit(period: period, lamp: selection.item(.lamp)),
+                    animating: !reduceMotion && !lowPower && scenePhase == .active
+                )
+                .allowsHitTesting(false)
                 furnitureTargets(in: frame)
                 being(in: frame)
                 lightChip
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.top, embeddedInShell ? ModulaSpacing.sm : geo.safeAreaInsets.top + 60)
+                    .padding(.top, chipTopPadding)
                     .padding(.leading, ModulaSpacing.md)
             }
         }
         .frame(width: geo.size.width, height: sceneHeight)
-        // Pushed, the scene reaches up under the floating header.
-        // Embedded in the shell, the frame already starts below the
-        // shell's chrome (the shell's clearance inset), so there is
-        // nothing to reach under.
-        .ignoresSafeArea(edges: embeddedInShell ? [] : .top)
+        .ignoresSafeArea(edges: .top)
     }
 
     /// The catalogue panel's current height: its resting height at
@@ -215,7 +224,7 @@ struct MolibooRoomView: View {
     /// disagree about where the panel begins.
     private func panelHeight(in geo: GeometryProxy) -> CGFloat {
         let fullHeight = geo.size.height
-            + (embeddedInShell ? 0 : geo.safeAreaInsets.top) + geo.safeAreaInsets.bottom
+            + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
         let resting = panelDetent.fraction * fullHeight
         return min(fullHeight * 0.97,
                    max(fullHeight * 0.30, resting - panelDrag))
@@ -376,6 +385,9 @@ struct MolibooRoomView: View {
         case .seat: CGRect(x: 0.66, y: 0.645, width: 0.315, height: 0.255)
         case .lamp: CGRect(x: 0.755, y: 0.30, width: 0.13, height: 0.34)
         case .corner: CGRect(x: 0.165, y: 0.24, width: 0.15, height: 0.37)
+        case .plant: selection.item(.plant).motif == "ivy" ? CGRect(x: 0.295, y: 0.04, width: 0.095, height: 0.25) : CGRect(x: 0.305, y: 0.44, width: 0.10, height: 0.20)
+        case .art: CGRect(x: 0.74, y: 0.095, width: 0.11, height: 0.13)
+        case .decor: CGRect(x: 0.56, y: 0.77, width: 0.13, height: 0.13)
         }
     }
 
@@ -878,48 +890,91 @@ struct MolibooRoomDoor: View {
 
 private struct MolibooRoomAtmosphereOverlay: View {
     let period: MolibooTimeOfDay
+    var lampLit: Bool = false
     let animating: Bool
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                // Diagonal volumetric light shaft from the window
+                // Soft slanting volumetric sunlight / moonlight shaft from the window
                 LinearGradient(
                     colors: [
-                        (period.isDark ? Color(red: 0.56, green: 0.68, blue: 1.0) : Color(red: 1.0, green: 0.94, blue: 0.76))
-                            .opacity(period.isDark ? 0.14 : 0.22),
+                        windowTint.opacity(windowOpacity),
+                        windowTint.opacity(windowOpacity * 0.35),
                         Color.clear
                     ],
-                    startPoint: .topTrailing,
-                    endPoint: .bottomLeading
+                    startPoint: UnitPoint(x: 0.55, y: 0.25),
+                    endPoint: UnitPoint(x: 0.35, y: 0.96)
                 )
                 .blendMode(.screen)
 
-                // Warm ambient lamp glow on the left/bedside
-                RadialGradient(
-                    colors: [
-                        Color(red: 1.0, green: 0.76, blue: 0.38).opacity(period.isDark ? 0.34 : 0.16),
-                        Color(red: 1.0, green: 0.64, blue: 0.28).opacity(period.isDark ? 0.12 : 0.05),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.24, y: 0.56),
-                    startRadius: 8,
-                    endRadius: max(geo.size.width, geo.size.height) * 0.58
-                )
+                // Warm lamp bounce on the right side when evening/night lamp is lit
+                if lampLit {
+                    RadialGradient(
+                        colors: [
+                            Color(red: 1.0, green: 0.80, blue: 0.42).opacity(0.32),
+                            Color(red: 1.0, green: 0.68, blue: 0.30).opacity(0.11),
+                            Color.clear
+                        ],
+                        center: UnitPoint(x: 0.80, y: 0.62),
+                        startRadius: 10,
+                        endRadius: max(geo.size.width, geo.size.height) * 0.56
+                    )
+                    .blendMode(.plusLighter)
+                }
+
+                // Delicate floating dust motes catching the window beam
+                Canvas { ctx, size in
+                    let motes: [(CGFloat, CGFloat, CGFloat, Double)] = [
+                        (0.44, 0.54, 2.2, 0.42), (0.51, 0.60, 1.8, 0.36),
+                        (0.47, 0.68, 2.4, 0.32), (0.56, 0.58, 1.6, 0.38),
+                        (0.53, 0.74, 2.0, 0.28), (0.41, 0.64, 1.5, 0.30),
+                        (0.60, 0.67, 1.7, 0.26), (0.48, 0.80, 1.9, 0.24),
+                    ]
+                    let moteColor = period.isDark
+                        ? Color(red: 0.80, green: 0.88, blue: 1.0)
+                        : Color(red: 1.0, green: 0.96, blue: 0.80)
+                    for (mx, my, r, alpha) in motes {
+                        let cx = size.width * mx
+                        let cy = size.height * my
+                        let glowRect = CGRect(x: cx - r * 2.2, y: cy - r * 2.2, width: r * 4.4, height: r * 4.4)
+                        ctx.fill(Path(ellipseIn: glowRect), with: .color(moteColor.opacity(alpha * 0.28)))
+                        let dotRect = CGRect(x: cx - r * 0.5, y: cy - r * 0.5, width: r, height: r)
+                        ctx.fill(Path(ellipseIn: dotRect), with: .color(moteColor.opacity(alpha)))
+                    }
+                }
                 .blendMode(.plusLighter)
 
-                // Soft depth vignette to ground the furniture and companion
+                // Soft depth vignette to frame the room and keep top chrome legible
                 RadialGradient(
                     colors: [
                         Color.clear,
-                        Color.black.opacity(period.isDark ? 0.32 : 0.14)
+                        Color.black.opacity(period.isDark ? 0.30 : 0.12)
                     ],
-                    center: UnitPoint(x: 0.5, y: 0.48),
-                    startRadius: geo.size.width * 0.28,
-                    endRadius: max(geo.size.width, geo.size.height) * 0.76
+                    center: UnitPoint(x: 0.5, y: 0.55),
+                    startRadius: geo.size.width * 0.32,
+                    endRadius: max(geo.size.width, geo.size.height) * 0.80
                 )
                 .blendMode(.multiply)
             }
+        }
+    }
+
+    private var windowTint: Color {
+        switch period {
+        case .morning: Color(red: 1.0, green: 0.94, blue: 0.78)
+        case .afternoon: Color(red: 1.0, green: 0.86, blue: 0.60)
+        case .evening: Color(red: 0.98, green: 0.70, blue: 0.52)
+        case .night: Color(red: 0.58, green: 0.72, blue: 1.0)
+        }
+    }
+
+    private var windowOpacity: Double {
+        switch period {
+        case .morning: 0.20
+        case .afternoon: 0.22
+        case .evening: 0.16
+        case .night: 0.14
         }
     }
 }

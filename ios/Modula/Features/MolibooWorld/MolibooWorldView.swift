@@ -593,8 +593,8 @@ struct MolibooWorldView: View {
         .frame(maxWidth: .infinity, alignment: .top)
         .background(alignment: .top) {
             Group {
-                if selectedTab == .home {
-                    if scrollSteps.bondStripPinned {
+                if selectedTab == .home || selectedTab == .room {
+                    if selectedTab == .home && scrollSteps.bondStripPinned {
                         // Scrolled: a solid scrim behind the header and the
                         // section bar so sheet content never bleeds through
                         // the top chrome.
@@ -898,7 +898,6 @@ struct MolibooWorldView: View {
                                 reduceMotion: reduceMotion,
                                 embeddedInShell: true) { selectTab(.studio) }
                     .id(resident.registryID)
-                    .modifier(MolibooShellTabClearance())
             } else {
                 ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "sofa")
             }

@@ -25,7 +25,7 @@ import SwiftUI
 // on every read, so an old record can never paint a broken room.
 
 enum MolibooRoomCategory: String, CaseIterable, Identifiable, Sendable {
-    case wall, floor, rug, bed, seat, lamp, corner
+    case wall, floor, rug, bed, seat, lamp, corner, plant, art, decor
 
     var id: String { rawValue }
 
@@ -38,6 +38,9 @@ enum MolibooRoomCategory: String, CaseIterable, Identifiable, Sendable {
         case .seat: "Seat"
         case .lamp: "Lamp"
         case .corner: "Corner"
+        case .plant: "Plants"
+        case .art: "Wall Art"
+        case .decor: "Decor"
         }
     }
 
@@ -50,6 +53,9 @@ enum MolibooRoomCategory: String, CaseIterable, Identifiable, Sendable {
         case .seat: "sofa"
         case .lamp: "lamp.floor"
         case .corner: "books.vertical"
+        case .plant: "leaf"
+        case .art: "photo.artframe"
+        case .decor: "sparkles"
         }
     }
 }
@@ -100,6 +106,14 @@ enum MolibooRoomCatalogue {
                         line: "Calm bands of evening colour", motif: "bands",
                         primary: c(0.88, 0.76, 0.70), secondary: c(0.72, 0.62, 0.72),
                         accent: c(0.96, 0.80, 0.58)),
+        MolibooRoomItem(id: "wall.botanical", category: .wall, name: "Botanical linen",
+                        line: "Warm linen with soft sage leaves", motif: "leaves",
+                        primary: c(0.92, 0.90, 0.82), secondary: c(0.82, 0.83, 0.73),
+                        accent: c(0.38, 0.56, 0.40)),
+        MolibooRoomItem(id: "wall.terracotta", category: .wall, name: "Terracotta sun",
+                        line: "Sun-baked clay with arched warmth", motif: "terracotta",
+                        primary: c(0.86, 0.63, 0.50), secondary: c(0.74, 0.48, 0.36),
+                        accent: c(0.96, 0.86, 0.72)),
         // Floor
         MolibooRoomItem(id: "floor.honey-oak", category: .floor, name: "Honey oak",
                         line: "Warm boards, softly worn", motif: "boards",
@@ -125,6 +139,14 @@ enum MolibooRoomCatalogue {
                         line: "Smooth stones in soft grey", motif: "stones",
                         primary: c(0.72, 0.72, 0.70), secondary: c(0.60, 0.61, 0.60),
                         accent: c(0.44, 0.46, 0.45)),
+        MolibooRoomItem(id: "floor.checker", category: .floor, name: "Checkered marble",
+                        line: "Cream and slate squares, softly polished", motif: "checker",
+                        primary: c(0.92, 0.90, 0.85), secondary: c(0.44, 0.46, 0.50),
+                        accent: c(0.72, 0.70, 0.66)),
+        MolibooRoomItem(id: "floor.tatami", category: .floor, name: "Woven tatami",
+                        line: "Calm reed mats with dark cloth trim", motif: "tatami",
+                        primary: c(0.80, 0.77, 0.58), secondary: c(0.72, 0.69, 0.50),
+                        accent: c(0.28, 0.34, 0.30)),
         // Rug
         MolibooRoomItem(id: "rug.bloom", category: .rug, name: "Bloom rug",
                         line: "A round rug with one big flower", motif: "bloom",
@@ -150,6 +172,14 @@ enum MolibooRoomCatalogue {
                         line: "Red and cream checks, ready for tea", motif: "checks",
                         primary: c(0.94, 0.90, 0.84), secondary: c(0.84, 0.44, 0.40),
                         accent: c(0.70, 0.32, 0.30)),
+        MolibooRoomItem(id: "rug.kilim", category: .rug, name: "Woven kilim",
+                        line: "Warm geometric diamonds with fringe", motif: "kilim",
+                        primary: c(0.80, 0.42, 0.34), secondary: c(0.94, 0.84, 0.68),
+                        accent: c(0.32, 0.48, 0.56)),
+        MolibooRoomItem(id: "rug.starlight", category: .rug, name: "Starlight oval",
+                        line: "Midnight wool with stitched constellations", motif: "starlight",
+                        primary: c(0.22, 0.25, 0.44), secondary: c(0.30, 0.34, 0.58),
+                        accent: c(0.98, 0.90, 0.62)),
         MolibooRoomItem(id: "rug.none", category: .rug, name: "Bare floor",
                         line: "No rug at all", motif: "none",
                         primary: c(0.85, 0.82, 0.78), secondary: c(0.75, 0.72, 0.68),
@@ -179,6 +209,14 @@ enum MolibooRoomCatalogue {
                         line: "Up the ladder, into the blankets", motif: "loft",
                         primary: c(0.66, 0.50, 0.36), secondary: c(0.82, 0.58, 0.48),
                         accent: c(0.98, 0.86, 0.52)),
+        MolibooRoomItem(id: "bed.futon", category: .bed, name: "Floor futon",
+                        line: "Low cotton mattress with plump pillows", motif: "futon",
+                        primary: c(0.94, 0.91, 0.85), secondary: c(0.46, 0.58, 0.54),
+                        accent: c(0.88, 0.62, 0.44)),
+        MolibooRoomItem(id: "bed.rattan", category: .bed, name: "Rattan daybed",
+                        line: "Woven cane frame with warm linen throws", motif: "rattan",
+                        primary: c(0.78, 0.60, 0.38), secondary: c(0.95, 0.90, 0.82),
+                        accent: c(0.82, 0.52, 0.40)),
         // Seat
         MolibooRoomItem(id: "seat.pebble", category: .seat, name: "Pebble chair",
                         line: "One soft chair, just their size", motif: "chair",
@@ -204,6 +242,14 @@ enum MolibooRoomCatalogue {
                         line: "A low bench with room to sprawl", motif: "bench",
                         primary: c(0.80, 0.72, 0.60), secondary: c(0.52, 0.62, 0.78),
                         accent: c(0.88, 0.62, 0.52)),
+        MolibooRoomItem(id: "seat.beanbag", category: .seat, name: "Plush beanbag",
+                        line: "Deep velvet pouf that hugs right back", motif: "beanbag",
+                        primary: c(0.76, 0.44, 0.52), secondary: c(0.62, 0.34, 0.42),
+                        accent: c(0.96, 0.82, 0.62)),
+        MolibooRoomItem(id: "seat.egg", category: .seat, name: "Hanging egg chair",
+                        line: "Woven basket seat with a soft cushion", motif: "egg",
+                        primary: c(0.74, 0.58, 0.38), secondary: c(0.95, 0.92, 0.86),
+                        accent: c(0.46, 0.64, 0.58)),
         // Lamp
         MolibooRoomItem(id: "lamp.paper-moon", category: .lamp, name: "Paper moon",
                         line: "A round paper lamp that glows at night", motif: "moon",
@@ -225,6 +271,14 @@ enum MolibooRoomCatalogue {
                         line: "A jar of gentle lights on a stand", motif: "jar",
                         primary: c(0.80, 0.88, 0.90), secondary: c(0.50, 0.38, 0.28),
                         accent: c(0.99, 0.90, 0.55)),
+        MolibooRoomItem(id: "lamp.stained", category: .lamp, name: "Stained glass lamp",
+                        line: "Jewel-toned shade with warm amber glow", motif: "stained",
+                        primary: c(0.32, 0.62, 0.58), secondary: c(0.42, 0.34, 0.26),
+                        accent: c(0.98, 0.76, 0.36)),
+        MolibooRoomItem(id: "lamp.fairy", category: .lamp, name: "Fairy string lights",
+                        line: "Twinkling warm bulbs draped along the wall", motif: "fairy",
+                        primary: c(0.99, 0.90, 0.58), secondary: c(0.52, 0.44, 0.36),
+                        accent: c(1.0, 0.82, 0.44)),
         MolibooRoomItem(id: "lamp.none", category: .lamp, name: "No lamp",
                         line: "Just the window light", motif: "none",
                         primary: c(0.85, 0.82, 0.78), secondary: c(0.75, 0.72, 0.68),
@@ -254,6 +308,77 @@ enum MolibooRoomCatalogue {
                         line: "Pointed at the window's stars", motif: "telescope",
                         primary: c(0.80, 0.66, 0.38), secondary: c(0.36, 0.34, 0.44),
                         accent: c(0.94, 0.90, 0.80)),
+        MolibooRoomItem(id: "corner.vinyl", category: .corner, name: "Record console",
+                        line: "Spinning turntable with stacked vinyl sleeves", motif: "vinyl",
+                        primary: c(0.60, 0.42, 0.28), secondary: c(0.20, 0.20, 0.24),
+                        accent: c(0.92, 0.56, 0.38)),
+        MolibooRoomItem(id: "corner.hearth", category: .corner, name: "Mini hearth",
+                        line: "Cosy stone stove with a gentle ember glow", motif: "hearth",
+                        primary: c(0.34, 0.35, 0.38), secondary: c(0.24, 0.25, 0.28),
+                        accent: c(0.98, 0.58, 0.26)),
+        // Plants
+        MolibooRoomItem(id: "plant.monstera", category: .plant, name: "Monstera pot",
+                        line: "Broad split leaves in warm terracotta", motif: "monstera",
+                        primary: c(0.30, 0.56, 0.36), secondary: c(0.78, 0.48, 0.36),
+                        accent: c(0.46, 0.72, 0.46)),
+        MolibooRoomItem(id: "plant.ivy", category: .plant, name: "Hanging ivy",
+                        line: "Trailing green vines from a woven basket", motif: "ivy",
+                        primary: c(0.36, 0.62, 0.40), secondary: c(0.74, 0.58, 0.40),
+                        accent: c(0.54, 0.78, 0.52)),
+        MolibooRoomItem(id: "plant.bonsai", category: .plant, name: "Peace bonsai",
+                        line: "Sculpted mini pine in a glazed dish", motif: "bonsai",
+                        primary: c(0.28, 0.50, 0.34), secondary: c(0.42, 0.56, 0.66),
+                        accent: c(0.54, 0.38, 0.26)),
+        MolibooRoomItem(id: "plant.terrarium", category: .plant, name: "Glass terrarium",
+                        line: "A tiny moss forest under a glass dome", motif: "terrarium",
+                        primary: c(0.42, 0.66, 0.44), secondary: c(0.84, 0.92, 0.95),
+                        accent: c(0.68, 0.54, 0.38)),
+        MolibooRoomItem(id: "plant.none", category: .plant, name: "No plant",
+                        line: "Keep the corner clear", motif: "none",
+                        primary: c(0.85, 0.82, 0.78), secondary: c(0.75, 0.72, 0.68),
+                        accent: c(0.60, 0.57, 0.53)),
+        // Wall Art
+        MolibooRoomItem(id: "art.hill", category: .art, name: "Framed hill",
+                        line: "A quiet green hill in a wooden frame", motif: "hill",
+                        primary: c(0.52, 0.70, 0.48), secondary: c(0.60, 0.46, 0.34),
+                        accent: c(0.98, 0.80, 0.42)),
+        MolibooRoomItem(id: "art.triptych", category: .art, name: "Botanical trio",
+                        line: "Three pressed leaf prints in a neat row", motif: "triptych",
+                        primary: c(0.36, 0.56, 0.40), secondary: c(0.95, 0.92, 0.86),
+                        accent: c(0.62, 0.48, 0.34)),
+        MolibooRoomItem(id: "art.starmap", category: .art, name: "Night star map",
+                        line: "Gold constellations on midnight paper", motif: "starmap",
+                        primary: c(0.18, 0.22, 0.38), secondary: c(0.78, 0.64, 0.36),
+                        accent: c(0.98, 0.90, 0.62)),
+        MolibooRoomItem(id: "art.sunset", category: .art, name: "Framed sunset",
+                        line: "Warm bands of coral and gold over water", motif: "sunset",
+                        primary: c(0.92, 0.54, 0.44), secondary: c(0.46, 0.34, 0.26),
+                        accent: c(0.98, 0.82, 0.48)),
+        MolibooRoomItem(id: "art.garland", category: .art, name: "Photo garland",
+                        line: "Tiny snapshots clipped along a twine string", motif: "garland",
+                        primary: c(0.95, 0.92, 0.88), secondary: c(0.64, 0.50, 0.36),
+                        accent: c(0.86, 0.56, 0.46)),
+        // Decor
+        MolibooRoomItem(id: "decor.teatable", category: .decor, name: "Tea table",
+                        line: "A low wooden tray with a steaming cup", motif: "teatable",
+                        primary: c(0.68, 0.50, 0.34), secondary: c(0.94, 0.90, 0.84),
+                        accent: c(0.46, 0.66, 0.58)),
+        MolibooRoomItem(id: "decor.cushions", category: .decor, name: "Cushion stack",
+                        line: "Embroidered floor pillows with soft tassels", motif: "cushions",
+                        primary: c(0.86, 0.52, 0.42), secondary: c(0.46, 0.60, 0.72),
+                        accent: c(0.96, 0.80, 0.46)),
+        MolibooRoomItem(id: "decor.plush", category: .decor, name: "Plush bear",
+                        line: "A stitched friend keeping watch on the rug", motif: "plush",
+                        primary: c(0.76, 0.56, 0.38), secondary: c(0.92, 0.82, 0.68),
+                        accent: c(0.84, 0.42, 0.44)),
+        MolibooRoomItem(id: "decor.candles", category: .decor, name: "Candle cluster",
+                        line: "Three beeswax pillars with a soft warm glow", motif: "candles",
+                        primary: c(0.96, 0.88, 0.66), secondary: c(0.76, 0.60, 0.40),
+                        accent: c(1.0, 0.78, 0.34)),
+        MolibooRoomItem(id: "decor.none", category: .decor, name: "Keep it clear",
+                        line: "Open floor space to roam", motif: "none",
+                        primary: c(0.85, 0.82, 0.78), secondary: c(0.75, 0.72, 0.68),
+                        accent: c(0.60, 0.57, 0.53)),
     ]
 
     static func items(in category: MolibooRoomCategory) -> [MolibooRoomItem] {
