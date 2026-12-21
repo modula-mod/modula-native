@@ -594,15 +594,27 @@ struct MolibooWorldView: View {
         .background(alignment: .top) {
             Group {
                 if selectedTab == .home {
-                    LinearGradient(
-                        colors: [
-                            Color(uiColor: .systemBackground).opacity(colorScheme == .dark ? 0.52 : 0.42),
-                            Color(uiColor: .systemBackground).opacity(colorScheme == .dark ? 0.18 : 0.12),
-                            Color.clear
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+                    if scrollSteps.bondStripPinned {
+                        // Scrolled: a solid scrim behind the header and the
+                        // section bar so sheet content never bleeds through
+                        // the top chrome.
+                        Color(uiColor: .systemBackground)
+                            .overlay(alignment: .bottom) {
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.08))
+                                    .frame(height: 0.5)
+                            }
+                    } else {
+                        LinearGradient(
+                            colors: [
+                                Color(uiColor: .systemBackground).opacity(colorScheme == .dark ? 0.52 : 0.42),
+                                Color(uiColor: .systemBackground).opacity(colorScheme == .dark ? 0.18 : 0.12),
+                                Color.clear
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
                 } else {
                     Rectangle()
                         .fill(.ultraThinMaterial)
@@ -763,6 +775,31 @@ struct MolibooWorldView: View {
             // the Hub: simultaneous, so the home keeps every scroll and
             // tap -- this only closes the panel above it.
             .simultaneousGesture(TapGesture().onEnded { modeReelPanelOpen = false })
+            // Clip boundaries for the floating chrome. The scroll view
+            // runs under the top chrome and under the floating composer,
+            // so scrolled sheet content used to read through the glass
+            // composer and, once pinned, behind the bond strip. When the
+            // bond strip is pinned the scrolled content is cut just below
+            // it; the bottom is always cut at the top of the composer
+            // dock, so no card can collide with the dock.
+            .mask(alignment: .top) {
+                GeometryReader { proxy in
+                    let topCut: CGFloat = (scrollSteps.bondStripPinned && residentState.isResident && !composerFocused)
+                        ? proxy.safeAreaInsets.top
+                            + MolibooHomeStageGeometry.headerInsetHeight
+                            + MolibooHomeStageGeometry.sectionBarHeight + 6 + 40 + 12
+                        : 0
+                    let dock: CGFloat = (shows("composer") && residentState.isResident)
+                        ? composerHeight + 6 + ModulaSpacing.sm + proxy.safeAreaInsets.bottom
+                        : 0
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: topCut)
+                        Rectangle().fill(Color.black)
+                        Color.clear.frame(height: dock)
+                    }
+                }
+                .ignoresSafeArea()
+            }
 
             }
             // Sticky chat bar: pinned above the safe area / keyboard
@@ -782,6 +819,13 @@ struct MolibooWorldView: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                             if abs($0 - composerHeight) > 0.5 { composerHeight = $0 }
                         }
+                        // Opaque dock backing: the scroll view runs under
+                        // this inset, and scrolled cards used to read
+                        // through the glass composer.
+                        .background(
+                            Color(uiColor: .systemBackground)
+                                .ignoresSafeArea(edges: .bottom)
+                        )
                 }
             }
             // The header and the section bar are the shell's chrome
@@ -813,15 +857,10 @@ struct MolibooWorldView: View {
                         .padding(.bottom, 10)
                 }
                 .background(
-                    LinearGradient(
-                        colors: [
-                            Color(uiColor: .systemBackground).opacity(colorScheme == .dark ? 0.42 : 0.36),
-                            Color.clear
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .ignoresSafeArea(edges: .top)
+                    // Solid scrim: scrolled cards used to read through the
+                    // translucent bond strip.
+                    Color(uiColor: .systemBackground)
+                        .ignoresSafeArea(edges: .top)
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .transition(.opacity)

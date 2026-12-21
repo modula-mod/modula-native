@@ -1376,16 +1376,18 @@ struct MolibooBagView: View {
                                 } label: {
                                     Text(name)
                                         .font(.subheadline.weight(active ? .bold : .medium))
-                                        .foregroundStyle(active ? .primary : .secondary)
+                                        .foregroundStyle(active ? Color(uiColor: .systemBackground) : Color.primary.opacity(0.78))
                                         .lineLimit(1)
                                         .padding(.horizontal, 14)
                                         .padding(.vertical, 8)
                                         .background {
                                             if active {
                                                 Capsule()
-                                                    .fill(Color.accentColor.opacity(0.20))
-                                                    .modulaGlass(in: Capsule(), interactive: false, tint: Color.accentColor.opacity(0.20), specular: true)
+                                                    .fill(Color.primary)
                                                     .matchedGeometryEffect(id: "inv.shelf.active", in: invShelfNS)
+                                            } else {
+                                                Capsule()
+                                                    .fill(Color.primary.opacity(0.08))
                                             }
                                         }
                                 }
@@ -1409,9 +1411,9 @@ struct MolibooBagView: View {
                         endPoint: .trailing
                     )
                 )
-                if shelf == "All" || shelf == "Wardrobe" {
+                if shelf == "All" || shelf == "Wardrobe" || shelf == "Worn" {
                     wardrobe
-                    MolibooServerWardrobeCatalogueView(client: client)
+                    MolibooServerWardrobeCatalogueView(client: client, embeddedQuery: $searchText)
                 }
                 if shelf == "All" || shelf == "Scrolls" {
                     emptyShelf("Scrolls", symbol: "scroll",
@@ -1681,6 +1683,10 @@ enum MolibooServerWardrobeBrowse {
 
 struct MolibooServerWardrobeCatalogueView: View {
     let client: GreenfieldClient
+    /// Set when embedded in the bag: the bag header's expandable search
+    /// drives the query, and the catalogue's own search field and slot
+    /// rail are not drawn (one search, one filter strip).
+    var embeddedQuery: Binding<String>? = nil
     @State private var items: [MolibooWardrobeCatalogueItem]?
     @State private var questTitles: [String: String] = [:]
     @State private var notDeployed = false
@@ -1692,8 +1698,10 @@ struct MolibooServerWardrobeCatalogueView: View {
     @State private var preview: MolibooWardrobeCatalogueItem?
     private let filters = ["All", "Free", "Earnable", "Owned"]
 
+    private var effectiveQuery: String { embeddedQuery?.wrappedValue ?? query }
+
     private var shown: [MolibooWardrobeCatalogueItem] {
-        MolibooServerWardrobeBrowse.shown(items ?? [], query: query, state: filter,
+        MolibooServerWardrobeBrowse.shown(items ?? [], query: effectiveQuery, state: filter,
                                           slot: slot, sort: sort)
     }
 
@@ -1712,6 +1720,7 @@ struct MolibooServerWardrobeCatalogueView: View {
                 if items.isEmpty {
                     Text("No pieces yet.").font(.caption).foregroundStyle(.secondary)
                 } else {
+                    if embeddedQuery == nil {
                     HStack(spacing: 8) {
                         searchField
                         Menu {
@@ -1749,6 +1758,8 @@ struct MolibooServerWardrobeCatalogueView: View {
                         .accessibilityLabel("Filter and sort catalogue")
                         .accessibilityIdentifier("world.inventory.catalogue.sort")
                     }
+                    }
+                    if embeddedQuery == nil {
                     rail {
                         chip("Everything", selected: slot == nil) { slot = nil }
                         ForEach(MolibooServerWardrobeBrowse.slots(items)) { choice in
@@ -1767,6 +1778,7 @@ struct MolibooServerWardrobeCatalogueView: View {
                             endPoint: .trailing
                         )
                     )
+                    }
                     HStack {
                         Text("\(shown.count) of \(items.count) pieces")
                             .font(.caption.weight(.semibold))
@@ -1780,7 +1792,7 @@ struct MolibooServerWardrobeCatalogueView: View {
                             .background(Color.primary.opacity(0.06), in: Capsule())
                     }
                     if shown.isEmpty {
-                        Text("Nothing matches your filter.").font(.caption).foregroundStyle(.secondary)
+                        Text(effectiveQuery.isEmpty ? "Nothing matches your filter." : "Nothing matches your search.").font(.caption).foregroundStyle(.secondary)
                             .frame(minHeight: 44, alignment: .topLeading)
                     } else {
                         LazyVGrid(

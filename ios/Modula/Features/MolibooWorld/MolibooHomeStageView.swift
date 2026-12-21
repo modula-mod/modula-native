@@ -76,7 +76,10 @@ enum MolibooHomeStageGeometry {
     static let figureHeightFraction: CGFloat = 0.36
     /// Where the facts sheet's top edge rests, as a fraction of the
     /// screen height: the collapsed detent.
-    static let sheetRestTopFraction: CGFloat = 0.690
+    /// Pass 4 lowered this to 0.690, which pushed the resting identity
+    /// (badge, name, trait pills) down behind the floating composer.
+    /// 0.520 rests the whole identity strip above the composer.
+    static let sheetRestTopFraction: CGFloat = 0.520
     /// The contact shadow rests this far above the sheet's resting
     /// edge, as a fraction of the screen height.
     static let groundClearanceFraction: CGFloat = 0.045

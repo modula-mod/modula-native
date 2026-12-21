@@ -75,6 +75,7 @@ struct MolibooRoomView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
     /// The app's own palette, resolved here at the leaf. The
     /// panel's secondary words take its secondary colour -- the
     /// standard secondary-text treatment -- because the semantic
@@ -542,23 +543,30 @@ struct MolibooRoomView: View {
                                     .font(.caption.weight(active ? .bold : .semibold))
                                     .lineLimit(1)
                             }
-                            .foregroundStyle(active ? .primary : .secondary)
+                            .foregroundStyle(active ? Color(uiColor: .systemBackground) : Color.primary.opacity(0.78))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                             .background {
                                 if active {
+                                    // Solid high-contrast fill: white in
+                                    // dark mode, black in light mode. No
+                                    // matched geometry and no glass ID on
+                                    // this rail: with them the fill never
+                                    // drew, leaving dark text on the dark
+                                    // panel. Color.primary resolved dark
+                                    // here too, so the fill is explicit.
                                     Capsule()
-                                        .fill(Color.accentColor.opacity(0.24))
-                                        .modulaGlass(in: Capsule(), interactive: false, tint: Color.accentColor.opacity(0.22), specular: true)
-                                        .matchedGeometryEffect(id: "room.category.active", in: roomTabNS)
+                                        .fill(colorScheme == .dark ? Color.white : Color.black)
                                 } else {
                                     Capsule()
-                                        .fill(Color.primary.opacity(0.05))
+                                        .fill(Color.primary.opacity(0.08))
+                                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
                                 }
                             }
                         }
                         .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
-                        .modulaGlassID("room.cat.\(kind.rawValue)", in: roomTabNS)
+                        // No glass ID: inside the glass container it kept
+                        // the selected pill's solid fill from drawing.
                         .accessibilityIdentifier("world.room.category.\(kind.rawValue)")
                         .accessibilityAddTraits(active ? .isSelected : [])
                     }
