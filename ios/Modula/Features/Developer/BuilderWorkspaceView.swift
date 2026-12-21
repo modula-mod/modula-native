@@ -144,6 +144,9 @@ struct BuilderWorkspaceView: View {
                     }
                 }
                 if products != nil {
+                    NavigationLink { StudioCreatorView(session: session) } label: {
+                        Label("Create a module or panel", systemImage: "square.and.pencil")
+                    }.accessibilityIdentifier("studio.creator")
                     link(.publishing, "Add a product or import a manifest") { StudioCreateProductView(session: session) }
                 }
             } header: { Text("@\(handle)") }

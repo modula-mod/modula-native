@@ -396,4 +396,35 @@ extension BuilderSigningTests {
         let missing: JSONValue = .object(["packageId": .string("unknown")])
         XCTAssertThrowsError(try plan(replacing(root, "dependencies", .array([missing]))))
     }
+
+    func testStudioRecipeBuildsOnlyBoundedModulesAndPanels() throws {
+        var recipe = StudioRecipe()
+        XCTAssertThrowsError(try recipe.request(beta: false))
+        recipe.title = "My trip"
+        recipe.product = "digital.modula.trip"
+        recipe.publisher = "modula"
+        recipe.repository = "https://github.com/acme/trip"
+        recipe.lines = " Pack  \n\nBuy tickets"
+        XCTAssertEqual(recipe.rows, ["Pack", "Buy tickets"])
+        XCTAssertEqual(try recipe.request(beta: false)["recipe"]?["repository"]?.string, "acme/trip")
+        XCTAssertThrowsError(try recipe.request(beta: true))
+        recipe.contact = "https://modula.digital"
+        recipe.notes = "Adds a short travel checklist."
+        recipe.kind = "panel"
+        XCTAssertEqual(try recipe.request(beta: true)["recipe"]?["kind"]?.string, "panel")
+        recipe.lines = Array(repeating: "Another row", count: 33).joined(separator: "\n")
+        XCTAssertThrowsError(try recipe.request(beta: true))
+        recipe.lines = "Pack"
+        recipe.version = "1.0.0"
+        XCTAssertThrowsError(try recipe.request(beta: false))
+        recipe.version = "1.0.0-beta.1"
+        recipe.kind = "extension"
+        XCTAssertThrowsError(try recipe.request(beta: false))
+    }
+
+    func testStudioCreatorRefusesMissingArchiveAndUnboundReview() {
+        let row: JSONValue = .object(["archive": .string(Data("invalid".utf8).base64EncodedString())])
+        XCTAssertThrowsError(try StudioBuild(row, recipe: StudioRecipe(), beta: true, actor: "alice"))
+        XCTAssertThrowsError(try StudioBuild(row, recipe: StudioRecipe(), beta: false, actor: ""))
+    }
 }

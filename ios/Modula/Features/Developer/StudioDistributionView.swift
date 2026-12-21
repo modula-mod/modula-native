@@ -88,7 +88,7 @@ struct StudioDistributionView: View {
 }
 
 /// Save only after the account, installation, trust and digest have been checked.
-private struct StudioArchive: FileDocument {
+struct StudioArchive: FileDocument {
     static var readableContentTypes: [UTType] { [.gzip] }
     let bytes: Data
     init(_ bytes: Data) { self.bytes = bytes }

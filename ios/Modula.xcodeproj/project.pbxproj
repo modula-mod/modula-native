@@ -419,6 +419,8 @@
 		3240B6B84CEF3F74E09A3FAA /* BuilderSigningView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */; };
 		86D866944CABF7E6FDA5415E /* BuilderStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */; };
 		72AC538DEAA295D32C5927B2 /* StudioPackage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFCAC676DB20AA107EB21D8E /* StudioPackage.swift */; };
+		F6A97DAD74BCC9C26270913A /* StudioCreatorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 344051BEC8D93C8A146484BC /* StudioCreatorView.swift */; };
+		C6DEF7CD014760FF45C0A5F7 /* StudioCreator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C5AB5CC6662050ED3BF3EDD /* StudioCreator.swift */; };
 		A05AEA2CED672F427A3CDFFE /* StudioGitHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 160EF3BA3F6080290826E992 /* StudioGitHubView.swift */; };
 		F29FD423A87DD028BF9327E0 /* StudioGitHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8557553659839C17AB26C8AB /* StudioGitHub.swift */; };
 		C898C3F656D3F49525E95AAF /* StudioDistribution.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72DACE759AB59EF41E946351 /* StudioDistribution.swift */; };
@@ -1535,6 +1537,8 @@
 		96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderSigningView.swift; path = Features/Developer/BuilderSigningView.swift; sourceTree = "<group>"; };
 		FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderStudio.swift; path = Features/Developer/BuilderStudio.swift; sourceTree = "<group>"; };
 		BFCAC676DB20AA107EB21D8E /* StudioPackage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioPackage.swift; path = Features/Developer/StudioPackage.swift; sourceTree = "<group>"; };
+		344051BEC8D93C8A146484BC /* StudioCreatorView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioCreatorView.swift; path = Features/Developer/StudioCreatorView.swift; sourceTree = "<group>"; };
+		8C5AB5CC6662050ED3BF3EDD /* StudioCreator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioCreator.swift; path = Features/Developer/StudioCreator.swift; sourceTree = "<group>"; };
 		160EF3BA3F6080290826E992 /* StudioGitHubView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioGitHubView.swift; path = Features/Developer/StudioGitHubView.swift; sourceTree = "<group>"; };
 		8557553659839C17AB26C8AB /* StudioGitHub.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioGitHub.swift; path = Features/Developer/StudioGitHub.swift; sourceTree = "<group>"; };
 		72DACE759AB59EF41E946351 /* StudioDistribution.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioDistribution.swift; path = Features/Developer/StudioDistribution.swift; sourceTree = "<group>"; };
@@ -3159,6 +3163,8 @@
 				96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */,
 				FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */,
 				BFCAC676DB20AA107EB21D8E /* StudioPackage.swift */,
+				344051BEC8D93C8A146484BC /* StudioCreatorView.swift */,
+				8C5AB5CC6662050ED3BF3EDD /* StudioCreator.swift */,
 				160EF3BA3F6080290826E992 /* StudioGitHubView.swift */,
 				8557553659839C17AB26C8AB /* StudioGitHub.swift */,
 				72DACE759AB59EF41E946351 /* StudioDistribution.swift */,
@@ -4316,6 +4322,8 @@
 				3240B6B84CEF3F74E09A3FAA /* BuilderSigningView.swift in Sources */,
 				86D866944CABF7E6FDA5415E /* BuilderStudio.swift in Sources */,
 				72AC538DEAA295D32C5927B2 /* StudioPackage.swift in Sources */,
+				F6A97DAD74BCC9C26270913A /* StudioCreatorView.swift in Sources */,
+				C6DEF7CD014760FF45C0A5F7 /* StudioCreator.swift in Sources */,
 				A05AEA2CED672F427A3CDFFE /* StudioGitHubView.swift in Sources */,
 				F29FD423A87DD028BF9327E0 /* StudioGitHub.swift in Sources */,
 				C898C3F656D3F49525E95AAF /* StudioDistribution.swift in Sources */,

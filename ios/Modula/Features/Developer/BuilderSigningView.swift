@@ -28,6 +28,7 @@ struct BuilderReleaseView: View {
     @Environment(\.scenePhase) private var phase
     let session: BuilderSession
     let product: BuilderProduct
+    var initialJobID: String? = nil
 
     @State private var jobs: [BuilderJob] = []
     @State private var selectedID: String?
@@ -233,7 +234,12 @@ struct BuilderReleaseView: View {
             grantID = try await session.grant(for: product)
             let result = try await session.read(product.base + "/release-jobs")
             jobs = (result.array ?? []).compactMap { BuilderJob($0, for: product) }
-            if job == nil { selectedID = jobs.first?.id }
+            if job == nil {
+                if let initialJobID {
+                    guard jobs.contains(where: { $0.id == initialJobID }) else { throw StudioFailure.changed }
+                    selectedID = initialJobID
+                } else { selectedID = jobs.first?.id }
+            }
             tags = []
             do { tags = try await session.tags(for: product) }
             catch { message = "Couldn’t load new GitHub releases. Existing jobs are available." }
