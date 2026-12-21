@@ -788,6 +788,11 @@ struct CommunicationBottomCreateButton: View {
             }
         }
         .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+        // The dock capsule carries its own 6 pt bottom padding, so its layout
+        // box is 6 pt taller than the visible pill. Give the orb the same
+        // bottom padding so the centred HStack lines up the pill's and the
+        // orb's top and bottom edges (both are 62 pt tall).
+        .padding(.bottom, CommunicationDock.bottomInset)
         .accessibilityLabel(accessibilityTitle)
         .accessibilityIdentifier("communication.dock.create")
     }
