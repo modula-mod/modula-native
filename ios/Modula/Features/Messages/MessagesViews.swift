@@ -2343,6 +2343,10 @@ struct ConversationView: View {
     /// Sticker drawer open or a voice note recording: floating thread controls step aside.
     @State private var composerBusy = false
     @State private var confirmStandardSwitch = false
+    @State private var tempoPullStage: TempoPullStage = .idle
+    @State private var tempoPullInteracting = false
+    @State private var showTempoSlider = false
+    @State private var tempoStarting = false
     /// Tempo Chat: the local "now" the header line, thread bar and
     /// ended state read; advanced by runTempoClock while this is a
     /// live tempo chat. Starts at now so the first frame is honest.
@@ -2430,6 +2434,19 @@ struct ConversationView: View {
                     }
                 }
                 encryptionMenuItems
+                if canStartTempoFromThread {
+                    Section {
+                        Button {
+                            HapticEngine.shared.play(.selection)
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84)) {
+                                showTempoSlider = true
+                            }
+                        } label: {
+                            Label("Tempo chat…", systemImage: "timer")
+                        }
+                        .accessibilityIdentifier("messages.conversation.tempoMenu")
+                    }
+                }
                 Section {
                     Button {
                         searching = true
@@ -3145,7 +3162,65 @@ struct ConversationView: View {
         }
         }
         .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.2), value: app.messaging.threadState[conversationID])
+        .overlay(alignment: .top) {
+            if canStartTempoFromThread && !showTempoSlider {
+                Color.clear
+                    .frame(height: 56)
+                    .contentShape(Rectangle())
+                    .gesture(tempoTopEdgePullGesture)
+                    .accessibilityHidden(true)
+            }
         }
+        .overlay(alignment: .top) {
+            if tempoPullStage != .idle && !showTempoSlider {
+                TempoPullIndicator(stage: tempoPullStage)
+                    .padding(.top, 12)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if showTempoSlider {
+                TempoDurationSliderOverlay(
+                    peerName: headerTitle,
+                    isStarting: tempoStarting,
+                    onStart: { stop in
+                        startTempoFromThread(duration: stop.serverDuration)
+                    },
+                    onCancel: {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                            showTempoSlider = false
+                        }
+                    }
+                )
+                .transition(.opacity)
+            }
+        }
+        }
+    }
+
+    /// Elastic top-edge pull-down gesture so Tempo works immediately from the top of any 1:1 chat
+    /// (whether empty or hundreds of messages deep), complementing ScrollView top-overscroll.
+    private var tempoTopEdgePullGesture: some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .local)
+            .onChanged { value in
+                guard canStartTempoFromThread, !showTempoSlider, !tempoStarting else { return }
+                guard value.translation.height > 0,
+                      abs(value.translation.height) > abs(value.translation.width) else {
+                    if tempoPullStage != .idle { tempoPullStage = .idle }
+                    return
+                }
+                let next = TempoPullStage.resolve(pull: value.translation.height * 0.65)
+                if next != tempoPullStage {
+                    let prev = tempoPullStage
+                    let crossedSnap = (!prev.isSnapped && next.isSnapped) || (prev != .sliderReady && next == .sliderReady)
+                    tempoPullStage = next
+                    if crossedSnap { HapticEngine.shared.play(.selection) }
+                }
+            }
+            .onEnded { _ in
+                commitTempoPull()
+            }
     }
 
     /// Roadmap #21: a one-time, dismissible card that names the hidden chat gestures and their
@@ -3180,6 +3255,13 @@ struct ConversationView: View {
                     if label != floatingDay { floatingDay = label }
                 }
                 .onScrollPhaseChange { _, phase in
+                    let touching = phase == .interacting || phase == .tracking
+                    if touching {
+                        tempoPullInteracting = true
+                    } else if tempoPullInteracting {
+                        tempoPullInteracting = false
+                        commitTempoPull()
+                    }
                     if phase.isScrolling {
                         floatingDayHide?.cancel()
                         if !showsFloatingDay, !isAtBottom { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { showsFloatingDay = true } }
@@ -3233,6 +3315,61 @@ struct ConversationView: View {
                 } action: { _, nearTop in
                     if nearTop { prefetchOlderIfNeeded(y: 0, items: items, proxy: proxy) }
                 }
+                .onScrollGeometryChange(for: TempoPullStage.self) { geo in
+                    guard canStartTempoFromThread, !showTempoSlider else { return .idle }
+                    let pull = -(geo.contentOffset.y + geo.contentInsets.top)
+                    return TempoPullStage.resolve(pull: pull)
+                } action: { previous, next in
+                    guard tempoPullInteracting, !tempoStarting, next != tempoPullStage else { return }
+                    let crossedSnap = (!previous.isSnapped && next.isSnapped) || (previous != .sliderReady && next == .sliderReady)
+                    tempoPullStage = next
+                    if crossedSnap {
+                        HapticEngine.shared.play(.selection)
+                    }
+                }
+
+    }
+
+    private var canStartTempoFromThread: Bool {
+        guard let peer = headerPeer, !peer.handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if conversation?.isTempo == true { return false }
+        if conversation?.kind == .group { return false }
+        return true
+    }
+
+    private func commitTempoPull() {
+        let stage = tempoPullStage
+        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) {
+            tempoPullStage = .idle
+        }
+        switch stage {
+        case .idle, .drawing:
+            break
+        case .tempoReady:
+            startTempoFromThread(duration: .oneHour)
+        case .sliderReady:
+            withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84)) {
+                showTempoSlider = true
+            }
+        }
+    }
+
+    private func startTempoFromThread(duration: TempoDuration) {
+        guard let handle = headerPeer?.handle.trimmingCharacters(in: .whitespacesAndNewlines),
+              !handle.isEmpty,
+              !tempoStarting else { return }
+        tempoStarting = true
+        Task {
+            defer { tempoStarting = false }
+            if let created = await app.messaging.startTempoConversation(handle: handle, duration: duration) {
+                showTempoSlider = false
+                app.navigation.push(.messages(.conversation(created.id)))
+            } else {
+                ModulaToastCenter.shared.show(
+                    app.messaging.actionError ?? "Couldn't start this Tempo Chat.",
+                    symbol: "timer.slash", tone: .error)
+            }
+        }
     }
 
     private func withThreadLifecycle<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {

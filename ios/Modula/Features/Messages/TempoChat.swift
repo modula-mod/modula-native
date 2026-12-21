@@ -607,3 +607,298 @@ struct TempoEndedView: View {
         .accessibilityIdentifier("messages.conversation.tempoEnded")
     }
 }
+
+
+// MARK: - In-Chat Two-Stage Pull-Down Tempo Gesture & Duration Slider
+
+/// Two-stage elastic pull-down state inside a 1:1 chat thread:
+///   - 0..<8pt: idle
+///   - 8..<68pt: drawing(progress 0...1) — hollow circular ring fills clockwise
+///   - 68..<126pt: tempoReady — ring snaps into a solid accent circle (release starts 1h Tempo)
+///   - >=126pt: sliderReady — deeper pull arms the Tempo duration slider picker
+enum TempoPullStage: Equatable, Sendable {
+    case idle
+    case drawing(progress: CGFloat)
+    case tempoReady
+    case sliderReady
+
+    static let startThreshold: CGFloat = 8
+    static let stageOneThreshold: CGFloat = 68
+    static let stageTwoThreshold: CGFloat = 126
+
+    static func resolve(pull: CGFloat) -> TempoPullStage {
+        guard pull >= startThreshold else { return .idle }
+        if pull >= stageTwoThreshold { return .sliderReady }
+        if pull >= stageOneThreshold { return .tempoReady }
+        let span = max(1, stageOneThreshold - startThreshold)
+        let p = min(1, max(0, (pull - startThreshold) / span))
+        // Quantize to 2% steps so SwiftUI doesn't churn on sub-pixel jitter.
+        let quantized = (p * 50).rounded() / 50
+        return .drawing(progress: quantized)
+    }
+
+    var isSnapped: Bool {
+        self == .tempoReady || self == .sliderReady
+    }
+}
+
+/// Stepped stops for the Tempo duration slider picker.
+/// Server-backed lifetimes map directly to TempoDuration; onLeave honestly notes
+/// that server-side delete-when-both-leave is pending and falls back to 1h Tempo.
+enum TempoSliderStop: Int, CaseIterable, Identifiable, Sendable {
+    case onLeave = 0
+    case oneHour = 1
+    case threeHours = 2
+    case twentyFourHours = 3
+
+    var id: Int { rawValue }
+
+    var tickLabel: String {
+        switch self {
+        case .onLeave: "On leave"
+        case .oneHour: "1h"
+        case .threeHours: "3h"
+        case .twentyFourHours: "24h"
+        }
+    }
+
+    var headline: String {
+        switch self {
+        case .onLeave: "When both leave"
+        case .oneHour: "1 hour"
+        case .threeHours: "3 hours"
+        case .twentyFourHours: "24 hours"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .onLeave:
+            "Deletes forever once both of you leave. Server on-leave delete is coming soon — starts a 1h Tempo chat for now."
+        case .oneHour:
+            "When 1 hour runs out, the whole chat is deleted for both of you."
+        case .threeHours:
+            "When 3 hours run out, the whole chat is deleted for both of you."
+        case .twentyFourHours:
+            "When 24 hours run out, the whole chat is deleted for both of you."
+        }
+    }
+
+    var serverDuration: TempoDuration {
+        switch self {
+        case .onLeave, .oneHour: .oneHour
+        case .threeHours: .threeHours
+        case .twentyFourHours: .twentyFourHours
+        }
+    }
+}
+
+/// Circular clockwise progress ring that snaps sharply into a solid accent circle
+/// at Stage 1 (tempoReady) and morphs into the timer slider cue at Stage 2 (sliderReady).
+struct TempoPullIndicator: View {
+    let stage: TempoPullStage
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+
+    private var reduceMotion: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
+    private var accent: Color { app.appearance.liveAccent }
+
+    private var progress: CGFloat {
+        switch stage {
+        case .idle: 0
+        case .drawing(let p): p
+        case .tempoReady, .sliderReady: 1
+        }
+    }
+
+    var body: some View {
+        let snapped = stage.isSnapped
+        let isSlider = stage == .sliderReady
+        VStack(spacing: 8) {
+            ZStack {
+                if isSlider {
+                    Circle()
+                        .stroke(accent.opacity(0.32), lineWidth: 2)
+                        .frame(width: 66, height: 66)
+                        .transition(.scale(scale: 0.7).combined(with: .opacity))
+                }
+                Circle()
+                    .stroke(accent.opacity(0.18), lineWidth: 3)
+                    .frame(width: 54, height: 54)
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(accent, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                    .frame(width: 54, height: 54)
+                    .rotationEffect(.degrees(-90))
+                Circle()
+                    .fill(accent)
+                    .frame(width: 54, height: 54)
+                    .scaleEffect(snapped ? 1.0 : 0.001)
+                    .opacity(snapped ? 1.0 : 0.0)
+                Image(systemName: isSlider ? "slider.horizontal.3" : "timer")
+                    .font(.system(size: isSlider ? 21 : 23, weight: .semibold))
+                    .foregroundStyle(snapped ? Color.modulaOnPrimary : accent.opacity(0.45 + 0.55 * progress))
+                    .scaleEffect(snapped ? 1.0 : 0.78 + 0.16 * progress)
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.68), value: snapped)
+            .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.74), value: isSlider)
+
+            VStack(spacing: 2) {
+                Text(primaryTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(snapped ? .primary : .secondary)
+                if stage == .tempoReady {
+                    Text("Pull further for timer")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .modulaChromePanel(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("messages.conversation.tempoPullIndicator")
+    }
+
+    private var primaryTitle: String {
+        switch stage {
+        case .idle, .drawing: "Tempo chat"
+        case .tempoReady: "Release for Tempo · 1h"
+        case .sliderReady: "Release to pick time"
+        }
+    }
+}
+
+/// Floating Liquid Glass duration slider picker presented after a deep Stage 2 pull-down
+/// (or from the chat options menu) so the user can scrub the Tempo chat lifetime.
+struct TempoDurationSliderOverlay: View {
+    let peerName: String
+    let isStarting: Bool
+    let onStart: (TempoSliderStop) -> Void
+    let onCancel: () -> Void
+
+    @Environment(AppEnvironment.self) private var app
+    @State private var sliderValue: Double = Double(TempoSliderStop.oneHour.rawValue)
+
+    private var accent: Color { app.appearance.liveAccent }
+    private var selectedStop: TempoSliderStop {
+        TempoSliderStop(rawValue: Int(sliderValue.rounded())) ?? .oneHour
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.32)
+                .ignoresSafeArea()
+                .onTapGesture { if !isStarting { onCancel() } }
+
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill(accent.opacity(0.16))
+                            .frame(width: 36, height: 36)
+                        Image(systemName: "timer")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Tempo chat")
+                            .font(.headline)
+                        Text("Private with \(peerName)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        if !isStarting { onCancel() }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 30, height: 30)
+                            .background(Color.primary.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Cancel Tempo chat")
+                    .accessibilityIdentifier("messages.tempoSlider.cancel")
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(selectedStop.headline)
+                        .font(.system(.title2, design: .rounded).weight(.bold))
+                        .foregroundStyle(accent)
+                        .contentTransition(.numericText())
+                    Text(selectedStop.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                VStack(spacing: 8) {
+                    Slider(
+                        value: $sliderValue,
+                        in: 0...Double(TempoSliderStop.allCases.count - 1),
+                        step: 1
+                    )
+                    .tint(accent)
+                    .accessibilityLabel("Tempo chat duration")
+                    .accessibilityValue(selectedStop.headline)
+                    .accessibilityIdentifier("messages.tempoSlider.control")
+                    .onChange(of: selectedStop) { _, _ in
+                        HapticEngine.shared.play(.selection)
+                    }
+
+                    HStack(spacing: 0) {
+                        ForEach(TempoSliderStop.allCases) { stop in
+                            Button {
+                                sliderValue = Double(stop.rawValue)
+                            } label: {
+                                Text(stop.tickLabel)
+                                    .font(.caption2.weight(stop == selectedStop ? .bold : .medium))
+                                    .foregroundStyle(stop == selectedStop ? accent : .secondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 4)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("messages.tempoSlider.stop.\(stop.rawValue)")
+                        }
+                    }
+                }
+
+                Button {
+                    onStart(selectedStop)
+                } label: {
+                    HStack(spacing: 8) {
+                        if isStarting {
+                            ProgressView()
+                                .tint(Color.modulaOnPrimary)
+                                .scaleEffect(0.85)
+                        } else {
+                            Image(systemName: "timer")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        Text(isStarting ? "Starting Tempo…" : "Start Tempo · \(selectedStop.tickLabel)")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(Color.modulaOnPrimary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(Capsule().fill(accent))
+                }
+                .disabled(isStarting)
+                .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: .selection))
+                .accessibilityIdentifier("messages.tempoSlider.start")
+            }
+            .padding(20)
+            .modulaChromePanel(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .shadow(color: .black.opacity(0.24), radius: 24, y: 10)
+            .padding(.horizontal, 20)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("messages.tempoSlider.card")
+        }
+    }
+}
