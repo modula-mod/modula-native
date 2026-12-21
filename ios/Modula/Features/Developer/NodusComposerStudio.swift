@@ -606,7 +606,24 @@ final class NodusDictation: ObservableObject {
             try session.setCategory(.record, mode: .measurement, options: .duckOthers)
             try session.setActive(true, options: .notifyOthersOnDeactivation)
             let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
+            // The tap format must be a real hardware format. When the
+            // input route is not ready (no microphone route yet, the
+            // simulator's audio device failing to start, a route change
+            // mid-start) the node reports 0 Hz / 0 channels, and
+            // installTap does not throw for that: AVAudioEngine asserts
+            // (CreateRecordingTap: IsFormatSampleRateAndChannelCountValid)
+            // and aborts the app. Check first and fall back to the
+            // hardware input format, otherwise stop and say so.
+            var format = input.outputFormat(forBus: 0)
+            if !NodusDictation.isRecordable(format) {
+                format = input.inputFormat(forBus: 0)
+            }
+            guard NodusDictation.isRecordable(format) else {
+                stop()
+                status = "The microphone could not start"
+                return
+            }
+            input.removeTap(onBus: 0)
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
                 request.append(buffer)
                 let level = NodusDictation.level(of: buffer)
@@ -663,6 +680,12 @@ final class NodusDictation: ObservableObject {
     private func noteAudioLevel(_ level: Double, generation: Int) {
         guard activeGeneration == generation, isListening else { return }
         if abs(level - audioLevel) > 0.015 || level == 0 { audioLevel = level }
+    }
+
+    /// A format a recording tap accepts: a real sample rate and at least
+    /// one channel. Anything else aborts inside installTap.
+    nonisolated static func isRecordable(_ format: AVAudioFormat) -> Bool {
+        format.sampleRate > 0 && format.channelCount > 0
     }
 
     /// RMS of the first channel, mapped from a -50 dB floor so ordinary

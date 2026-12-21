@@ -225,24 +225,30 @@ struct AdvancedSearchEditor: View {
         NavigationStack {
             Form {
                 Section("Words") {
-                    TextField("Exact phrase", text: $draft.exactPhrase)
+                    TextField("Exact phrase", text: $draft.exactPhrase, prompt: Self.prompt("Exact phrase"))
                         .modulaTextFieldStyle(.plain)
-                    TextField("Exclude words, comma separated", text: $draft.excludeWords)
+                    TextField("Exclude words, comma separated", text: $draft.excludeWords,
+                              prompt: Self.prompt("Exclude words, comma separated"))
                         .modulaTextFieldStyle(.plain)
                         .textInputAutocapitalization(.never)
                 }
                 Section("Identities") {
-                    TextField("From @handles, comma separated", text: $draft.authorHandles)
+                    TextField("From @handles, comma separated", text: $draft.authorHandles,
+                              prompt: Self.prompt("From @handles, comma separated"))
                         .modulaTextFieldStyle(.plain)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    TextField("Mentioning @handles", text: $draft.mentionedHandles)
+                    TextField("Mentioning @handles", text: $draft.mentionedHandles,
+                              prompt: Self.prompt("Mentioning @handles"))
                         .modulaTextFieldStyle(.plain)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
                 Section {
                     triState("Media", $draft.hasMedia)
                     triState("Link", $draft.hasLink)
-                    ForEach(AdvancedSearchFilters.postKindOptions, id: \.id) { option in
+                    // Media and Link are the Media / Link pickers just
+                    // above (Either / With / Without); listing them again
+                    // as kind toggles showed each filter twice.
+                    ForEach(AdvancedSearchFilters.postKindOptions.filter { !["media", "link"].contains($0.id) }, id: \.id) { option in
                         Toggle(option.title, isOn: Binding(
                             get: { draft.postKinds.contains(option.id) },
                             set: { on in
@@ -328,6 +334,12 @@ struct AdvancedSearchEditor: View {
         .accessibilityIdentifier("search.advanced")
     }
 
+    /// Placeholder ink at a contrast that stays legible in Light and Dark
+    /// Mode (the system placeholder grey drops too low on the sheet).
+    static func prompt(_ text: String) -> Text {
+        Text(text).foregroundStyle(Color.primary.opacity(0.62))
+    }
+
     private func triState(_ title: String, _ value: Binding<Bool?>) -> some View {
         Picker(title, selection: value) {
             Text("Either").tag(Bool?.none)
@@ -343,7 +355,7 @@ struct AdvancedSearchEditor: View {
             TextField("Any", text: Binding(
                 get: { value.wrappedValue.map(String.init) ?? "" },
                 set: { value.wrappedValue = Int($0.filter(\.isNumber)).flatMap { $0 > 0 ? $0 : nil } }
-            ))
+            ), prompt: Self.prompt("Any"))
             .keyboardType(.numberPad)
             .multilineTextAlignment(.trailing)
             .frame(width: 90)
@@ -377,6 +389,8 @@ struct AdvancedSearchEditor: View {
 /// rather than showing an empty list that looks like an answer.
 struct SavedSocialSearchesRow: View {
     let reloadToken: Int
+    /// Reports the loaded saved queries (bookmark state in the header).
+    var onLoaded: ([String]) -> Void = { _ in }
     let onOpen: (SavedSocialSearch) -> Void
 
     @Environment(AppEnvironment.self) private var app
@@ -403,11 +417,27 @@ struct SavedSocialSearchesRow: View {
                 VStack(alignment: .leading, spacing: 0) {
                     PanelSectionTitle(title: "Saved on your account")
                     ForEach(items) { item in
-                        PanelNavRow(symbol: "bookmark", title: item.name,
-                                    identifier: "search.saved-account.\(item.id)") {
-                            onOpen(item)
+                        SearchSwipeActionsRow(
+                            shareURL: SearchShare.url(for: item.query),
+                            shareSummary: SearchShare.summary(for: item.query),
+                            onDelete: {
+                                Task {
+                                    try? await SavedSearchService(client: app.client).delete(id: item.id)
+                                    localReload += 1
+                                }
+                            }
+                        ) {
+                            PanelNavRow(symbol: "bookmark", title: item.name,
+                                        identifier: "search.saved-account.\(item.id)") {
+                                onOpen(item)
+                            }
                         }
                         .contextMenu {
+                            ShareLink(item: SearchShare.url(for: item.query),
+                                      subject: Text("Search modula"),
+                                      message: Text(SearchShare.summary(for: item.query))) {
+                                Label("Share search", systemImage: "square.and.arrow.up")
+                            }
                             Button("Edit filters", systemImage: "slider.horizontal.3") { editing = item }
                             Button("Remove", systemImage: "bookmark.slash", role: .destructive) {
                                 Task {
@@ -433,6 +463,7 @@ struct SavedSocialSearchesRow: View {
                 loadFailed = true
             }
             loaded = true
+            onLoaded(items.map(\.query))
         }
         .sheet(item: $editing) { item in
             Group {

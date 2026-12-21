@@ -623,6 +623,14 @@ struct DiscoverSearchIdle: View {
                     .frame(minHeight: 44)
                 }
                 ForEach(recents, id: \.self) { item in
+                  SearchSwipeActionsRow(
+                    shareURL: SearchShare.url(for: item),
+                    shareSummary: SearchShare.summary(for: item),
+                    onDelete: {
+                        DiscoverSearchRecents.remove(item)
+                        withAnimation(reduceMotion ? nil : .snappy) { recentsVersion += 1 }
+                    }
+                  ) {
                     HStack(spacing: 0) {
                         Button { onPickRecent(item) } label: {
                             HStack(spacing: ModulaSpacing.sm) {
@@ -653,11 +661,17 @@ struct DiscoverSearchIdle: View {
                         .accessibilityLabel("Remove \(item) from recent searches")
                     }
                     .contextMenu {
+                        ShareLink(item: SearchShare.url(for: item),
+                                  subject: Text("Search modula"),
+                                  message: Text(SearchShare.summary(for: item))) {
+                            Label("Share search", systemImage: "square.and.arrow.up")
+                        }
                         Button("Remove", systemImage: "trash", role: .destructive) {
                             DiscoverSearchRecents.remove(item)
                             withAnimation(reduceMotion ? nil : .snappy) { recentsVersion += 1 }
                         }
                     }
+                  }
                 }
             }
             PanelSectionTitle(title: "Suggested")

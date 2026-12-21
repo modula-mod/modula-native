@@ -68,6 +68,9 @@ private struct SearchScreenContent: View {
     @State private var advanced = AdvancedSearchFilters()
     @State private var showsAdvanced = false
     @State private var savedReload = 0
+    /// Queries of the account's saved searches, so the bookmark also fills
+    /// for a search kept on the account (not only the on-device bookmark).
+    @State private var accountSavedQueries: [String] = []
     @Namespace private var scopeNS
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Overlay mode: the panel header's field. Focused on open.
@@ -232,7 +235,7 @@ private struct SearchScreenContent: View {
                     molibooResults(limit: nil)
                 } else if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chromeScope != .topics {
                     if !savedSearches.isEmpty { savedRow }
-                    SavedSocialSearchesRow(reloadToken: savedReload) { item in
+                    SavedSocialSearchesRow(reloadToken: savedReload, onLoaded: { accountSavedQueries = $0 }) { item in
                         advanced = item.filters
                         if item.entityTypes == ["post"] { chromeScope = .posts }
                         else if item.entityTypes == ["profile"] { chromeScope = .people }
@@ -304,6 +307,12 @@ private struct SearchScreenContent: View {
         .onChange(of: app.discover.search.results.map(\.id)) { _, _ in
             if chromeScope == .all { allCounts = Self.counts(app.discover.search.results) }
         }
+        .task(id: "\(savedReload)-\(app.auth.account?.accountId ?? "")") {
+            guard app.auth.account != nil else { accountSavedQueries = []; return }
+            if let items = try? await SavedSearchService(client: app.client).list() {
+                accountSavedQueries = items.map(\.query)
+            }
+        }
         .task {
             if !query.isEmpty || chromeScope == .topics {
                 await app.discover.performSearch(query: SearchQuerySyntax.term(query), section: chromeScope.section, filters: advanced)
@@ -347,6 +356,18 @@ private struct SearchScreenContent: View {
         }
     }
 
+    /// "Search everything instead" as a real Liquid Glass button inside the
+    /// empty state, not loose text under the mascot.
+    private func searchEverythingLabel(_ title: String) -> some View {
+        Label(title, systemImage: "magnifyingglass")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 44)
+            .modulaGlass(in: Capsule(), interactive: true)
+            .contentShape(Capsule())
+    }
+
     @ViewBuilder private var results: some View {
         let state = app.discover.search
         // One filter/order pass per render (it used to run for the empty check and again for the list).
@@ -365,7 +386,11 @@ private struct SearchScreenContent: View {
             ModulaErrorState(message: message) {
                 Task { await app.discover.performSearch(query: SearchQuerySyntax.term(query), section: chromeScope.section, filters: advanced) }
             }
-        case _ where visible.isEmpty:
+        case _ where visible.isEmpty && !(chromeScope == .all && !molibooMatches.isEmpty):
+            // "No results" only when nothing at all is on screen for this
+            // tab. In All, Moliboos are matched on this iPhone and listed
+            // above the server results, so a Moliboo hit (Fable for
+            // "Stories") means the search did find something.
             VStack(spacing: 14) {
                 ModulaEmptyState(title: "No results for “\(query)”", message: "Check the spelling or try a broader search.", symbol: "magnifyingglass")
                     .frame(minHeight: 200)
@@ -378,16 +403,20 @@ private struct SearchScreenContent: View {
                 // The query stays in the field, editable, either way.
                 if chromeScope != .all {
                     if let option = state.recovery?.first(where: { $0.remove == "entityTypes" }) {
-                        Button("Search everything — \(option.countLabel)") {
+                        Button {
                             withAnimation(reduceMotion ? nil : .snappy) { chromeScope = .all }
+                        } label: {
+                            searchEverythingLabel("Search everything — \(option.countLabel)")
                         }
-                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.plain)
                         .accessibilityIdentifier("search.recovery.everything")
                     } else if state.recovery == nil {
-                        Button("Search everything instead") {
+                        Button {
                             withAnimation(reduceMotion ? nil : .snappy) { chromeScope = .all }
+                        } label: {
+                            searchEverythingLabel("Search everything instead")
                         }
-                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.plain)
                     } else {
                         Text("Nothing in \(chromeScope.title), and nothing wider that you can see either.")
                             .font(.footnote)
@@ -395,8 +424,6 @@ private struct SearchScreenContent: View {
                             .multilineTextAlignment(.center)
                     }
                 }
-                DiscoverSearchIdle(onPickRecent: { query = $0 }, onPickSuggestion: { query = $0 },
-                                   identifierPrefix: isOverlay ? "spatial.search" : nil)
             }
         default:
             // Round 35 speed: result IDs are mapped once per render (every row's onAppear re-mapped the list).
@@ -693,6 +720,19 @@ private struct SearchScreenContent: View {
                     .accessibilityIdentifier("search.advanced.clear")
             }
             Spacer()
+            if hasQuery {
+                ShareLink(item: SearchShare.url(for: query),
+                          subject: Text("Search modula"),
+                          message: Text(SearchShare.summary(for: query))) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.footnote.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(.primary)
+                .accessibilityLabel("Share search")
+                .accessibilityIdentifier("search.share")
+            }
         }
         .frame(minHeight: 44)
     }
@@ -726,16 +766,6 @@ private struct SearchScreenContent: View {
                 }
                 .accessibilityLabel("Search scope, \(chromeScope.title)")
                 .accessibilityIdentifier("search.pill.scope")
-                Button {
-                    query = ""
-                    showsFilterPills = false
-                    HapticEngine.shared.play(.selection)
-                } label: {
-                    filterPill("“\(query.trimmingCharacters(in: .whitespacesAndNewlines))”", symbol: "xmark")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-                .accessibilityIdentifier("search.pill.query")
                 if chromeScope == .all {
                     Button {
                         includesModules.toggle()
@@ -821,7 +851,7 @@ private struct SearchScreenContent: View {
 
     private func isSaved(_ term: String) -> Bool {
         let t = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        return savedSearches.contains { $0.caseInsensitiveCompare(t) == .orderedSame }
+        return (savedSearches + accountSavedQueries).contains { $0.caseInsensitiveCompare(t) == .orderedSame }
     }
 
     private func toggleSaved(_ term: String) {
@@ -852,12 +882,23 @@ private struct SearchScreenContent: View {
                 .accessibilityIdentifier("search.saved.menu")
             }
             ForEach(savedSearches, id: \.self) { term in
-                PanelNavRow(symbol: "bookmark", title: term,
-                            identifier: isOverlay ? "spatial.search.saved.\(term)" : nil) {
-                    query = term
-                    HapticEngine.shared.play(.selection)
+                SearchSwipeActionsRow(
+                    shareURL: SearchShare.url(for: term),
+                    shareSummary: SearchShare.summary(for: term),
+                    onDelete: { toggleSaved(term) }
+                ) {
+                    PanelNavRow(symbol: "bookmark", title: term,
+                                identifier: isOverlay ? "spatial.search.saved.\(term)" : nil) {
+                        query = term
+                        HapticEngine.shared.play(.selection)
+                    }
                 }
                 .contextMenu {
+                    ShareLink(item: SearchShare.url(for: term),
+                              subject: Text("Search modula"),
+                              message: Text(SearchShare.summary(for: term))) {
+                        Label("Share search", systemImage: "square.and.arrow.up")
+                    }
                     Button("Remove", systemImage: "bookmark.slash", role: .destructive) { toggleSaved(term) }
                 }
             }
@@ -1094,5 +1135,118 @@ enum SearchHighlight {
             }
         }
         return found
+    }
+}
+
+
+/// Shareable address and summary for a search: the canonical
+/// https://modula.digital/search?q=… link the app already opens.
+enum SearchShare {
+    static func url(for query: String) -> URL {
+        ModulaShareLink.route(.search(.root(query.trimmingCharacters(in: .whitespacesAndNewlines))))
+    }
+
+    static func summary(for query: String) -> String {
+        "Search modula for “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”"
+    }
+}
+
+/// Native-feeling swipe actions for rows that live in Search's plain
+/// ScrollView, where List's swipeActions is unavailable: swipe left to
+/// reveal Share and Delete, swipe right to reveal Share, full swipe left
+/// deletes. Vertical movement is left to the scroll view.
+struct SearchSwipeActionsRow<Content: View>: View {
+    var shareURL: URL
+    var shareSummary: String
+    var onDelete: () -> Void
+    @ViewBuilder var content: () -> Content
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var offset: CGFloat = 0
+    @State private var resting: CGFloat = 0
+    @State private var horizontal: Bool?
+
+    private let actionWidth: CGFloat = 76
+    private var trailingWidth: CGFloat { actionWidth * 2 }
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                ShareLink(item: shareURL, subject: Text("Search modula"), message: Text(shareSummary)) {
+                    actionLabel("Share", symbol: "square.and.arrow.up")
+                        .background(Color.accentColor)
+                }
+                .buttonStyle(.plain)
+                .opacity(offset < 0 ? 1 : 0)
+                Button {
+                    close()
+                    onDelete()
+                } label: {
+                    actionLabel("Delete", symbol: "trash")
+                        .background(Color.red)
+                }
+                .buttonStyle(.plain)
+                .opacity(offset < 0 ? 1 : 0)
+            }
+            HStack(spacing: 0) {
+                ShareLink(item: shareURL, subject: Text("Search modula"), message: Text(shareSummary)) {
+                    actionLabel("Share", symbol: "square.and.arrow.up")
+                        .background(Color.accentColor)
+                }
+                .buttonStyle(.plain)
+                .opacity(offset > 0 ? 1 : 0)
+                Spacer(minLength: 0)
+            }
+            content()
+                .background(.clear)
+                .offset(x: offset)
+                .simultaneousGesture(drag)
+        }
+        .clipped()
+        .accessibilityAction(named: "Delete") { onDelete() }
+    }
+
+    private func actionLabel(_ title: String, symbol: String) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
+            Text(title).font(.caption2.weight(.semibold))
+        }
+        .foregroundStyle(.white)
+        .frame(width: actionWidth)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .accessibilityLabel(title)
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 16, coordinateSpace: .local)
+            .onChanged { value in
+                if horizontal == nil {
+                    horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.3
+                }
+                guard horizontal == true else { return }
+                let proposed = resting + value.translation.width
+                offset = min(actionWidth, max(-trailingWidth - 40, proposed))
+            }
+            .onEnded { value in
+                defer { horizontal = nil }
+                guard horizontal == true else { return }
+                let animation: Animation? = reduceMotion ? nil : .snappy
+                if offset < -trailingWidth - 20 {
+                    withAnimation(animation) { offset = 0; resting = 0 }
+                    onDelete()
+                } else if offset < -trailingWidth / 2 {
+                    withAnimation(animation) { offset = -trailingWidth; resting = -trailingWidth }
+                } else if offset > actionWidth / 2 {
+                    withAnimation(animation) { offset = actionWidth; resting = actionWidth }
+                } else {
+                    withAnimation(animation) { offset = 0; resting = 0 }
+                }
+            }
+    }
+
+    private func close() {
+        withAnimation(reduceMotion ? nil : .snappy) { offset = 0; resting = 0 }
     }
 }

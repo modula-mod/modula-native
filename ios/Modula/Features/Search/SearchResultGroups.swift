@@ -165,10 +165,6 @@ struct SearchSentenceHeader<Pills: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("search.sentence")
                     Spacer(minLength: 0)
-                    Button("Edit filters") { showsPills = true }
-                        .font(.footnote.weight(.semibold))
-                        .frame(minHeight: ModulaLayout.minimumTouch)
-                        .accessibilityIdentifier("search.sentence.edit")
                 }
                 .transition(.opacity)
             }
