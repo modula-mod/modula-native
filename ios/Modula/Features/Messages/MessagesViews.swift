@@ -2362,6 +2362,9 @@ struct ConversationView: View {
     @State private var replyQuote: String?
     @State private var composerFocused = false
     @State private var isAtBottom = true
+    /// Jump-to-latest visibility: the thread can scroll AND the reader is
+    /// more than ~120 pt above the end.
+    @State private var isAwayFromBottom = false
     @State private var didInitialScroll = false
     @State private var floatingDay: String?
     @State private var showsFloatingDay = false
@@ -3341,10 +3344,23 @@ struct ConversationView: View {
 
     private func withThreadGeometry<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
         content
-                .onScrollGeometryChange(for: Bool.self) { geo in
-                    let maxOffset = max(0, geo.contentSize.height - geo.containerSize.height) - geo.contentInsets.top
-                    return geo.contentOffset.y >= maxOffset - 80
-                } action: { _, atBottom in
+                // Bottom test from the visible rect, which already accounts for the
+                // top and bottom safe-area insets (composer). The old offset formula
+                // ignored the bottom inset, so a thread resting at its end — and any
+                // short thread that cannot scroll at all — read as "not at bottom"
+                // and showed the jump-to-latest chevron.
+                .onScrollGeometryChange(for: ThreadBottomGeometry.self) { geo in
+                    let visible = geo.visibleRect
+                    let scrollable = geo.contentSize.height > visible.height + 1
+                    let distance = geo.contentSize.height + geo.contentInsets.bottom - visible.maxY
+                    return ThreadBottomGeometry(atBottom: !scrollable || distance <= 80,
+                                                awayFromBottom: scrollable && distance > 120)
+                } action: { _, geometry in
+                    let away = geometry.awayFromBottom
+                    if away != isAwayFromBottom {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { isAwayFromBottom = away }
+                    }
+                    let atBottom = geometry.atBottom
                     guard atBottom != isAtBottom else { return }
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
                         isAtBottom = atBottom
@@ -3418,15 +3434,14 @@ struct ConversationView: View {
 
     private func withThreadLifecycle<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
         content
-                // First open always lands on the newest message (2026-12-03, item 13).
-                // The first unread is still computed — it renders the "New messages"
-                // divider and powers the "First unread" jump button — but it no longer
-                // scrolls on appear. (Roadmap #03's open-at-first-unread is superseded
-                // by this decision.)
+                // First open lands on the first unread message when the chat has
+                // unread incoming messages, otherwise on the newest message
+                // (Andrei, 2026-12-21; supersedes the 2026-12-03 newest-only rule).
+                // The first unread also renders the "New messages" divider.
                 .onAppear {
                     guard !resolvedUnread else { return }
                     resolvedUnread = true
-                    firstUnreadID = app.messaging.firstUnreadLocally(in: conversationID)
+                    firstUnreadID = openingUnreadAnchor(items: items, conversation: conversation)
                     if firstUnreadID == nil, let last = items.last?.id {
                         app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration)
                     }
@@ -3436,16 +3451,30 @@ struct ConversationView: View {
                 }
                 // Follow the conversation only when the reader is already at the end or just sent:
                 // never yank someone reading history (respect for the user's place = control).
-                // First page on screen (cache, fixture or network): start at the newest message,
+                // First page on screen (cache, fixture or network): start at the first
+                // unread message, or at the newest message when there is none,
                 // without animation, exactly once.
                 .task(id: items.isEmpty) {
                     guard !items.isEmpty, !didInitialScroll, jumpTarget == nil else { return }
                     didInitialScroll = true
                     _ = autoScroll.observe(ids: items.map(\.id))
                     ModulaSignpost.end("ChatOpen", conversationID)
+                    if !resolvedUnread {
+                        resolvedUnread = true
+                        firstUnreadID = openingUnreadAnchor(items: items, conversation: conversation)
+                    } else if firstUnreadID == nil {
+                        firstUnreadID = openingUnreadAnchor(items: items, conversation: conversation)
+                    }
+                    let unread = firstUnreadID
                     try? await Task.sleep(for: .milliseconds(30))
                     var t = Transaction(); t.disablesAnimations = true
-                    withTransaction(t) { if !items.isEmpty { proxy.scrollTo(Self.threadBottomID, anchor: .bottom) } }
+                    withTransaction(t) {
+                        if let unread, items.contains(where: { $0.id == unread }) {
+                            proxy.scrollTo(unread, anchor: .top)
+                        } else if !items.isEmpty {
+                            proxy.scrollTo(Self.threadBottomID, anchor: .bottom)
+                        }
+                    }
                 }
                 .onChange(of: items.map(\.id)) { _, ids in
                     // Find 491: genuinely new tail IDs, each once. A
@@ -3717,7 +3746,7 @@ struct ConversationView: View {
     @ViewBuilder
     private func jumpControl(items: [Message], proxy: ScrollViewProxy) -> some View {
         if !composerBusy {
-            if autoScroll.isPaused || !isAtBottom {
+            if threadScrollsAway(items: items) {
                 let count = autoScroll.newCount
                 let liftsAboveFirstUnread = firstUnreadID != nil && count > 0
                 // Chevron-only circular Liquid Glass button; a count badge replaces the "Latest" text.
@@ -3862,6 +3891,24 @@ struct ConversationView: View {
 
     static let threadBottomID = "messages.thread.bottom"
 
+    /// Jump-to-latest shows only when the thread can scroll and the reader
+    /// has moved up away from the end (see the geometry reader above).
+    private func threadScrollsAway(items: [Message]) -> Bool {
+        !items.isEmpty && (isAwayFromBottom || (autoScroll.isPaused && !isAtBottom))
+    }
+
+    /// Where a freshly opened chat should land: the first unread incoming
+    /// message after this device's read anchor. When no local anchor exists
+    /// yet but the inbox says the chat has N unread, the Nth-from-last
+    /// incoming message starts the unread block.
+    private func openingUnreadAnchor(items: [Message], conversation: Conversation?) -> MessageID? {
+        if let local = app.messaging.firstUnreadLocally(in: conversationID) { return local }
+        guard let unread = conversation?.unreadCount, unread > 0 else { return nil }
+        let incoming = items.filter { !$0.isOwn && !$0.isDeleted }
+        guard !incoming.isEmpty else { return nil }
+        return incoming[max(0, incoming.count - unread)].id
+    }
+
     private func scrollToLatest(_ items: [Message], proxy: ScrollViewProxy) {
         guard !items.isEmpty else { return }
         withAnimation(ModulaMotion.animation(.contentTransition, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
@@ -3898,8 +3945,6 @@ struct ConversationView: View {
                     app.navigation.flash("Message sent", symbol: "arrow.uturn.backward", actionTitle: "Undo") {
                         Task { await app.messaging.unsend(sent) }
                     }
-                } else {
-                    IslandSendEffect.shared.fire("Message sent", accent: app.appearance.liveAccent)
                 }
             }
             return
@@ -3958,8 +4003,6 @@ struct ConversationView: View {
                 app.navigation.flash("Message sent", symbol: "arrow.uturn.backward", actionTitle: "Undo") {
                     Task { await app.messaging.unsend(sent) }
                 }
-            } else {
-                IslandSendEffect.shared.fire("Message sent", accent: app.appearance.liveAccent)
             }
         }
     }
@@ -4321,7 +4364,7 @@ struct ConversationView: View {
 
     @ViewBuilder
     private func unreadJump(proxy: ScrollViewProxy) -> some View {
-        if let target = firstUnreadID, !isAtBottom {
+        if let target = firstUnreadID, threadScrollsAway(items: app.messaging.messages(for: conversationID)) {
             Button {
                 HapticEngine.shared.play(.selection)
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
@@ -4490,6 +4533,11 @@ enum MessageAttachmentTiles {
 
 struct IdentifiedMessageID: Identifiable {
     let id: MessageID
+}
+
+struct ThreadBottomGeometry: Equatable {
+    var atBottom: Bool
+    var awayFromBottom: Bool
 }
 
 struct BottomAnchorIfNeeded: ViewModifier {
@@ -7334,6 +7382,7 @@ struct DirectMessageView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var resolving = true
+    @State private var showsDirectFailureHint = true
     @State private var composerFocused = false
     @State private var pendingStickers: [PendingChatSticker] = []
     @State private var pendingGif: PendingChatGif?
@@ -7380,7 +7429,25 @@ struct DirectMessageView: View {
             } else {
                 newChat
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        VStack(spacing: 0) {
+                            if showsDirectFailureHint, !resolving,
+                               pending.contains(where: { $0.delivery == .failed }) {
+                                Text("Not sent — tap the message to try again.")
+                                    .font(.caption).foregroundStyle(.red)
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                                    .padding(.horizontal, ModulaLayout.contentInset)
+                                    .padding(.bottom, 6)
+                                    .accessibilityIdentifier("messages.direct.failed")
+                                    .transition(.opacity)
+                            }
+                            composer
+                        }
+                    }
+                    // Leaving the new chat (back to Chats, or replaced by the real
+                    // thread) drops the hint, so it can never linger over the list.
+                    .onDisappear { showsDirectFailureHint = false }
+                    .onAppear { showsDirectFailureHint = true }
             }
         }
         .navigationTitle(name)
@@ -7485,7 +7552,8 @@ struct DirectMessageView: View {
                 draftText = ""
                 Task {
                     if let conversation = await app.messaging.startDirect(handle: handle, viewer: viewer, text: text) {
-                        IslandSendEffect.shared.fire("Message sent", accent: app.appearance.liveAccent)
+                        // First message: no centre-screen "Message sent" card. The starter
+                        // crossfades into the thread and the new bubble springs in.
                         open(conversation)
                     }
                 }
@@ -7669,12 +7737,9 @@ struct DirectMessageView: View {
                         .onTapGesture { if message.delivery == .failed { retry(message) } }
                         .accessibilityHint(message.delivery == .failed ? "Not sent. Double tap to retry." : "")
                     }
-                    if pending.contains(where: { $0.delivery == .failed }) {
-                        Text("Not sent — tap the message to try again.")
-                            .font(.caption).foregroundStyle(.red)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                            .accessibilityIdentifier("messages.direct.failed")
-                    }
+                    // The failure hint lives in the composer stack above the input
+                    // (see `composer`), never at the end of the scroll content where
+                    // it could slide under the composer and the bottom dock.
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.vertical, 12)
