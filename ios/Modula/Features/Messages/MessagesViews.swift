@@ -1183,9 +1183,10 @@ struct ConversationListView: View {
                 case .holding: break
                 }
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
+            .overlay(alignment: .top) {
                 if titleCollapsed && showCircleInHeader {
                     scrolledCircleInset(proxy: proxy)
+                        .padding(.top, 4)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
@@ -2340,6 +2341,7 @@ struct ConversationView: View {
     @State private var highlightedID: MessageID?
     @State private var focusRequest: MessageFocusRequest?
     @State private var reactionGridFor: Message?
+    @State private var pendingReactionGridMessage: Message?
     @State private var reactorsFor: Message?
     @State private var receiptsFor: Message?
     @State private var remindFor: Message?
@@ -2711,18 +2713,19 @@ struct ConversationView: View {
             }
             // Hold to react: full-screen, transparent, presented without the slide-up animation so
             // the bubble appears to lift in place over a blurred thread.
-            .fullScreenCover(item: $focusRequest) { request in
+            .fullScreenCover(item: $focusRequest, onDismiss: {
+                if let pending = pendingReactionGridMessage {
+                    pendingReactionGridMessage = nil
+                    reactionGridFor = pending
+                }
+            }) { request in
                 MessageFocusOverlay(
                     request: request,
                     currentReaction: request.message.reactions.first(where: \.mine)?.emoji,
                     onSelect: { action in handle(action, message: request.message) },
                     onMoreReactions: {
-                        let message = request.message
+                        pendingReactionGridMessage = request.message
                         dismissFocus()
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(250))
-                            reactionGridFor = message
-                        }
                     },
                     onDismiss: { dismissFocus() }
                 )
@@ -3181,20 +3184,11 @@ struct ConversationView: View {
         }
         }
         .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.2), value: app.messaging.threadState[conversationID])
-        .overlay(alignment: .top) {
-            if canStartTempoFromThread && !showTempoSlider {
-                Color.clear
-                    .frame(height: 56)
-                    .contentShape(Rectangle())
-                    .gesture(tempoTopEdgePullGesture)
-                    .accessibilityHidden(true)
-            }
-        }
-        .overlay(alignment: .top) {
+        .overlay(alignment: .bottom) {
             if tempoPullStage != .idle && !showTempoSlider {
                 TempoPullIndicator(stage: tempoPullStage)
-                    .padding(.top, 12)
-                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
+                    .padding(.bottom, 14)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
                     .allowsHitTesting(false)
             }
         }
@@ -3218,29 +3212,7 @@ struct ConversationView: View {
         }
     }
 
-    /// Elastic top-edge pull-down gesture so Tempo works immediately from the top of any 1:1 chat
-    /// (whether empty or hundreds of messages deep), complementing ScrollView top-overscroll.
-    private var tempoTopEdgePullGesture: some Gesture {
-        DragGesture(minimumDistance: 10, coordinateSpace: .local)
-            .onChanged { value in
-                guard canStartTempoFromThread, !showTempoSlider, !tempoStarting else { return }
-                guard value.translation.height > 0,
-                      abs(value.translation.height) > abs(value.translation.width) else {
-                    if tempoPullStage != .idle { tempoPullStage = .idle }
-                    return
-                }
-                let next = TempoPullStage.resolve(pull: value.translation.height * 0.65)
-                if next != tempoPullStage {
-                    let prev = tempoPullStage
-                    let crossedSnap = (!prev.isSnapped && next.isSnapped) || (prev != .sliderReady && next == .sliderReady)
-                    tempoPullStage = next
-                    if crossedSnap { HapticEngine.shared.play(.selection) }
-                }
-            }
-            .onEnded { _ in
-                commitTempoPull()
-            }
-    }
+
 
     /// Roadmap #21: a one-time, dismissible card that names the hidden chat gestures and their
     /// visible alternative (touch and hold / VoiceOver actions), with a link to Gesture settings.
@@ -3257,6 +3229,7 @@ struct ConversationView: View {
                 // A little room under the newest bubble; the composer's safe-area inset (which tracks
                 // the keyboard) does the rest, so no big dead gap above the composer.
                 .contentMargins(.bottom, 12, for: .scrollContent)
+                .scrollBounceBehavior(.always, axes: .vertical)
                 .scrollDismissesKeyboard(.interactively)
                 .modulaSoftScrollEdge()
                 // Hold-to-react: the thread must not scroll under the focused bubble / reaction bar.
@@ -3319,7 +3292,8 @@ struct ConversationView: View {
     private func withThreadGeometry<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
         content
                 .onScrollGeometryChange(for: Bool.self) { geo in
-                    geo.contentOffset.y + geo.containerSize.height >= geo.contentSize.height + geo.contentInsets.bottom - 80
+                    let maxOffset = max(0, geo.contentSize.height - geo.containerSize.height) - geo.contentInsets.top
+                    return geo.contentOffset.y >= maxOffset - 80
                 } action: { _, atBottom in
                     guard atBottom != isAtBottom else { return }
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
@@ -3336,8 +3310,9 @@ struct ConversationView: View {
                 }
                 .onScrollGeometryChange(for: TempoPullStage.self) { geo in
                     guard canStartTempoFromThread, !showTempoSlider else { return .idle }
-                    let pull = -(geo.contentOffset.y + geo.contentInsets.top)
-                    return TempoPullStage.resolve(pull: pull)
+                    let maxOffset = max(0, geo.contentSize.height - geo.containerSize.height) - geo.contentInsets.top
+                    let bottomOverscroll = max(0, geo.contentOffset.y - maxOffset)
+                    return TempoPullStage.resolve(pull: bottomOverscroll)
                 } action: { previous, next in
                     guard tempoPullInteracting, !tempoStarting, next != tempoPullStage else { return }
                     let crossedSnap = (!previous.isSnapped && next.isSnapped) || (previous != .sliderReady && next == .sliderReady)
@@ -5332,8 +5307,11 @@ struct MessageBubble: View {
         .accessibilityIdentifier("messages.bubble.\(message.id)")
     }
 
+    private enum SwipeAxis { case horizontal, vertical }
     @State private var replyOffset: CGFloat = 0
     @State private var timeReveal: CGFloat = 0
+    @State private var swipeAxis: SwipeAxis?
+    @State private var replyThresholdCrossed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let replyThreshold: CGFloat = 64
     private static let timeRevealMax: CGFloat = 56
@@ -5355,24 +5333,47 @@ struct MessageBubble: View {
     /// thread still scrolls vertically; under Reduce Motion the bubble doesn't follow
     /// the finger but the gesture still quotes the message.
     private var swipeToReply: some Gesture {
-        DragGesture(minimumDistance: 18)
+        DragGesture(minimumDistance: 14)
             .onChanged { value in
-                guard abs(value.translation.width) > abs(value.translation.height) * 1.6 else { return }
-                if value.translation.width < 0 {
-                    timeReveal = max(value.translation.width, -Self.timeRevealMax)
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if swipeAxis == nil {
+                    if abs(dx) > 10 || abs(dy) > 10 {
+                        swipeAxis = abs(dx) > abs(dy) * 1.35 ? .horizontal : .vertical
+                    } else {
+                        return
+                    }
+                }
+                guard swipeAxis == .horizontal else { return }
+                if dx < 0 {
+                    replyOffset = 0
+                    replyThresholdCrossed = false
+                    timeReveal = max(dx, -Self.timeRevealMax)
                     return
                 }
+                timeReveal = 0
                 guard ModulaPreferences.swipeToReply else { return }
-                if !reduceMotion { replyOffset = min(value.translation.width, Self.replyThreshold * 1.3) }
+                let clamped = min(dx, Self.replyThreshold * 1.3)
+                if !reduceMotion { replyOffset = clamped }
+                let crossed = dx >= Self.replyThreshold
+                if crossed && !replyThresholdCrossed {
+                    replyThresholdCrossed = true
+                    HapticEngine.shared.play(.selection)
+                } else if !crossed && replyThresholdCrossed {
+                    replyThresholdCrossed = false
+                }
             }
             .onEnded { value in
-                if timeReveal != 0 {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { timeReveal = 0 }
-                }
-                let triggered = ModulaPreferences.swipeToReply
+                let wasHorizontal = swipeAxis == .horizontal
+                let triggered = wasHorizontal
+                    && ModulaPreferences.swipeToReply
                     && value.translation.width >= Self.replyThreshold
-                    && abs(value.translation.width) > abs(value.translation.height) * 1.6
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { replyOffset = 0 }
+                swipeAxis = nil
+                replyThresholdCrossed = false
+                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
+                    timeReveal = 0
+                    replyOffset = 0
+                }
                 if triggered { onAction(.init(id: "reply", title: "Reply")) }
             }
     }
@@ -5551,19 +5552,30 @@ private struct MessageBubbleInteractions<Swipe: Gesture>: ViewModifier {
     var swipe: Swipe
     var onAction: (ModulaContextAction) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isPressing = false
+
     func body(content: Content) -> some View {
         if !enabled {
             content
         } else if focusable {
             content
-                .onTapGesture(count: 2, perform: onDoubleTap)
+                .scaleEffect(isPressing && !reduceMotion ? 0.975 : 1.0)
+                .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.80), value: isPressing)
                 .onTapGesture(count: 1, perform: onTap)
-                .onLongPressGesture(minimumDuration: 0.35, perform: onLongPress)
+                .simultaneousGesture(TapGesture(count: 2).onEnded { onDoubleTap() })
+                .onLongPressGesture(minimumDuration: 0.30, perform: {
+                    isPressing = false
+                    onLongPress()
+                }, onPressingChanged: { pressing in
+                    isPressing = pressing
+                    if pressing { HapticEngine.shared.play(.selection) }
+                })
                 .simultaneousGesture(swipe)
         } else {
             content
-                .onTapGesture(count: 2, perform: onDoubleTap)
                 .onTapGesture(count: 1, perform: onTap)
+                .simultaneousGesture(TapGesture(count: 2).onEnded { onDoubleTap() })
                 .simultaneousGesture(swipe)
                 .modulaContextMenu(actions: actions, onSelect: onAction)
         }
