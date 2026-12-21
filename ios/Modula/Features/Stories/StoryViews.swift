@@ -77,7 +77,7 @@ struct StoryAvatar: View {
                 MolibooEmptyArt(mood: .happy, size: (size - 2) * 0.4, animated: false)
                     .frame(width: size - 2, height: size - 2)
                     .clipShape(Circle())
-                    .background(Circle().fill(Color(hex: "#369CAA").opacity(0.10)))
+                    .background(Circle().fill(accent.opacity(0.10)))
             } else {
                 ModulaAvatar(initials: group.author.initials, url: group.author.avatarURL, size: size - 2)
             }
@@ -821,8 +821,12 @@ struct StoriesLiquidCell: View {
         let colours: [Color] = switch treatment {
         case .photo, .identity:
             kind == .create
-                ? [Color(hex: "#3FA9B8"), Color(hex: "#1D6474"), Color(hex: "#14424F")]
-                : [Color(hex: "#2E8B9A"), Color(hex: "#1B5B74"), Color(hex: "#14344D")]
+                ? [accent.mix(with: .white, by: 0.10),
+                   accent.mix(with: .black, by: 0.24),
+                   accent.mix(with: .black, by: 0.46)]
+                : [accent.mix(with: .black, by: 0.08),
+                   accent.mix(with: .black, by: 0.30),
+                   accent.mix(with: .black, by: 0.52)]
         case .quiet:
             [palette.elevated, palette.surface]
         }
@@ -946,7 +950,7 @@ struct StoriesLiquidCell: View {
             // shell's own fill at rest: a black disc in the
             // middle of a dark card read as a hole.
             .foregroundStyle(Color.modulaOnPrimary.mix(
-                with: Color(hex: "#17505F"), by: Double(min(max(progress, 0), 1))))
+                with: accent.mix(with: .black, by: 0.35), by: Double(min(max(progress, 0), 1))))
             .frame(width: size, height: size)
             .background(Color.modulaPrimaryFill.mix(
                 with: .white, by: Double(min(max(progress, 0), 1))), in: Circle())
@@ -1309,7 +1313,7 @@ struct StoryTray: View {
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: morphs ? morphGeometry.plusSize * 0.48 : 12, weight: .bold))
-                .foregroundStyle(morphs ? Color(hex: "#17505F") : Color.modulaOnPrimary)
+                .foregroundStyle(morphs ? app.appearance.liveAccent.mix(with: .black, by: 0.35) : Color.modulaOnPrimary)
                 .frame(width: morphs ? morphGeometry.plusSize : 20,
                        height: morphs ? morphGeometry.plusSize : 20)
                 // White on the morphing card, as the create card's

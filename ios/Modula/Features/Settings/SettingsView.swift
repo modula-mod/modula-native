@@ -235,6 +235,11 @@ struct SettingsView: View {
     @ModulaLivePalette private var settingsRootPalette
     /// Settings root scroll offset (0 at rest), for the top blur's fade-in.
     @State private var rootScrollOffset: CGFloat = 0
+    /// Live signed scroll offset (< 0 on pull-down, > 0 on scroll-up) for stretchy cover,
+    /// pull-down hero avatar expansion, and Dynamic Island metaball morph. Saturated past the header.
+    @State private var rootRawScrollOffset: CGFloat = 0
+    /// Measured scroll container width so pull-down hero expansion spans edge-to-edge on any device.
+    @State private var rootContainerWidth: CGFloat = UIScreen.main.bounds.width
     @State private var query = ""
     /// What the results list actually searches for: `query` debounced by
     /// ~150 ms so a fast typist doesn't re-scan the registry per keystroke.
@@ -294,12 +299,26 @@ struct SettingsView: View {
             settingsCanvasContent
         }
         .modifier(SettingsTopEdgeEffectHidden())
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.contentOffset.y + geometry.contentInsets.top
-        } action: { _, newOffset in
-            // Quantised and saturated, so a long scroll stops re-running this body.
-            let clamped = min(max(0, (newOffset / 2).rounded() * 2), SettingsRootCover.blurRampEnd + 2)
+        .onScrollGeometryChange(for: SettingsRootScrollSample.self) { geometry in
+            SettingsRootScrollSample(
+                offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                width: geometry.containerSize.width
+            )
+        } action: { _, sample in
+            let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
+            let maxHeaderTrack = max(
+                SettingsRootCover.blurRampEnd,
+                SettingsRootCover.topChrome(safeTop: safeTop) + SettingsRootCover.coverArtHeight
+            ) + 24
+            let liveRaw = min(sample.offset, maxHeaderTrack)
+            if abs(liveRaw - rootRawScrollOffset) >= 0.25 || (liveRaw == 0 && rootRawScrollOffset != 0) {
+                rootRawScrollOffset = liveRaw
+            }
+            let clamped = min(max(0, (sample.offset / 2).rounded() * 2), SettingsRootCover.blurRampEnd + 2)
             if clamped != rootScrollOffset { rootScrollOffset = clamped }
+            if sample.width > 0 && abs(sample.width - rootContainerWidth) >= 1 {
+                rootContainerWidth = sample.width
+            }
         }
         .overlay(alignment: .top) {
             let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
@@ -317,10 +336,36 @@ struct SettingsView: View {
             .opacity(settingsRootBlurOpacity)
             .animation(reduceMotionRoot ? nil : .easeOut(duration: 0.2), value: settingsRootBlurOpacity == 0)
         }
+        .overlay(alignment: .top) {
+            ModulaIslandAvatarMorphOverlay(
+                state: settingsIslandMorphState,
+                initials: identityInitials,
+                url: identityAvatarURL,
+                accent: app.appearance.liveAccent
+            )
+        }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                let settingsAlpha = (isSearching || searchPresented) ? 1.0 : settingsIslandMorphState.settingsTitleOpacity
+                let swap = (isSearching || searchPresented) ? 0 : settingsIslandMorphState.titleSwapProgress
+                ZStack {
+                    Text("Settings")
+                        .font(.headline.weight(.semibold))
+                        .lineLimit(1)
+                        .opacity(settingsAlpha)
+                        .offset(y: reduceMotionRoot ? 0 : -6 * CGFloat(1 - settingsAlpha))
+                    Text(identityDisplayName)
+                        .font(.headline.weight(.semibold))
+                        .lineLimit(1)
+                        .opacity(Double(swap))
+                        .offset(y: reduceMotionRoot ? 0 : 8 * (1 - swap))
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(swap > 0.5 ? identityDisplayName : "Settings")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showsQR = true } label: { Image(systemName: "qrcode") }
                     .accessibilityLabel("My QR code")
@@ -385,7 +430,7 @@ struct SettingsView: View {
         }
         // Liquid Glass search capsule pinned under the nav bar (replaces the system `.searchable`
         // field, which rendered as a flat grey rounded rect). Same query → same results.
-        .modifier(SettingsSearchBarPlacement(query: $query, presented: $searchPresented, onSubmit: openTopResult))
+        .modifier(SettingsSearchBarPlacement(query: $query, presented: $searchPresented, pullFade: Double(settingsPullDownHeroState.progress), onSubmit: openTopResult))
         .onChange(of: query) { _, q in
             if !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { ModulaTips.settingsSearched() }
             scheduleSearchDebounce()
@@ -429,6 +474,33 @@ struct SettingsView: View {
     private var settingsRootBlurOpacity: CGFloat {
         let start = SettingsTopBlur.searchBarHeight + SettingsRootCover.coverArtHeight
         return min(max((rootScrollOffset - start) / 24, 0), 1)
+    }
+
+    private var settingsPullDownHeroState: ModulaIslandAvatarMorphMath.PullDownHeroState {
+        let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
+        let restCoverHeight = SettingsRootCover.topChrome(safeTop: safeTop) + SettingsRootCover.coverArtHeight
+        let pull = (isSearching || searchPresented) ? 0 : max(0, -rootRawScrollOffset)
+        return ModulaIslandAvatarMorphMath.pullDownHero(
+            pull: pull,
+            restCoverHeight: restCoverHeight,
+            avatarSize: 88,
+            containerWidth: rootContainerWidth,
+            reduceMotion: reduceMotionRoot
+        )
+    }
+
+    private var settingsIslandMorphState: ModulaIslandAvatarMorphMath.IslandMorphState {
+        let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
+        let restAvatarCenterY = SettingsRootCover.topChrome(safeTop: safeTop) + SettingsRootCover.coverArtHeight
+        let scrollUp = (isSearching || searchPresented) ? 0 : max(0, rootRawScrollOffset)
+        return ModulaIslandAvatarMorphMath.islandMorph(
+            scrollUp: scrollUp,
+            restAvatarCenterY: restAvatarCenterY,
+            avatarSize: 88,
+            safeAreaTop: safeTop,
+            containerWidth: rootContainerWidth,
+            reduceMotion: reduceMotionRoot
+        )
     }
 
     @ViewBuilder
@@ -702,22 +774,44 @@ struct SettingsView: View {
     private var settingsHeader: some View {
         let profile = app.profile.ownProfile
         let avatarSize: CGFloat = 88
-        let card = UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28, style: .continuous)
+        let card = TopOpenBottomRoundedRect(radius: 28)
         let bleed = !isSearching
-        let topChrome = bleed ? SettingsRootCover.topChrome(safeTop: ProfileFullBleedMetrics.windowSafeAreaTop) : 0
+        let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
+        let topChrome = bleed ? SettingsRootCover.topChrome(safeTop: safeTop) : 0
+        let baseCoverHeight = SettingsRootCover.coverArtHeight + topChrome
+        let pull = bleed ? max(0, -rootRawScrollOffset) : 0
+        let heroState = settingsPullDownHeroState
+        let morphState = settingsIslandMorphState
         return VStack(spacing: 0) {
-            settingsCoverArt
-                .frame(height: 132 + topChrome)
+            Color.clear
+                .frame(height: baseCoverHeight)
                 .frame(maxWidth: .infinity)
-                .clipped()
-                .overlay(LinearGradient(colors: [.clear, .black.opacity(0.28)], startPoint: .top, endPoint: .bottom))
+                .overlay(alignment: .top) {
+                    settingsCoverArt
+                        .frame(width: rootContainerWidth, height: baseCoverHeight + pull)
+                        .clipped()
+                        .overlay(LinearGradient(colors: [.clear, .black.opacity(0.28)], startPoint: .top, endPoint: .bottom))
+                        .offset(y: -pull)
+                }
+                .overlay(alignment: .top) {
+                    ModulaPullDownHeroAvatar(
+                        state: heroState,
+                        initials: identityInitials,
+                        url: identityAvatarURL,
+                        accent: app.appearance.liveAccent,
+                        surfaceColor: settingsRootPalette.surface,
+                        safeAreaTop: safeTop
+                    )
+                }
                 .contentShape(Rectangle())
                 .onTapGesture { openProfileEdit() }
                 .accessibilityHidden(true)
+                .zIndex(1)
             VStack(spacing: 4) {
                 heroAvatar(size: avatarSize)
                     .overlay(Circle().strokeBorder(.white.opacity(0.92), lineWidth: 3))
                     .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+                    .opacity((heroState.isActive || morphState.hidesInFlowAvatar) ? 0 : 1)
                     .onTapGesture { openProfileEdit() }
                     .accessibilityLabel("Identity photo")
                     .accessibilityAddTraits(.isButton)
@@ -728,6 +822,7 @@ struct SettingsView: View {
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
+                    .opacity(Double(1 - morphState.titleSwapProgress))
                     .accessibilityAddTraits(.isHeader)
                 if let identityHandle {
                     Text(identityHandle)
@@ -735,6 +830,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
+                        .opacity(morphState.handleOpacity)
                 }
                 if let acting = app.actingActor.actingIdentityName {
                     ActingAsPill(name: acting)
@@ -768,6 +864,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
+            .zIndex(2)
         }
         .background(settingsRootPalette.surface)
         .clipShape(card)
@@ -2054,9 +2151,15 @@ private struct FormFieldCatalogSample: View {
 /// Pins the search capsule at the top. On iOS 26 `safeAreaBar` lets the scroll view's soft top
 /// edge blur extend under it, so rows scrolling up dissolve behind the glass instead of
 /// running sharp under it.
+private struct SettingsRootScrollSample: Equatable {
+    var offset: CGFloat
+    var width: CGFloat
+}
+
 private struct SettingsSearchBarPlacement: ViewModifier {
     @Binding var query: String
     @Binding var presented: Bool
+    var pullFade: Double = 0
     var onSubmit: () -> Void = {}
 
     func body(content: Content) -> some View {
@@ -2073,6 +2176,8 @@ private struct SettingsSearchBarPlacement: ViewModifier {
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .padding(.bottom, 8)
+            .opacity(max(0, 1 - pullFade))
+            .allowsHitTesting(pullFade < 0.25)
     }
 }
 

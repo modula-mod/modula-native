@@ -1462,21 +1462,71 @@ final class Find134136Tests: XCTestCase {
 /// pinned search capsule again (the hand-picked 0.45 held full
 /// strength for barely half the chrome).
 final class SettingsFlowFoundationTests: XCTestCase {
-    func testBlurStaysSolidBehindTheWholeChrome() {
+    func testBlurStaysSolidBehindStatusAndNavigationBar() {
         for safeTop: CGFloat in [0, 20, 47, 59, 62] {
             let solid = SettingsTopBlur.solidFraction(safeTop: safeTop)
                 * SettingsTopBlur.totalHeight(safeTop: safeTop)
             XCTAssertEqual(solid, SettingsTopBlur.chromeHeight(safeTop: safeTop), accuracy: 0.001,
-                           "safeTop \(safeTop): the ramp starts where the chrome ends")
-            XCTAssertGreaterThan(SettingsTopBlur.solidFraction(safeTop: safeTop), 0.7)
+                           "safeTop \(safeTop): the ramp starts where the navigation bar ends")
+            XCTAssertGreaterThan(SettingsTopBlur.solidFraction(safeTop: safeTop), 0.5)
             XCTAssertLessThan(SettingsTopBlur.solidFraction(safeTop: safeTop), 1)
         }
     }
 
-    func testChromeIsStatusBarPlusNavigationPlusSearch() {
-        XCTAssertEqual(SettingsTopBlur.chromeHeight(safeTop: 59), 59 + 44 + 56)
+    func testChromeIsStatusBarPlusNavigationBar() {
+        XCTAssertEqual(SettingsTopBlur.chromeHeight(safeTop: 59), 59 + 44)
         XCTAssertEqual(SettingsTopBlur.totalHeight(safeTop: 59),
                        SettingsTopBlur.chromeHeight(safeTop: 59) + SettingsTopBlur.fade)
+    }
+
+    func testPullDownHeroExpandsAvatarFromCircleToFullBleedZeroCornerRadius() {
+        let rest = ModulaIslandAvatarMorphMath.pullDownHero(
+            pull: 0, restCoverHeight: 294, avatarSize: 88, containerWidth: 430, reduceMotion: false
+        )
+        XCTAssertFalse(rest.isActive)
+        XCTAssertEqual(rest.cornerRadius, 44, accuracy: 0.001)
+
+        let mid = ModulaIslandAvatarMorphMath.pullDownHero(
+            pull: 55, restCoverHeight: 294, avatarSize: 88, containerWidth: 430, reduceMotion: false
+        )
+        XCTAssertTrue(mid.isActive)
+        XCTAssertGreaterThan(mid.width, 88)
+        XCTAssertLessThan(mid.width, 430)
+        XCTAssertLessThan(mid.cornerRadius, 44)
+
+        let full = ModulaIslandAvatarMorphMath.pullDownHero(
+            pull: 120, restCoverHeight: 294, avatarSize: 88, containerWidth: 430, reduceMotion: false
+        )
+        XCTAssertTrue(full.isActive)
+        XCTAssertEqual(full.width, 430, accuracy: 0.001)
+        XCTAssertEqual(full.cornerRadius, 0, accuracy: 0.001)
+        XCTAssertEqual(full.localTopY, -120, accuracy: 0.001, "Pinned to physical y = 0")
+        XCTAssertEqual(full.blendGradientOpacity, 1, accuracy: 0.001)
+    }
+
+    func testDynamicIslandMetaballMorphAbsorbsAvatarAndSwapsTitle() {
+        let rest = ModulaIslandAvatarMorphMath.islandMorph(
+            scrollUp: 0, restAvatarCenterY: 294, avatarSize: 88, safeAreaTop: 62, containerWidth: 430, reduceMotion: false
+        )
+        XCTAssertTrue(rest.hasIsland)
+        XCTAssertFalse(rest.isActive)
+        XCTAssertEqual(rest.titleSwapProgress, 0, accuracy: 0.001)
+
+        let bridging = ModulaIslandAvatarMorphMath.islandMorph(
+            scrollUp: 225, restAvatarCenterY: 294, avatarSize: 88, safeAreaTop: 62, containerWidth: 430, reduceMotion: false
+        )
+        XCTAssertTrue(bridging.isActive)
+        XCTAssertGreaterThan(bridging.metaballOpacity, 0.5)
+        XCTAssertLessThan(bridging.diameter, 88)
+        XCTAssertEqual(bridging.settingsTitleOpacity, 0, accuracy: 0.001, "Settings title clears before avatar passes through nav bar")
+
+        let absorbed = ModulaIslandAvatarMorphMath.islandMorph(
+            scrollUp: 300, restAvatarCenterY: 294, avatarSize: 88, safeAreaTop: 62, containerWidth: 430, reduceMotion: false
+        )
+        XCTAssertFalse(absorbed.isActive)
+        XCTAssertTrue(absorbed.hidesInFlowAvatar)
+        XCTAssertEqual(absorbed.titleSwapProgress, 1, accuracy: 0.001)
+        XCTAssertEqual(absorbed.handleOpacity, 0, accuracy: 0.001)
     }
 }
 
