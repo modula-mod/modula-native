@@ -442,6 +442,14 @@ extension BuilderSigningTests {
         XCTAssertThrowsError(try recipe.request(beta: false))
     }
 
+    func testReleasePackageHasOneUnambiguousRoot() throws {
+        let contents = ["modula.product.json": Data([1]), "hashes.json": Data([2])]
+        let wrapped = Dictionary(uniqueKeysWithValues: contents.map { ("package/" + $0.key, $0.value) })
+        XCTAssertEqual(try StudioPackage.packageFiles(wrapped), contents)
+        XCTAssertEqual(try StudioPackage.packageFiles(contents), contents)
+        XCTAssertThrowsError(try StudioPackage.packageFiles(wrapped.merging(contents) { first, _ in first }))
+    }
+
     func testStudioCreatorRefusesMissingArchiveAndUnboundReview() {
         let row: JSONValue = .object(["archive": .string(Data("invalid".utf8).base64EncodedString())])
         XCTAssertThrowsError(try StudioBuild(row, recipe: StudioRecipe(), beta: true, actor: "alice"))

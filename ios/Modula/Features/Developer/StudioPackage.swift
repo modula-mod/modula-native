@@ -59,12 +59,22 @@ struct StudioPackage: Identifiable, Equatable, Sendable {
         return result
     }
 
+    /// Release tarballs add one common directory. Keep the original archive
+    /// digest, and never merge two competing sets of paths.
+    static func packageFiles(_ members: [String: Data]) throws -> [String: Data] {
+        let prefix = "package/"
+        guard members["package/modula.product.json"] != nil else { return members }
+        guard members.keys.allSatisfy({ $0.hasPrefix(prefix) && $0.count > prefix.count })
+        else { throw StudioFailure.package }
+        return Dictionary(uniqueKeysWithValues: members.map { (String($0.key.dropFirst(prefix.count)), $0.value) })
+    }
+
     static func check(_ archive: Data) throws -> Self {
         guard archive.count <= WebGamePackage.maximumCompressedBytes,
               archive.starts(with: [0x1f, 0x8b]) else { throw StudioFailure.package }
         let digest = WebGamePackage.digest(archive)
         // The archive hash identifies this local selection. It is not a trusted signature.
-        guard let files = try? WebGamePackage.members(archive: archive, expectedSha256: digest),
+        guard let files = try? packageFiles(WebGamePackage.members(archive: archive, expectedSha256: digest)),
               let manifest = files["modula.product.json"], manifest.count <= 512 * 1024,
               let hashes = files["hashes.json"], hashes.count <= 512 * 1024,
               let root = try? JSONDecoder().decode(JSONValue.self, from: manifest),
