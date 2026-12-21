@@ -155,6 +155,7 @@ struct StudioCreateProductView: View {
     let session: BuilderSession
     var initial: StudioPackage?
     var initialSource: StudioGitHub.Repository?
+    var generatedHere = false
     @State private var action = StudioAction()
     @State private var picking = false
     @State private var choices: [StudioPackage] = []
@@ -202,7 +203,11 @@ struct StudioCreateProductView: View {
                     }
                     if let item {
                         StudioValue("\(item.runtime) · \(item.version)", item.repository)
-                        Text("Imported files start as private drafts. A file cannot grant publishing rights.")
+                        if isGenerated {
+                            Text("Private keeps installs with your team. Choose Beta if testers will use install codes.")
+                        } else {
+                            Text("Imported files start as private drafts. A file cannot grant publishing rights.")
+                        }
                         if !publishers.contains(item.publisher) { Text("Link the publisher \(item.publisher) before creating this draft.") }
                         if item.kind == "tab" { Text("Tabs require a supporting product. Standalone tab registration is unavailable.") }
                         Button("Use a blank form") { fill(nil); choices = [] }
@@ -214,7 +219,14 @@ struct StudioCreateProductView: View {
                     if let item {
                         LabeledContent("Publisher", value: item.publisher)
                         LabeledContent("Kind", value: item.kind)
-                        LabeledContent("Audience", value: "Private")
+                        if isGenerated {
+                            Picker("Audience", selection: $visibility) {
+                                Text("Private").tag("PRIVATE")
+                                Text("Beta · with install code").tag("BETA")
+                            }
+                        } else {
+                            LabeledContent("Audience", value: "Private")
+                        }
                     } else {
                         Picker("Publisher", selection: $publisher) {
                             ForEach(publishers, id: \.self) { Text($0).tag($0) }
@@ -259,10 +271,13 @@ struct StudioCreateProductView: View {
         }
     }
 
+    private var isGenerated: Bool { generatedHere && item != nil && item == initial && choices.isEmpty }
+
     private var canCreate: Bool {
         publishers.contains(publisher) && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             GreenfieldClient.modulePath(productID) == productID && StudioPackage.kinds.contains(kind) &&
-            (item == nil || (visibility == "PRIVATE" && item?.publisher == publisher && item?.id == productID))
+            (item == nil || ((visibility == "PRIVATE" || (isGenerated && visibility == "BETA")) &&
+                            item?.publisher == publisher && item?.id == productID && item?.kind == kind))
     }
 
     private func fill(_ entry: StudioPackage?) {

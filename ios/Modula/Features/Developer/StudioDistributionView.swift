@@ -89,7 +89,8 @@ struct StudioDistributionView: View {
 
 /// Save only after the account, installation, trust and digest have been checked.
 struct StudioArchive: FileDocument {
-    static var readableContentTypes: [UTType] { [.gzip] }
+    static var packageType: UTType { UTType(filenameExtension: "modula", conformingTo: .data) ?? .gzip }
+    static var readableContentTypes: [UTType] { [packageType, .gzip] }
     let bytes: Data
     init(_ bytes: Data) { self.bytes = bytes }
     init(configuration: ReadConfiguration) throws { throw StudioFailure.file }

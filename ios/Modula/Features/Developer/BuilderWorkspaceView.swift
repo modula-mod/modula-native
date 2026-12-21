@@ -322,6 +322,8 @@ struct StudioGuideView: View {
                 NavigationLink("Builder Programme") { StudioProgrammeView(session: session) }
             }
             Section("2 · Prepare the files") {
+                NavigationLink("Create a module or panel") { StudioCreatorView(session: session) }
+                Text("Choose Module or Panel and enter your checklist. Build a private package and save it to Files. Choose Set up this product and select Beta to invite testers by code.")
                 Text("Keep local drafts private. Build iOS, Android and web with the SDK. Check the .modula file, then load modula.product.json to prepare a product.")
                 NavigationLink("Check a package") { StudioPackagesView(session: session) }
             }
@@ -330,6 +332,7 @@ struct StudioGuideView: View {
                 Text("In Product setup, connect the repository and commit the source proof. Check the committed proof, then ask another operator to verify it. Request activation and a publisher grant.")
             }
             Section("4 · Review and sign") {
+                Text("For a Studio checklist, return to Create a package with the same details. Add your support page and release notes. Check the beta candidate, confirm your identity, review the digest and submit. Open its release job for approval and signing.")
                 Text("For a supported public product, attach the package and provenance to a published GitHub release. Select Start review, validate and share the job ID with an eligible approver. Check the exact digest and permissions before requesting online signing.")
             }
             Section("5 · Publish") {

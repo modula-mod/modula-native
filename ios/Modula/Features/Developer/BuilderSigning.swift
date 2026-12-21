@@ -96,7 +96,12 @@ struct BuilderJob: Equatable, Identifiable, Sendable {
            ["created", "signature_missing", "signature_invalid", "signing_failed", "validation_failed", "failed"].contains(state) {
             return .validate
         }
-        guard grant?.isEmpty == false, product.visibility == "PUBLIC",
+        let studioBeta = ["PRIVATE", "BETA"].contains(product.visibility) &&
+            data["version"]?.string.flatMap { version in
+                version.wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+/) != nil &&
+                    tag == product.id + "-v" + version
+            } == true
+        guard grant?.isEmpty == false, product.visibility == "PUBLIC" || studioBeta,
               data["validation"]?["passed"]?.bool == true,
               let digest, digest.wholeMatch(of: /[0-9a-f]{64}/) != nil,
               let approval, approval.wholeMatch(of: /[0-9a-f]{64}/) != nil,

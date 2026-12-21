@@ -45,7 +45,7 @@ struct StudioCreatorView: View {
                 products = try await session.products()
             }
         }
-        .fileExporter(isPresented: $saving, document: file, contentType: .gzip,
+        .fileExporter(isPresented: $saving, document: file, contentType: StudioArchive.packageType,
                       defaultFilename: recipe.product + "-" + recipe.version + ".modula") { result in
             file = nil
             switch result {
@@ -101,9 +101,9 @@ struct StudioCreatorView: View {
                 StudioField("Support and privacy page (https)", $recipe.contact).keyboardType(.URL)
                 TextField("What changed? At least 20 characters", text: $recipe.notes, axis: .vertical)
                 Button("Check beta candidate") { prepare(beta: true) }
-                    .disabled(product.state != "ACTIVE" || (try? recipe.request(beta: true)) == nil)
+                    .disabled(product.state != "ACTIVE" || !["PRIVATE", "BETA"].contains(product.visibility) || (try? recipe.request(beta: true)) == nil)
                     .accessibilityIdentifier("studio.build.beta")
-                Text("Use an active product, verified private repository and signing grant. The support page must include documentation and contact details.")
+                Text("Use an active Private or Beta product, a verified private repository and a signing grant. Include documentation and contact details on the support page.")
             } else {
                 Text("Build a private package first. Then register its product, connect GitHub and request activation.")
             }
@@ -139,7 +139,7 @@ struct StudioCreatorView: View {
             } else {
                 NavigationLink("Set up this product") {
                     StudioCreateProductView(session: session, initial: ready.item,
-                        initialSource: source?.fullName == ready.item.repository ? source : nil)
+                        initialSource: source?.fullName == ready.item.repository ? source : nil, generatedHere: true)
                 }
             }
         }

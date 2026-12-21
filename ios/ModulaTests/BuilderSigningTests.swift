@@ -85,6 +85,26 @@ final class BuilderSigningTests: XCTestCase {
         XCTAssertNil(BuilderTag(replacing(row, "packageAssetName", .null)))
     }
 
+    func testStudioBetaRequiresTheBoundProductTagAndGrant() {
+        let version = "1.0.0-beta.3"
+        let tag = JSONValue.string(product.id + "-v" + version)
+        for audience in ["BETA", "PRIVATE"] {
+            let item = BuilderProduct(id: product.id, publisher: product.publisher, name: product.name,
+                                      visibility: audience, state: "ACTIVE")
+            for (state, step) in [("ready_for_signing", BuilderJob.Step.sign), ("ready_for_review", .publish)] {
+                let row = replacing(candidate(state), "version", .string(version))
+                XCTAssertNil(BuilderJob(row, for: item)?.next(for: item, grant: "grant"))
+                let preview = replacing(row["preview"] ?? .null, "releaseTag", tag)
+                let bound = replacing(replacing(row, "releaseTag", tag), "preview", preview)
+                let job = BuilderJob(bound, for: item)
+                XCTAssertEqual(job?.next(for: item, grant: "grant"), step)
+                XCTAssertNil(job?.next(for: item, grant: nil))
+                let changed = replacing(bound, "version", .string("1.0.0"))
+                XCTAssertNil(BuilderJob(changed, for: item)?.next(for: item, grant: "grant"))
+            }
+        }
+    }
+
     func testOnlyTheAllowedNextActionAppears() {
         for (state, action) in [("created", BuilderJob.Step.validate), ("ready_for_signing", .sign), ("ready_for_review", .publish)] {
             let row = candidate(state)

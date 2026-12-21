@@ -99,7 +99,7 @@ struct BuilderReleaseView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { step in
-            Text("\(job?.tag ?? "") · \(step == .publish ? "Make this version public on Product Hub" : "Request online signing for these exact bytes")")
+            Text("\(job?.tag ?? "") · \(step == .publish ? "Publish to Product Hub · \(product.visibility.capitalized)" : "Request online signing for these exact bytes")")
         }
         .confirmationDialog("Change this release job?", isPresented: Binding(
             get: { lifecycle != nil }, set: { if !$0 { lifecycle = nil } }
