@@ -245,6 +245,9 @@ struct ConversationListView: View {
     @State private var leaveConfirm: Conversation?
     /// Round 61: bumps focus the search field (pull further down, the create menu, the hub).
     @State private var searchFocusTick = 0
+    /// Chats polish: the "Find a conversation" field is hidden by default and
+    /// revealed by the toolbar Search button (or any existing search entry point).
+    @State private var isSearchPresented = false
     @State private var pullStage: InboxPullStage = .none
     @State private var pullInteracting = false
     @State private var pullRefreshing = false
@@ -392,13 +395,25 @@ struct ConversationListView: View {
                         .disabled(selectedIDs.isEmpty)
                         .accessibilityLabel("Actions for selected chats")
                     } else {
-                        Menu {
-                            inboxOptionsMenu
-                        } label: {
-                            Image(systemName: "ellipsis")
+                        // Chats polish: the shared grouped header toolbar (same pill
+                        // and dividers as Home's [search | bell | messages]), with
+                        // Search beside the ••• options.
+                        ModulaHeaderActionGroup {
+                            Button {
+                                toggleInboxSearch()
+                            } label: {
+                                Image(systemName: "magnifyingglass")
+                            }
+                            .accessibilityLabel(inboxSearchVisible ? "Hide search" : "Search chats")
+                            .accessibilityIdentifier("messages.inbox.search")
+                            Menu {
+                                inboxOptionsMenu
+                            } label: {
+                                Image(systemName: "ellipsis")
+                            }
+                            .accessibilityLabel("Inbox options")
+                            .accessibilityIdentifier("messages.inbox.menu")
                         }
-                        .accessibilityLabel("Inbox options")
-                        .accessibilityIdentifier("messages.inbox.menu")
                     }
                 }
             }
@@ -432,7 +447,7 @@ struct ConversationListView: View {
             .onChange(of: hub?.focusInboxSearch ?? false) { _, focus in
                 guard focus else { return }
                 hub?.focusInboxSearch = false
-                searchFocusTick &+= 1
+                presentInboxSearch()
             }
     }
 
@@ -658,8 +673,16 @@ struct ConversationListView: View {
                         ))
                 }
 
-                MessagesGlassSearchField(text: Bindable(app.messaging).conversationQuery, prompt: "Find a conversation", focusTick: searchFocusTick)
-                .padding(.horizontal, ModulaLayout.contentInset)
+                if inboxSearchVisible {
+                    HStack(spacing: 10) {
+                        MessagesGlassSearchField(text: Bindable(app.messaging).conversationQuery, prompt: "Find a conversation", focusTick: searchFocusTick)
+                        Button("Cancel") { dismissInboxSearch() }
+                            .font(.body)
+                            .accessibilityIdentifier("messages.inbox.search.cancel")
+                    }
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                }
             searchScopeCaption(matches: matches)
             if showFilterChips || serverFolderID != nil { filterRow(all: visible, drafts: drafts) }
             if !app.messaging.conversationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -681,10 +704,9 @@ struct ConversationListView: View {
         let folderName = serverFolderID.flatMap { id in app.messaging.serverFolders.first { $0.id == id }?.name }
         let current = folderName ?? filter.title
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("Chats")
-                .font(.largeTitle.weight(.bold))
-                .fixedSize()
-                .accessibilityAddTraits(.isHeader)
+            // Chats polish: the "Chats" title itself is the filter dropdown; the
+            // separate "All" pill is gone. When filtered, the active filter
+            // name sits beside the title.
             Menu {
                 // Round 61: four filters up front, the rest one level down, then places.
                 Section {
@@ -725,21 +747,31 @@ struct ConversationListView: View {
                         Label("Refresh chats", systemImage: "arrow.clockwise")
                     }
                     .disabled(pullRefreshing)
-                    Button { searchFocusTick &+= 1 } label: {
+                    Button { presentInboxSearch() } label: {
                         Label("Search chats", systemImage: "magnifyingglass")
                     }
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Text(current).font(.subheadline.weight(.semibold)).fixedSize()
-                    Image(systemName: "chevron.down").font(.caption.weight(.bold))
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Chats")
+                        .font(.largeTitle.weight(.bold))
+                        .fixedSize()
+                    if serverFolderID != nil || filter != .all {
+                        Text(current)
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                            .transition(.opacity)
+                    }
+                    Image(systemName: "chevron.down")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.secondary)
                 }
                 .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 32)
-                .modulaGlass(in: Capsule(), interactive: true)
-                .contentShape(Capsule())
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
             .accessibilityLabel("Chats filter: \(current)")
             .accessibilityHint("Opens filters and places")
             .accessibilityIdentifier("messages.inbox.titleMenu")
@@ -1237,6 +1269,40 @@ struct ConversationListView: View {
         .accessibilityHidden(true)
     }
 
+    /// The search field shows while presented, and whenever a query is still
+    /// active so a filtered list is never left without its visible search.
+    private var inboxSearchVisible: Bool {
+        isSearchPresented || !app.messaging.conversationQuery.isEmpty
+    }
+
+    private var searchRevealAnimation: Animation? {
+        reduceMotion ? nil : .snappy(duration: 0.28)
+    }
+
+    /// Reveals the "Find a conversation" field and focuses it. The field focuses
+    /// on a change of searchFocusTick, so the tick is bumped just after the
+    /// field has been inserted.
+    private func presentInboxSearch() {
+        let wasVisible = inboxSearchVisible
+        withAnimation(searchRevealAnimation) { isSearchPresented = true }
+        Task { @MainActor in
+            if !wasVisible { try? await Task.sleep(for: .milliseconds(60)) }
+            searchFocusTick &+= 1
+        }
+    }
+
+    private func dismissInboxSearch() {
+        withAnimation(searchRevealAnimation) {
+            app.messaging.conversationQuery = ""
+            isSearchPresented = false
+        }
+    }
+
+    private func toggleInboxSearch() {
+        HapticEngine.shared.play(.navigation)
+        if inboxSearchVisible { dismissInboxSearch() } else { presentInboxSearch() }
+    }
+
     private func commitInboxPull() {
         let stage = pullStage
         pullStage = .none
@@ -1247,7 +1313,7 @@ struct ConversationListView: View {
             refreshInbox()
         case .search:
             HapticEngine.shared.play(.navigation)
-            searchFocusTick &+= 1
+            presentInboxSearch()
         }
     }
 
@@ -1603,7 +1669,7 @@ struct ConversationListView: View {
         }
         Section("View") {
             Button { setSelecting(true) } label: { Label("Select Chats", systemImage: "checkmark.circle") }
-            Button { searchFocusTick &+= 1 } label: { Label("Search", systemImage: "magnifyingglass") }
+            Button { presentInboxSearch() } label: { Label("Search", systemImage: "magnifyingglass") }
             if app.messaging.capabilities.markRead {
                 Button { Task { await app.messaging.markAllVisibleRead() } } label: {
                     Label("Mark All as Read", systemImage: "checkmark.message")
