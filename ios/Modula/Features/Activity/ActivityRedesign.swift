@@ -38,8 +38,8 @@ enum ActivityChip: String, CaseIterable, Identifiable, Hashable {
 
 /// Labelled filter chips (Andrei, 2026-12-18: the old strip read as eight
 /// tiny bare icons in one cramped pill — no labels, no counts). Every chip
-/// carries its icon AND its name, the selected chip is a solid accent
-/// capsule, and a chip's unread count rides inside it as a small numeral.
+/// carries its icon AND its name, the selected chip is an accent-tinted
+/// Liquid Glass capsule, and a chip's unread count rides inside it as a small numeral.
 /// The row scrolls horizontally and the selection auto-centres.
 struct ActivityChipBar: View {
     @Binding var selection: ActivityChip
@@ -93,20 +93,19 @@ struct ActivityChipBar: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .frame(minHeight: 18)
-                        .background(Capsule().fill(selected ? Color.white.opacity(0.28) : accent))
+                        .background(Capsule().fill(accent))
                 }
             }
-            .foregroundStyle(selected ? .white : .primary)
+            // Liquid Glass pills (Andrei, 2026-12-21: "They should be Liquid
+            // Glass"): the shared glass tab recipe — accent-tinted interactive
+            // glass with a primary label when selected, plain interactive
+            // glass with a secondary label otherwise. Never clear glass, so
+            // the labels stay crisp over the edge blur in light and dark.
+            .foregroundStyle(selected ? Color.primary : Color.secondary)
             .padding(.horizontal, 13)
             .frame(minHeight: 34)
-            .background {
-                if selected {
-                    Capsule().fill(accent)
-                } else {
-                    Capsule().fill(Color.primary.opacity(0.06))
-                }
-            }
-            .overlay(Capsule().stroke(Color.primary.opacity(selected ? 0 : 0.07), lineWidth: 0.5))
+            .modulaGlass(in: Capsule(), interactive: true,
+                         tint: selected ? accent : nil, neverClear: true)
             .contentShape(Capsule())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
@@ -857,17 +856,12 @@ struct ActivityClusterFeed: View {
                 Image(systemName: symbol).font(.caption.weight(.semibold))
                 Text(title).font(.footnote.weight(isOn ? .semibold : .regular)).lineLimit(1)
             }
-            .foregroundStyle(isOn ? .white : .secondary)
+            // Same Liquid Glass language as the filter chips above.
+            .foregroundStyle(isOn ? Color.primary : Color.secondary)
             .padding(.horizontal, 12)
             .frame(minHeight: ActivityLayoutMetrics.toggleMinHeight)
-            .background {
-                if isOn {
-                    Capsule().fill(app.appearance.liveAccent)
-                } else {
-                    Capsule().fill(Color.primary.opacity(0.06))
-                }
-            }
-            .overlay(Capsule().stroke(Color.primary.opacity(isOn ? 0 : 0.07), lineWidth: 0.5))
+            .modulaGlass(in: Capsule(), interactive: true,
+                         tint: isOn ? app.appearance.liveAccent : nil, neverClear: true)
             .contentShape(Capsule())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))

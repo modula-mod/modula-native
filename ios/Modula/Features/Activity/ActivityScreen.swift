@@ -67,7 +67,10 @@ struct ActivityScreen: View {
         }
         .onChange(of: app.activity.state(for: mode).lastRefresh) { _, _ in captureNew() }
         .onChange(of: app.auth.account?.accountId) { _, _ in
-            Task { await app.activity.refresh(mode, signedIn: app.auth.isSignedIn) }
+            Task {
+                await app.activity.refresh(mode, signedIn: app.auth.isSignedIn)
+                if mode == .all { await app.activity.loadIfNeeded(.requests, signedIn: app.auth.isSignedIn) }
+            }
         }
         .overlay(alignment: .bottom) {
             if let message = app.activity.actionError {
@@ -200,7 +203,10 @@ struct ActivityScreen: View {
         }
         .scrollPosition($scrollPosition)
         .environment(\.modulaHeroScope, "activity.\(mode.rawValue)")
-        .modulaSoftScrollEdge()
+        // The pinned chip strip draws the canonical `ModulaEdgeBlur`; the iOS 26
+        // system soft top edge under `safeAreaBar` left scrolled rows readable
+        // right beneath the chips (Andrei, 2026-12-21), so it is hidden here.
+        .modifier(ActivityTopScrollEdge(custom: mode == .all))
         .activityTopBar(enabled: mode == .all) {
             ActivityChipBar(selection: $chip, unread: chipUnread(visible))
         }
@@ -325,23 +331,34 @@ struct ActivityScreen: View {
     }
 }
 
+/// With the pinned chip strip (All), the strip's own `ModulaEdgeBlur` is the
+/// top edge, so the system soft edge is hidden there; Requests has no strip
+/// and keeps the system soft edge.
+private struct ActivityTopScrollEdge: ViewModifier {
+    let custom: Bool
+    func body(content: Content) -> some View {
+        if custom {
+            content.modulaCustomScrollEdge(.top)
+        } else {
+            content.modulaSoftScrollEdge()
+        }
+    }
+}
+
 private extension View {
-    /// Pins the chip strip under the navigation bar. On iOS 26 `safeAreaBar` extends the
-    /// scroll edge effect beneath it, so content blurs progressively under title + chips
-    /// instead of sliding under the chips unblurred.
+    /// Pins the chip strip under the navigation bar, over the canonical
+    /// progressive edge blur: held solid through the nav bar and the chip
+    /// strip (measured), then the one fade below it, reaching up behind the
+    /// nav bar — the same contract as In-Mail's strip (4e8fb20d, 88408a6e).
+    /// This used to be `safeAreaBar` on iOS 26, which leaned on the system
+    /// soft edge and left rows sharp under the chips.
     @ViewBuilder
     func activityTopBar<Bar: View>(enabled: Bool, @ViewBuilder _ bar: () -> Bar) -> some View {
         if !enabled {
             self
-        } else if #available(iOS 26.0, *) {
-            let content = bar()
-            self.safeAreaBar(edge: .top, spacing: 0) { content }
         } else {
             let content = bar()
-            // iOS 18: the shared edge blur behind the bar, ramping out below it (was a hard `.bar` slab).
             self.safeAreaInset(edge: .top, spacing: 0) {
-                // Canonical contract: held solid through the nav bar and the pinned bar
-                // (measured), then the one fade below it, reaching up behind the nav bar.
                 content.background { ModulaEdgeBlurBarBackdrop(edge: .top) }
             }
         }
