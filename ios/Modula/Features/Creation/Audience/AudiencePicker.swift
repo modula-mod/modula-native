@@ -33,10 +33,15 @@ struct AudiencePicker: View {
             }
             .padding(.horizontal, ModulaSpacing.sm)
             .padding(.vertical, ModulaSpacing.xs)
+            .frame(minHeight: 36)
+            .contentShape(Capsule())
             .modulaGlass(
                 in: Capsule(),
                 interactive: true,
-                tint: app.appearance.liveAccent.opacity(0.22),
+                // Composer pills (borderless): plain Liquid Glass, no accent wash —
+                // the 22% accent tint read as a muddy pink/beige edge in Light Mode
+                // (Andrei, 2026-12-21). Other surfaces keep their tint.
+                tint: borderless ? nil : app.appearance.liveAccent.opacity(0.22),
                 specular: !borderless,
                 neverClear: borderless,
                 borderless: borderless
@@ -100,7 +105,10 @@ struct ReplyPermissionPicker: View {
             .modulaGlass(
                 in: Capsule(),
                 interactive: true,
-                tint: app.appearance.liveAccent.opacity(0.22),
+                // Composer pills (borderless): plain Liquid Glass, no accent wash —
+                // the 22% accent tint read as a muddy pink/beige edge in Light Mode
+                // (Andrei, 2026-12-21). Other surfaces keep their tint.
+                tint: borderless ? nil : app.appearance.liveAccent.opacity(0.22),
                 specular: !borderless,
                 neverClear: borderless,
                 borderless: borderless

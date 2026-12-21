@@ -469,7 +469,12 @@ struct CreationStudioView: View {
 
     private func header(_ store: CreationStudioStore) -> AnyView {
         let accent = app.appearance.liveAccent
-        return AnyView(HStack(spacing: ModulaSpacing.sm) {
+        // Andrei, 2026-12-21: the identity switcher moves into the centre of
+        // the top bar, between Cancel and Post. A ZStack keeps it optically
+        // centred whatever the side buttons' widths; symmetric side reserves
+        // keep it clear of Cancel and Post, and a long name truncates.
+        return AnyView(ZStack {
+          HStack(spacing: ModulaSpacing.sm) {
             Button {
                 if store.draft.isPublishing {
                     publishTask?.cancel()
@@ -489,16 +494,6 @@ struct CreationStudioView: View {
             .accessibilitySortPriority(100)
 
             Spacer(minLength: 8)
-
-            if app.drafts.saveError != nil {
-                Label("Not saved", systemImage: "exclamationmark.triangle")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.red)
-                    .accessibilityLabel(app.drafts.saveError ?? "Draft not saved")
-            } else {
-                DraftStatusView(saved: app.drafts.showSavedIndicator, publishing: store.draft.isPublishing, savedAt: app.drafts.lastSavedAt)
-                    .accessibilitySortPriority(20)
-            }
 
             Button {
                 publishTapped(store)
@@ -537,10 +532,14 @@ struct CreationStudioView: View {
             .onChange(of: store.canPublish) { _, enabled in
                 if enabled { HapticEngine.shared.play(.lightImpact) }
             }
+          }
+          identityButton(store)
+              .padding(.horizontal, 104)
+              .accessibilitySortPriority(50)
         }
         .padding(.horizontal, ModulaSpacing.md)
         .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.bottom, 8)
         )
     }
 
@@ -1150,27 +1149,48 @@ struct CreationStudioView: View {
     /// the composer isn't showing. Pressing the identity picture (or
     /// the name) opens the identity dropdown.
     private func threadRow(_ store: CreationStudioStore) -> AnyView {
-        AnyView(VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            identityButton(store)
+        AnyView(VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            // The identity switcher now lives centred in the top bar
+            // (Andrei, 2026-12-21), so the audience and reply pills open
+            // the writing area directly under the header.
             // Find 402: who can see it and who can reply, as two
             // visible pills before the words. The audience used to sit
             // at the far end of the tool bar, where it read as a tool;
             // together here they are the post's terms. One scrolling
             // row, so large Dynamic Type never squeezes either pill.
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: ModulaSpacing.xs) {
-                    AudiencePicker(selection: Binding(
-                        get: { store.draft.audience },
-                        set: { store.setAudience($0) }
-                    ), borderless: true)
-                    ReplyPermissionPicker(selection: Binding(
-                        get: { store.draft.effectiveReplyPermission },
-                        set: { store.setReplyPermission($0) }
-                    ), borderless: true)
+            HStack(spacing: ModulaSpacing.xs) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: ModulaSpacing.xs) {
+                        AudiencePicker(selection: Binding(
+                            get: { store.draft.audience },
+                            set: { store.setAudience($0) }
+                        ), borderless: true)
+                        ReplyPermissionPicker(selection: Binding(
+                            get: { store.draft.effectiveReplyPermission },
+                            set: { store.setReplyPermission($0) }
+                        ), borderless: true)
+                    }
+                    .padding(.vertical, 2)
+                    .frame(minHeight: 40)
                 }
-                .frame(minHeight: 44)
+                .scrollClipDisabled()
+                .accessibilityIdentifier("compose.audienceAndReplies")
+                // Draft autosave state sits trailing on the post's terms
+                // row, now that the centre of the top bar belongs to the
+                // identity. Beside the pills, never over them.
+                if app.drafts.saveError != nil {
+                    Label("Not saved", systemImage: "exclamationmark.triangle")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.red)
+                        .lineLimit(1)
+                        .accessibilityLabel(app.drafts.saveError ?? "Draft not saved")
+                } else {
+                    DraftStatusView(saved: app.drafts.showSavedIndicator, publishing: store.draft.isPublishing, savedAt: app.drafts.lastSavedAt)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilitySortPriority(20)
+                }
             }
-            .accessibilityIdentifier("compose.audienceAndReplies")
             writingCanvas(store)
             if let actingName = app.actingActor.actingIdentityName {
                 ActingAsPill(name: actingName)
@@ -1228,52 +1248,69 @@ struct CreationStudioView: View {
     }
 
     private func identityButton(_ store: CreationStudioStore) -> AnyView {
-        AnyView(Button {
+        let name = app.actingActor.actingProfile?.displayName ?? app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "You"
+        let detail = app.actingActor.actingIdentityName.map { "Acting as \($0)" } ?? "Your main identity"
+        // Compact centred identity switcher for the top bar (Andrei,
+        // 2026-12-21): avatar, name over its identity line, subtle
+        // chevron, on one quiet Liquid Glass capsule. Same tap, same
+        // dropdown, same guards as the old row under the header.
+        return AnyView(Button {
             showsIdentityDropdown = true
             Task {
                 await app.identities.loadIfNeeded()
                 await app.actingActor.loadPagesIfNeeded()
             }
         } label: {
-            HStack(spacing: ModulaSpacing.sm) {
-                if let acting = app.actingActor.actingProfile {
-                    ModulaAvatar(initials: acting.initials, url: acting.avatarURL,
-                                 size: 44, name: acting.displayName)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                } else {
-                    // The real identity image; initials only as the
-                    // honest fallback when there is no photo.
-                    ModulaAvatar(
-                        initials: ProfileTabAvatarRenderer.initials(profile: app.profile.ownProfile, account: app.auth.account),
-                        url: app.profile.ownProfile?.avatarURL,
-                        size: 44,
-                        name: app.profile.ownProfile?.displayName ?? app.auth.account?.displayName
-                    )
+            HStack(spacing: 7) {
+                Group {
+                    if let acting = app.actingActor.actingProfile {
+                        ModulaAvatar(initials: acting.initials, url: acting.avatarURL,
+                                     size: 28, name: acting.displayName)
+                    } else {
+                        // The real identity image; initials only as the
+                        // honest fallback when there is no photo.
+                        ModulaAvatar(
+                            initials: ProfileTabAvatarRenderer.initials(profile: app.profile.ownProfile, account: app.auth.account),
+                            url: app.profile.ownProfile?.avatarURL,
+                            size: 28,
+                            name: app.profile.ownProfile?.displayName ?? app.auth.account?.displayName
+                        )
+                    }
                 }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(app.actingActor.actingProfile?.displayName ?? app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "You")
-                        .font(.subheadline.weight(.semibold))
+                .clipShape(Circle())
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(name)
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(app.actingActor.actingIdentityName.map { "Acting as \($0)" } ?? "Your main identity")
-                        .font(.caption)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(detail)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                if switchingIdentity { ProgressView().controlSize(.small) }
+                .layoutPriority(-1)
+                if switchingIdentity {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
             }
+            .padding(.leading, 5)
+            .padding(.trailing, 11)
+            .padding(.vertical, 4)
+            .frame(minHeight: 38)
+            .modulaGlass(in: Capsule(), interactive: true, neverClear: true, borderless: true)
             .frame(minHeight: ModulaLayout.minimumTouch)
-            .contentShape(Rectangle())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .disabled(switchingIdentity || store.draft.isPublishing || publishTask != nil)
-        .accessibilityLabel("Identity, \(app.actingActor.actingProfile?.displayName ?? app.auth.account?.displayName ?? "You")")
+        .accessibilityLabel("Identity, \(name), \(detail)")
         .accessibilityHint(store.draft.isPublishing ? "The identity cannot change while this is posting" : "Opens the list of identities you can post as")
         .accessibilityIdentifier("compose.identity")
         .popover(isPresented: $showsIdentityDropdown, arrowEdge: .top) {
@@ -1748,7 +1785,11 @@ struct CreationStudioView: View {
                             .accessibilityIdentifier("compose.ideaStarters")
                         }
                     }
-                    .padding(.horizontal, 6)
+                    // Breathing room at both ends so the first and last tools
+                    // (the @ mention key trails) sit clear of the capsule's
+                    // curved ends instead of crowding them (Andrei, 2026-12-21).
+                    .padding(.horizontal, mascotShown ? 8 : 14)
+                    .padding(.trailing, 8)
                 }
                 .modulaHorizontalRail()
                 .scrollDismissesKeyboard(.never)
@@ -1825,7 +1866,8 @@ struct CreationStudioView: View {
         if caps.toolEnabled(.photo) { n += UIImagePickerController.isSourceTypeAvailable(.camera) ? 2 : 1 }
         if caps.videoPost { n += 1 }
         if caps.pollPost { n += 1 }
-        let free = barScrollWidth - 12 - CGFloat(n) * 44
+        let endInsets: CGFloat = (mascotShown ? 8 : 14) + 8
+        let free = barScrollWidth - endInsets - CGFloat(n) * 44
         return n > 1 ? max(2, min(14, free / CGFloat(n - 1))) : 2
     }
 
@@ -1878,10 +1920,10 @@ struct CreationStudioView: View {
             if store.draft.text.isEmpty {
                 Text(placeholder(store))
                     .foregroundStyle(.tertiary)
-                    .padding(.top, 11)
+                    .padding(.top, 8)
                     // The editor has no leading inset, so the caret
                     // struck through the placeholder's first letter.
-                    .padding(.leading, 3)
+                    .padding(.leading, 4)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
