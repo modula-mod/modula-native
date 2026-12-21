@@ -2003,7 +2003,10 @@ struct CallsContactsList: View {
 
     var body: some View {
         let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let contacts = CallsDirectory.all(app).filter { passes($0) && matches($0, needle) }
+        // Seed/test accounts from staging (e.g. "Block 14 Alpha Updated n73r") never belong in Contacts.
+        let contacts = CallsDirectory.all(app).filter {
+            passes($0) && matches($0, needle) && !ModulaFixtureFilter.isFixture(name: $0.name, handle: $0.handle)
+        }
         let sections = Dictionary(grouping: contacts, by: \.sectionLetter)
         let letters = sections.keys.sorted(by: Self.letterOrder)
         let showsIndex = letters.count > 3 && needle.isEmpty
@@ -2093,9 +2096,20 @@ struct CallsContactsList: View {
         for label in CallsPersonalStore.shared.usedLabels {
             segments.append(.init(id: "label:" + label, title: label))
         }
-        return ModulaSegmentedControl(segments: segments, selection: $filterID, forceScroll: true,
-                                      accessibilityLabel: "Contacts filter", identifier: { "calls.contacts.filter.\($0)" })
-            .scrollInset(ModulaLayout.contentInset)
+        // Light-mode pass: the same quiet text-tab strip Home uses for its feeds.
+        return VStack(spacing: 0) {
+            ModulaSegmentedControl(segments: segments, selection: $filterID, forceScroll: true,
+                                   accessibilityLabel: "Contacts filter", identifier: { "calls.contacts.filter.\($0)" })
+                .quietTextTabs()
+                .scrollInset(ModulaLayout.contentInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.primary.opacity(ModulaQuietTextTabMetrics.hairlineOpacity))
+                .frame(height: ModulaQuietTextTabMetrics.hairlineHeight)
+                .accessibilityHidden(true)
+        }
     }
 
     @ViewBuilder private var header: some View {

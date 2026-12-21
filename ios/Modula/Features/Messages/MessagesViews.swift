@@ -228,6 +228,8 @@ struct ConversationListView: View {
     @State private var serverFolderID: String?
     @State private var managingFolders = false
     @State private var titleCollapsed = false
+    /// Bumped by the nav-bar circle pill: the list scrolls back to the top so the expanded card shows.
+    @State private var inboxScrollTopTick = 0
     /// The large title row as measured, Dynamic Type included;
     /// zero until first layout, which keeps the large title up.
     @State private var largeTitleHeight: CGFloat = 0
@@ -338,11 +340,26 @@ struct ConversationListView: View {
             .navigationBarBackButtonHidden(selecting)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    Text("Chats")
-                        .font(.headline)
-                        .opacity(titleCollapsed ? 1 : 0)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: titleCollapsed)
-                        .accessibilityHidden(!titleCollapsed)
+                    // Light-mode pass: once scrolled, the compact "Your circle" pill docks
+                    // inside the nav bar beside "Chats" instead of floating over list rows.
+                    HStack(spacing: 8) {
+                        Text("Chats")
+                            .font(.headline)
+                            .opacity(titleCollapsed ? 1 : 0)
+                            .accessibilityHidden(!titleCollapsed)
+                        if titleCollapsed && showCircleInHeader {
+                            circleCollapsedPill(onTap: {
+                                HapticEngine.shared.play(.selection)
+                                inboxScrollTopTick &+= 1
+                                withAnimation(circleBloomAnimation) {
+                                    circleExpanded = true
+                                }
+                            }, pinned: true)
+                            .scaleEffect(0.82)
+                            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                        }
+                    }
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: titleCollapsed)
                 }
                 // Round 61: no "Select" beside Back any more; select mode is reached from the ••• menu,
                 // a row's menu, or ⌘⇧A. While selecting, only "Done" sits on the leading side.
@@ -355,64 +372,33 @@ struct ConversationListView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    // Round 61: circle · + · ••• read as ONE glass group (same cells as the chat header; options last).
-                    ModulaHeaderActionGroup {
-                        if !circle.isEmpty {
-                            Button {
-                                toggleCircle()
-                            } label: {
-                                Image(systemName: circleExpanded ? "person.2.fill" : "person.2")
-                            }
-                            .accessibilityLabel(circleExpanded ? "Collapse your circle" : "Expand your circle")
-                            .accessibilityIdentifier("messages.circle.toggle")
-                        } else {
-                            // No circle yet: the people slot still carries a
-                            // people action (Contacts), so the shared pill
-                            // keeps its shape instead of losing the button.
-                            Button {
-                                HapticEngine.shared.play(.navigation)
-                                if let hub {
-                                    hub.show(.contacts, in: .chat)
-                                } else {
-                                    app.navigation.push(.messages(.calls))
+                    // Light-mode pass: one ••• menu. New chat / group / folder live in the
+                    // bottom + orb beside the dock and in this menu's "New" section.
+                    if selecting {
+                        Menu {
+                            Section {
+                                Button { folderSheetIDs = Array(selectedIDs) } label: {
+                                    Label("Move to Folder…", systemImage: "folder")
                                 }
-                            } label: {
-                                Image(systemName: "person.2")
-                            }
-                            .accessibilityLabel("Contacts")
-                            .accessibilityIdentifier("messages.contacts.shortcut")
-                        }
-                        if !selecting { inboxCreateMenu }
-                        if selecting {
-                            Menu {
-                                // Only what the bottom InboxSelectionBar does not already
-                                // offer (Read, Pin, Mute, Archive live there, Round 61):
-                                // filing, plus Hide when Archive is a separate capability
-                                // (without it, the bar's Archive action is Hide itself).
-                                Section {
-                                    Button { folderSheetIDs = Array(selectedIDs) } label: {
-                                        Label("Move to Folder…", systemImage: "folder")
-                                    }
-                                    if app.messaging.capabilities.archive {
-                                        Button { Task { await hideSelected() } } label: {
-                                            Label("Hide", systemImage: "eye.slash")
-                                        }
+                                if app.messaging.capabilities.archive {
+                                    Button { Task { await hideSelected() } } label: {
+                                        Label("Hide", systemImage: "eye.slash")
                                     }
                                 }
-                            } label: {
-                                Image(systemName: "ellipsis")
                             }
-                            .disabled(selectedIDs.isEmpty)
-                            .accessibilityLabel("Actions for selected chats")
-                        } else {
-                            Menu {
-                                inboxOptionsMenu
-                            } label: {
-                                Image(systemName: "ellipsis")
-                            }
-                            .accessibilityLabel("Inbox options")
-                            .accessibilityIdentifier("messages.inbox.menu")
+                        } label: {
+                            Image(systemName: "ellipsis")
                         }
+                        .disabled(selectedIDs.isEmpty)
+                        .accessibilityLabel("Actions for selected chats")
+                    } else {
+                        Menu {
+                            inboxOptionsMenu
+                        } label: {
+                            Image(systemName: "ellipsis")
+                        }
+                        .accessibilityLabel("Inbox options")
+                        .accessibilityIdentifier("messages.inbox.menu")
                     }
                 }
             }
@@ -1183,13 +1169,6 @@ struct ConversationListView: View {
                 case .holding: break
                 }
             }
-            .overlay(alignment: .top) {
-                if titleCollapsed && showCircleInHeader {
-                    scrolledCircleInset(proxy: proxy)
-                        .padding(.top, 4)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-            }
             // Find 387: depth grades the stage, release commits exactly
             // one action. Stage, not pixels, so state flips twice a pull
             // at most; a tick marks each stage the finger reaches.
@@ -1223,6 +1202,9 @@ struct ConversationListView: View {
             .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: filter)
             // Round 61: pinning, archiving and new messages move rows with a short spring.
             .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: items.map(\.id))
+            .onChange(of: inboxScrollTopTick) { _, _ in
+                withAnimation(circleBloomAnimation) { proxy.scrollTo(Self.topRowID, anchor: .top) }
+            }
             }
             .transition(.opacity)
         }
@@ -1613,7 +1595,7 @@ struct ConversationListView: View {
     @ViewBuilder
     private var inboxOptionsMenu: some View {
         Section("New") {
-            Button { startNewChat() } label: { Label("Chat", systemImage: "message.badge.plus") }
+            Button { startNewChat() } label: { Label("Chat", systemImage: "square.and.pencil") }
             if app.messaging.capabilities.groups {
                 Button { startNewGroup() } label: { Label("Group", systemImage: "person.2.badge.plus") }
             }
@@ -3395,7 +3377,7 @@ struct ConversationView: View {
                     ModulaSignpost.end("ChatOpen", conversationID)
                     try? await Task.sleep(for: .milliseconds(30))
                     var t = Transaction(); t.disablesAnimations = true
-                    withTransaction(t) { if let last = items.last?.id { proxy.scrollTo(last, anchor: .bottom) } }
+                    withTransaction(t) { if !items.isEmpty { proxy.scrollTo(Self.threadBottomID, anchor: .bottom) } }
                 }
                 .onChange(of: items.map(\.id)) { _, ids in
                     // Find 491: genuinely new tail IDs, each once. A
@@ -3588,6 +3570,12 @@ struct ConversationView: View {
                                 .id("messages.typing")
                                 .transition(.opacity)
                         }
+                        // Bottom sentinel: scrolling here (anchor .bottom) rests the newest
+                        // message / typing dots above the composer stack with breathing room.
+                        Color.clear
+                            .frame(height: 14)
+                            .id(Self.threadBottomID)
+                            .accessibilityHidden(true)
                     }
                     // 16 pt side margins (bubbles keep their own max width, so nothing clips).
                     .padding(.horizontal, 16)
@@ -3664,12 +3652,29 @@ struct ConversationView: View {
             if autoScroll.isPaused || !isAtBottom {
                 let count = autoScroll.newCount
                 let liftsAboveFirstUnread = firstUnreadID != nil && count > 0
-                ModulaFloatingPill(title: count > 0 ? "\(count) new — Latest" : (autoScroll.isPaused ? "Latest" : nil),
-                                   symbol: "arrow.down", prominent: count > 0, compact: true, identifier: "messages.jumpToLatest") {
+                // Chevron-only circular Liquid Glass button; a count badge replaces the "Latest" text.
+                Button {
                     autoScroll.resume()
                     scrollToLatest(items, proxy: proxy)
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
+                        .modulaGlass(in: Circle(), interactive: true, specular: true)
+                        .overlay(alignment: .topTrailing) {
+                            if count > 0 {
+                                ModulaUnreadIndicator(count: count, tone: .accent, maximum: 99)
+                                    .scaleEffect(0.8)
+                                    .offset(x: 6, y: -6)
+                                    .accessibilityHidden(true)
+                            }
+                        }
                 }
-                .padding(.bottom, liftsAboveFirstUnread ? 56 : 6)
+                .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
+                .accessibilityIdentifier("messages.jumpToLatest")
+                .padding(.bottom, liftsAboveFirstUnread ? 56 : 10)
                 .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
                 .accessibilityLabel(count > 0 ? "\(count) new messages. Jump to latest" : "Jump to latest message")
             } else if !items.isEmpty {
@@ -3787,10 +3792,12 @@ struct ConversationView: View {
         }
     }
 
+    static let threadBottomID = "messages.thread.bottom"
+
     private func scrollToLatest(_ items: [Message], proxy: ScrollViewProxy) {
-        guard let last = items.last?.id else { return }
+        guard !items.isEmpty else { return }
         withAnimation(ModulaMotion.animation(.contentTransition, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-            proxy.scrollTo(last, anchor: .bottom)
+            proxy.scrollTo(Self.threadBottomID, anchor: .bottom)
         }
     }
 

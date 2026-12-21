@@ -109,11 +109,17 @@ struct InMailInboxView: View {
 
     private var listContent: some View {
         VStack(spacing: 0) {
+            // Light-mode pass: two tight rows instead of four stacked ones —
+            // search + mailbox selector together, then one Home-style category strip.
             search
-            folderBar
-            triageChips
-            if showCategoryTabs, activeFilter.folder.isInbox, !app.inMail.foldersDisabled {
-                categoryTabs
+            categoryStrip
+            if let note = triageNote {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.bottom, ModulaSpacing.xxs)
             }
             // List and triage failures used to be set on the store and
             // rendered nowhere in In-Mail.
@@ -134,9 +140,68 @@ struct InMailInboxView: View {
         return "In-Mail"
     }
 
+    /// Short caption when a triage filter (Unread / Groups / Important) narrows the list.
+    private var triageNote: String? {
+        var parts: [String] = []
+        if activeFilter.unreadOnly { parts.append("Unread") }
+        if activeFilter.groupsOnly { parts.append("Groups") }
+        if activeFilter.importantOnly, lockedFilter?.importantOnly != true { parts.append("Important") }
+        return parts.isEmpty ? nil : "Showing " + parts.joined(separator: " · ").lowercased()
+    }
+
+    /// One Home-style strip: Primary / Social / … (inbox only) with the triage filter as a trailing pill.
+    private var categoryStrip: some View {
+        HStack(spacing: 8) {
+            if showCategoryTabs, activeFilter.folder.isInbox, !app.inMail.foldersDisabled {
+                categoryTabs
+            } else {
+                Spacer(minLength: 0)
+            }
+            triageMenu
+                .padding(.trailing, ModulaLayout.contentInset)
+        }
+        .padding(.bottom, ModulaSpacing.xxs)
+    }
+
+    private var triageMenu: some View {
+        let active = activeFilter.unreadOnly || activeFilter.groupsOnly
+            || (activeFilter.importantOnly && lockedFilter?.importantOnly != true)
+        return Menu {
+            Picker("Show", selection: Binding(
+                get: { triage == .none ? .all : triage },
+                set: { choice in
+                    activeFilter.unreadOnly = choice == .unread
+                    activeFilter.groupsOnly = choice == .groups
+                }
+            )) {
+                Label("All", systemImage: "tray.2").tag(InMailTriage.all)
+                Label("Unread", systemImage: "envelope.badge").tag(InMailTriage.unread)
+                Label("Groups", systemImage: "person.2").tag(InMailTriage.groups)
+            }
+            if lockedFilter?.importantOnly != true {
+                Divider()
+                Toggle(isOn: Binding(get: { activeFilter.importantOnly }, set: { activeFilter.importantOnly = $0 })) {
+                    Label("Important only", systemImage: "star")
+                }
+            }
+        } label: {
+            Image(systemName: active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(active ? app.appearance.liveAccent : Color.primary)
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
+                .modulaGlass(in: Circle(), interactive: true)
+        }
+        .accessibilityLabel("Filter mail")
+        .accessibilityIdentifier("inmail.triage.menu")
+    }
+
     private var search: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ModulaSearchField(text: Bindable(app.inMail).query, prompt: "Search In-Mail", focus: $searchFocused, showsClearButton: true, onSubmit: { searchFocused = false })
+            HStack(spacing: 8) {
+                ModulaSearchField(text: Bindable(app.inMail).query, prompt: "Search In-Mail", focus: $searchFocused, showsClearButton: true, onSubmit: { searchFocused = false })
+                folderBar
+            }
             if !app.inMail.query.isEmpty, !app.inMail.capabilities.serverSearch {
                 // A11: local search now covers loaded message bodies too —
                 // but only for threads already opened, so the copy names
@@ -166,11 +231,19 @@ struct InMailInboxView: View {
                     // The shared chip fill (ModulaChipFill): glass capsule, the
                     // same language as the triage chips below it and the segmented
                     // category row — no bespoke pill tint.
-                    Label(activeFilter.folder.title(folders: app.inMail.folders), systemImage: "folder")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .modifier(ModulaChipFill(selected: false, interactive: true))
+                    HStack(spacing: 4) {
+                        Text(activeFilter.folder.title(folders: app.inMail.folders))
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 40)
+                    .modifier(ModulaChipFill(selected: false, interactive: true))
+                    .fixedSize()
                 }
                 .disabled(app.inMail.foldersDisabled)
                 .accessibilityIdentifier("inmail.folder.menu")
@@ -186,8 +259,6 @@ struct InMailInboxView: View {
                     .accessibilityIdentifier("inmail.folder.label")
             }
         }
-        .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.bottom, ModulaSpacing.xxs)
     }
 
     /// Triage chips (All / Unread / Groups + Important) under the folder
@@ -298,7 +369,9 @@ struct InMailInboxView: View {
             accessibilityLabel: "Mail categories",
             identifier: { "inmail.category.\($0.rawValue)" }
         )
+        .quietTextTabs()
         .scrollInset(ModulaLayout.contentInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, ModulaSpacing.xxs)
     }
 

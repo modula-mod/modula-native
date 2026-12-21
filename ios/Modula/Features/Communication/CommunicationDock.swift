@@ -72,10 +72,11 @@ struct CommunicationDock: View {
         .animation(reducedMotion ? nil : .snappy(duration: 0.22), value: dockState.selection)
         .animation(reducedMotion ? nil : .snappy(duration: 0.22), value: dockState.mode)
         .padding(5)
-        .modulaGlass(in: Capsule(), interactive: false)
+        .modulaGlass(in: Capsule(), interactive: false, specular: true)
         // Opaque backing: the glass alone is translucent by design, so list
         // text scrolling underneath showed through the pill.
         .background(palette.canvas, in: Capsule())
+        .shadow(color: .black.opacity(0.10), radius: 14, y: 5)
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, 6)
         // Round 62: the capsule follows the finger at a fifth of the drag,

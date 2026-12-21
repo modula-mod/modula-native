@@ -26,7 +26,9 @@ enum CommunicationDockSelection: Equatable, Sendable {
         }
         // No tab (or a tab that belongs to another mode, which the hub also
         // shows as this mode's home): Chat's home selects Folders.
-        return mode == .chat ? .item(.folders) : .modeHome
+        // Light-mode pass: Chat's home (the inbox) selects the Chat switcher itself,
+        // so Folders no longer shows the selection pill while Chat looks active.
+        return .modeHome
     }
 
     var switcherIsSelected: Bool { self == .modeHome }
@@ -238,29 +240,6 @@ final class CommunicationDockState {
 // route's own content (a conversation, a thread, compose). The dock floats above list roots; the
 // switcher menu sits above the dock; the adaptive create button is in the top-right toolbar.
 
-/// The hub's create-button toolbar, created only for the hub
-/// screen. A conversation's shell gets no toolbar modifier at all,
-/// so the chat header is the one toolbar on its screen.
-private struct CommunicationCreateToolbar: ViewModifier {
-    let enabled: Bool
-    let visible: Bool
-    let dockState: CommunicationDockState
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content.toolbar {
-                if visible {
-                    ToolbarItem(placement: .primaryAction) {
-                        CommunicationCreateButton(dockState: dockState)
-                    }
-                }
-            }
-        } else {
-            content
-        }
-    }
-}
-
 struct CommunicationShell<Content: View>: View {
     /// The route this shell's screen was opened with; a list route
     /// makes it the hub, unless the split view hosts it (iPad), where
@@ -345,7 +324,13 @@ struct CommunicationShell<Content: View>: View {
                     if dockState.switcherOpen {
                         CommunicationModeMenu(dockState: dockState, morphNamespace: morphNamespace)
                     }
-                    CommunicationDock(dockState: dockState, morphNamespace: morphNamespace)
+                    // Light-mode pass: the create action lives beside the floating dock
+                    // (capsule on the left, matching circular Liquid Glass + orb on the right).
+                    HStack(alignment: .center, spacing: 10) {
+                        CommunicationDock(dockState: dockState, morphNamespace: morphNamespace)
+                        CommunicationBottomCreateButton(dockState: dockState)
+                    }
+                    .padding(.trailing, ModulaLayout.contentInset)
                 }
                 .transition(reducedMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
@@ -353,8 +338,6 @@ struct CommunicationShell<Content: View>: View {
         .environment(dockState)
         .animation(reducedMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: dockVisible)
         .animation(reducedMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: dockState.switcherOpen)
-        .modifier(CommunicationCreateToolbar(enabled: isListScreen, visible: createButtonVisible,
-                                              dockState: dockState))
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             dockState.keyboardVisible = true
         }
@@ -455,7 +438,7 @@ struct CommunicationCreateButton: View {
     private var chatActions: some View {
         Section {
             Button { HapticEngine.shared.play(.navigation); dockState.showNewChat = true } label: {
-                Label("New chat", systemImage: "message.badge.plus")
+                Label("New chat", systemImage: "square.and.pencil")
             }
             Button { HapticEngine.shared.play(.navigation); dockState.showNewGroup = true } label: {
                 Label("New group", systemImage: "person.2.badge.plus")
@@ -582,11 +565,14 @@ struct CommunicationHeaderActions<Extras: View>: View {
     }
 
     var body: some View {
-        ModulaHeaderActionGroup {
-            peopleButton
-            createMenu
-            overflowMenu
-        }
+        // Light-mode pass: one ••• per hub page. Contacts and create moved out of the
+        // top bar (create now sits beside the bottom dock), so nothing duplicates.
+        overflowMenu
+            .frame(minWidth: 40, minHeight: 40)
+            .contentShape(Rectangle())
+            .font(.body.weight(.semibold))
+            .foregroundStyle(Color.primary)
+            .accessibilityIdentifier("communication.header.overflow")
     }
 
     // MARK: People
@@ -645,7 +631,7 @@ struct CommunicationHeaderActions<Extras: View>: View {
     @ViewBuilder
     private var chatCreateItems: some View {
         Button { HapticEngine.shared.play(.navigation); dockState.showNewChat = true } label: {
-            Label("New chat", systemImage: "message.badge.plus")
+            Label("New chat", systemImage: "square.and.pencil")
         }
         Button { HapticEngine.shared.play(.navigation); dockState.showNewGroup = true } label: {
             Label("New group", systemImage: "person.2.badge.plus")
@@ -754,5 +740,73 @@ struct CommunicationHeaderActions<Extras: View>: View {
 extension CommunicationHeaderActions where Extras == EmptyView {
     init(dockState: CommunicationDockState) {
         self.init(dockState: dockState) { EmptyView() }
+    }
+}
+
+// MARK: - Bottom create orb (Light-mode pass)
+//
+// A circular Liquid Glass "+" beside the floating communication dock, within thumb reach.
+// Context-aware: Chat opens New chat (touch and hold for New group / New folder),
+// In-Mail composes a new message, Voice opens the Keypad to start a new call.
+// Menu icons use symbols that exist on the deployment target, so they stay visible in Light Mode.
+struct CommunicationBottomCreateButton: View {
+    @Bindable var dockState: CommunicationDockState
+    @Environment(AppEnvironment.self) private var app
+
+    private static let diameter: CGFloat = 62
+
+    var body: some View {
+        Group {
+            if dockState.mode == .chat {
+                Menu {
+                    Button { HapticEngine.shared.play(.navigation); dockState.showNewChat = true } label: {
+                        Label("New chat", systemImage: "square.and.pencil")
+                    }
+                    Button { HapticEngine.shared.play(.navigation); dockState.showNewGroup = true } label: {
+                        Label("New group", systemImage: "person.2.badge.plus")
+                    }
+                    Button { HapticEngine.shared.play(.navigation); dockState.showManageFolders = true } label: {
+                        Label("New folder", systemImage: "folder.badge.plus")
+                    }
+                } label: {
+                    orb
+                } primaryAction: {
+                    HapticEngine.shared.play(.navigation)
+                    dockState.showNewChat = true
+                }
+            } else {
+                Button {
+                    HapticEngine.shared.play(.navigation)
+                    switch dockState.mode {
+                    case .inMail: app.navigation.push(.messages(.inMail(.compose)))
+                    case .voice: dockState.show(.keypad, in: .voice)
+                    case .chat: dockState.showNewChat = true
+                    }
+                } label: {
+                    orb
+                }
+            }
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+        .accessibilityLabel(accessibilityTitle)
+        .accessibilityIdentifier("communication.dock.create")
+    }
+
+    private var orb: some View {
+        Image(systemName: "plus")
+            .font(.title2.weight(.semibold))
+            .foregroundStyle(Color.primary)
+            .frame(width: Self.diameter, height: Self.diameter)
+            .contentShape(Circle())
+            .modulaGlass(in: Circle(), interactive: true, specular: true)
+            .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
+    }
+
+    private var accessibilityTitle: String {
+        switch dockState.mode {
+        case .chat: "New chat"
+        case .inMail: "Compose mail"
+        case .voice: "New call"
+        }
     }
 }

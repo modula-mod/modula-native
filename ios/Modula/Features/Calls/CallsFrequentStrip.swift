@@ -95,6 +95,8 @@ struct CallsFrequentStrip: View {
                     .accessibilityLabel("\(entry.lastKind == .video ? "Video call" : "Call") \(entry.party.name)")
                     .accessibilityIdentifier("calls.frequent.call.\(entry.party.id)")
                 }
+                // The call badge hangs ~10 pt below the avatar; keep it clear of the name.
+                .padding(.bottom, 10)
             Text(entry.party.name)
                 .font(.caption.weight(.semibold))
                 .multilineTextAlignment(.center)
