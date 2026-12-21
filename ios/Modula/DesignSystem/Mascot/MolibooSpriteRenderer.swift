@@ -34,6 +34,12 @@ struct MolibooSpriteLook: Equatable, Sendable {
     var mouthClass: String = "smile" // smile open cat small (rest only)
     var marking: String = "clean" // clean glyph spots stripe
     var outline: MolibooRGB = MolibooRGB(red: 0.13, green: 0.12, blue: 0.29)
+    // Richer deterministic DNA visual variants (safe defaults preserve all callers)
+    var bodyVariant: String = "plush"
+    var handStyle: String = "paws"
+    var eyeStyle: String = "sparkleOval"
+    var cheekStyle: String = "roseGlow"
+    var markingStyle: String = "clean"
 }
 
 /// Wearable draw passes inside the pose transform. The wearables track
@@ -342,49 +348,146 @@ enum MolibooSpritePainter {
             }
         }
 
-        // MARK: body
+        // MARK: body — DNA-driven silhouettes + soft 3D subsurface shading & rim lighting
+        func starPath(cx: Double, cy: Double, r: Double) -> Path {
+            var p = Path()
+            for i in 0..<8 {
+                let rad = i % 2 == 0 ? r : r * 0.38
+                let a = Double(i) * .pi / 4 - .pi / 2
+                let q = pt(cx + cos(a) * rad, cy + sin(a) * rad)
+                if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
+            }
+            p.closeSubpath()
+            return p
+        }
+
         func bodyPath() -> Path {
             let top = -h - 0.05, base = -0.05
-            if look.family == "puff" {   // scalloped fluff, still one clean path
+            if look.family == "puff" || look.bodyVariant == "cloud" {
                 var p = Path()
+                let lobes = look.bodyVariant == "cloud" ? 10.0 : 9.0
+                let amp = look.bodyVariant == "cloud" ? 0.042 : 0.030
                 for i in 0...120 {
                     let a = Double(i) / 120 * 2 * .pi
-                    let r = 1 + 0.030 * cos(9 * a)
+                    let r = 1 + amp * cos(lobes * a)
                     let q = pt(w / 2 * r * sin(a), (top + base) / 2 - h / 2 * r * cos(a))
                     if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
                 }
                 p.closeSubpath(); return p
             }
+            let waistW: Double = switch look.bodyVariant {
+            case "mochi": w * 0.56
+            case "sprout": w * 0.44
+            case "acorn": w * 0.52
+            case "crystal": w * 0.49
+            default: w * 0.50
+            }
+            let crownSpread: Double = switch look.bodyVariant {
+            case "sprout": w * 0.24
+            case "acorn": w * 0.38
+            case "mochi": w * 0.36
+            default: w * 0.32
+            }
             var p = Path()
             p.move(to: pt(0, top))
-            p.addCurve(to: pt(w / 2, -0.34), control1: pt(w * 0.32, top), control2: pt(w / 2, top + 0.14))
-            if look.family == "wisp" {   // bell with a wavy hem
-                p.addCurve(to: pt(0.24, -0.13), control1: pt(w / 2, -0.20), control2: pt(0.30, -0.12))
+            p.addCurve(to: pt(waistW, -0.34), control1: pt(crownSpread, top), control2: pt(waistW, top + 0.14))
+            if look.family == "wisp" || look.bodyVariant == "spirit" {
+                p.addCurve(to: pt(0.24, -0.13), control1: pt(waistW, -0.20), control2: pt(0.30, -0.12))
                 p.addQuadCurve(to: pt(0.08, -0.13), control: pt(0.16, -0.20))
                 p.addQuadCurve(to: pt(-0.08, -0.13), control: pt(0, -0.20))
                 p.addQuadCurve(to: pt(-0.24, -0.13), control: pt(-0.16, -0.20))
-                p.addCurve(to: pt(-w / 2, -0.34), control1: pt(-0.30, -0.12), control2: pt(-w / 2, -0.20))
+                p.addCurve(to: pt(-waistW, -0.34), control1: pt(-0.30, -0.12), control2: pt(-waistW, -0.20))
             } else {
-                p.addCurve(to: pt(w * 0.32, base + 0.01), control1: pt(w / 2, -0.14), control2: pt(w * 0.48, -0.07))
+                p.addCurve(to: pt(w * 0.32, base + 0.01), control1: pt(waistW, -0.14), control2: pt(w * 0.48, -0.07))
                 p.addCurve(to: pt(-w * 0.32, base + 0.01), control1: pt(w * 0.14, base + 0.07), control2: pt(-w * 0.14, base + 0.07))
-                p.addCurve(to: pt(-w / 2, -0.34), control1: pt(-w * 0.48, -0.07), control2: pt(-w / 2, -0.14))
+                p.addCurve(to: pt(-waistW, -0.34), control1: pt(-w * 0.48, -0.07), control2: pt(-waistW, -0.14))
             }
-            p.addCurve(to: pt(0, top), control1: pt(-w / 2, top + 0.14), control2: pt(-w * 0.32, top))
+            p.addCurve(to: pt(0, top), control1: pt(-waistW, top + 0.14), control2: pt(-crownSpread, top))
             p.closeSubpath(); return p
         }
+
         func body(_ c: GraphicsContext) {
-            fill(bodyPath(), look.body, c)
+            let bp = bodyPath()
+            // Rich 3D-like subsurface base gradient
+            let topLight = Color(
+                red: min(1, look.body.red + 0.12),
+                green: min(1, look.body.green + 0.12),
+                blue: min(1, look.body.blue + 0.10)
+            )
+            let baseShade = Color(
+                red: max(0, look.body.red - 0.11),
+                green: max(0, look.body.green - 0.11),
+                blue: max(0, look.body.blue - 0.06)
+            )
+            c.fill(
+                bp,
+                with: .linearGradient(
+                    Gradient(colors: [topLight, look.body.color, baseShade]),
+                    startPoint: pt(-0.12, -h - 0.05),
+                    endPoint: pt(0.10, -0.03)
+                )
+            )
+            // Clipped internal lighting: pastel ombre, top-left dome sheen, and warm rim bounce
+            var clipped = c
+            clipped.clip(to: bp)
+            if u >= 44 && look.markingStyle == "ombreCrown" {
+                clipped.fill(
+                    bp,
+                    with: .linearGradient(
+                        Gradient(colors: [look.accent.color.opacity(0.36), .clear]),
+                        startPoint: pt(0, -h - 0.05),
+                        endPoint: pt(0, -h * 0.45)
+                    )
+                )
+            }
+            if u >= 44 {
+                // Soft top-left specular dome highlight
+                clipped.fill(
+                    ellipse(-w * 0.16, -h + 0.08, w * 0.22, h * 0.12, rot: -0.35),
+                    with: .color(Color.white.opacity(0.24))
+                )
+                // Soft lower-right bounce rim highlight
+                clipped.fill(
+                    ellipse(w * 0.24, -0.18, w * 0.16, h * 0.14, rot: 0.35),
+                    with: .color(look.cream.color.opacity(0.22))
+                )
+            }
+
+            // Belly patch with soft inner glow
             if look.family != "wisp" {
-                fill(ellipse(0, -0.205, 0.185, 0.155), look.cream, c)
+                let belly = ellipse(0, -0.205, 0.19, 0.158)
+                c.fill(belly, with: .radialGradient(
+                    Gradient(colors: [Color.white.opacity(0.35), look.cream.color]),
+                    center: pt(-0.04, -0.25),
+                    startRadius: 0,
+                    endRadius: CGFloat(0.20 * u)
+                ))
+                c.stroke(belly, with: .color(ink.opacity(0.55)),
+                         style: StrokeStyle(lineWidth: line * 0.65, lineCap: .round, lineJoin: .round))
             } else {
-                fill(ellipse(0, -0.24, 0.13, 0.10), look.cream, c)
+                fill(ellipse(0, -0.24, 0.135, 0.105), look.cream, c)
                 for (x, y) in [(-0.19, -0.62), (0.15, -0.66), (0.24, -0.52)] {
                     fill(ellipse(x, y, 0.032, 0.032), look.cream, c, stroke: false)
                 }
             }
-            // One marking, never wallpaper, never on the face or belly.
-            switch u < 44 ? "clean" : look.marking {  // 32pt: silhouette, not detail
-            case "glyph": fill(petal(0, -0.60, 0, 0.09, 0.035), look.accent, c, stroke: false)
+
+            // DNA-derived coat markings
+            switch u < 44 ? "clean" : look.markingStyle {
+            case "foreheadStar":
+                c.fill(starPath(cx: 0, cy: -h + 0.11, r: 0.052), with: .color(look.accent.color))
+                c.fill(ellipse(0, -h + 0.11, 0.015, 0.015), with: .color(.white.opacity(0.85)))
+            case "bellyCrescent":
+                var cr = Path()
+                cr.addArc(center: pt(0, -0.21), radius: CGFloat(0.058 * u),
+                          startAngle: .degrees(-50), endAngle: .degrees(215), clockwise: false)
+                c.stroke(cr, with: .color(look.accent.color.opacity(0.85)),
+                         style: StrokeStyle(lineWidth: line * 0.9, lineCap: .round))
+            case "constellation":
+                for (x, y, r) in [(-0.22, -0.58, 0.022), (-0.15, -0.64, 0.016), (0.21, -0.56, 0.024), (0.14, -0.63, 0.015)] {
+                    c.fill(ellipse(x, y, r, r), with: .color(look.accent.color.opacity(0.85)))
+                }
+            case "glyph":
+                fill(petal(0, -0.60, 0, 0.09, 0.035), look.accent, c, stroke: false)
             case "spots":
                 for (x, y) in [(-0.24, -0.58), (0.25, -0.44), (-0.27, -0.30)] {
                     fill(ellipse(x, y, 0.04, 0.04), look.accent, c, stroke: false)
@@ -396,9 +499,12 @@ enum MolibooSpritePainter {
                 p.closeSubpath(); fill(p, look.accent, c, stroke: false)
             default: break
             }
+
+            // Crisp outer body outline
+            c.stroke(bp, with: .color(ink), style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
         }
 
-        // MARK: front — arms and feet, family-true
+        // MARK: front — 6 DNA-driven animated hand & limb variants
         func front(_ c: GraphicsContext) {
             if look.family == "cub" {
                 for s in [-1.0, 1.0] {
@@ -409,15 +515,53 @@ enum MolibooSpritePainter {
                     fill(ellipse(fx + s * 0.02, fy, 0.095, 0.055, rot: s * 0.1), look.body, c)
                 }
             }
-            guard ["cub", "puff", "sprite"].contains(look.family) else { return }
             for s in [-1.0, 1.0] {
                 let raise = (s < 0 ? pose.armL : pose.armR) * .pi / 180
-                let sx = s * (w / 2 - 0.05), sy = -0.36
-                // Rest: down and slightly out. Raise rotates the paw up/out.
-                let ang = 0.5 + raise
-                let hx = sx + s * sin(ang) * 0.155, hy = sy + cos(ang) * 0.155
-                limb((sx, sy), (sx + s * 0.07, (sy + hy) / 2), (hx, hy),
-                     width: 0.088, color: look.body, c)
+                let sx = s * (w / 2 - 0.045), sy = -0.36
+                let ang = 0.52 + raise
+                let reach = look.handStyle == "sleeves" ? 0.175 : 0.16
+                let hx = sx + s * sin(ang) * reach, hy = sy + cos(ang) * reach
+
+                switch look.handStyle {
+                case "spirit":
+                    // Floating glowing spirit hands (works for orb, wisp, and spirit variants!)
+                    let fx = sx + s * sin(ang) * 0.19, fy = sy + cos(ang) * 0.17
+                    c.fill(ellipse(fx, fy, 0.068, 0.068), with: .color(look.accent.color.opacity(0.28)))
+                    fill(ellipse(fx, fy, 0.048, 0.048), look.cream, c)
+                    if u >= 44 {
+                        c.fill(ellipse(fx - 0.012, fy - 0.014, 0.014, 0.014), with: .color(.white.opacity(0.85)))
+                    }
+                case "paws":
+                    limb((sx, sy), (sx + s * 0.07, (sy + hy) / 2), (hx, hy),
+                         width: 0.088, color: look.body, c)
+                    fill(ellipse(hx, hy, 0.054, 0.048, rot: -s * raise * 0.5), look.body, c)
+                    if u >= 44 {
+                        // Cute contrasting toe-bean pads
+                        c.fill(ellipse(hx, hy + 0.008, 0.022, 0.018), with: .color(look.accent.color.opacity(0.85)))
+                        for dx in [-0.018, 0.0, 0.018] {
+                            c.fill(ellipse(hx + dx, hy - 0.014, 0.009, 0.009), with: .color(look.accent.color.opacity(0.85)))
+                        }
+                    }
+                case "leafy":
+                    limb((sx, sy), (sx + s * 0.07, (sy + hy) / 2), (hx, hy),
+                         width: 0.078, color: look.body, c)
+                    fill(petal(hx, hy, s * (0.4 - raise), 0.095, 0.048), look.accent, c)
+                case "starCuffs":
+                    limb((sx, sy), (sx + s * 0.07, (sy + hy) / 2), (hx, hy),
+                         width: 0.084, color: look.body, c)
+                    fill(ellipse(hx, hy, 0.052, 0.044), look.cream, c)
+                    if u >= 44 {
+                        c.fill(starPath(cx: hx, cy: hy, r: 0.030), with: .color(look.accent.color))
+                    }
+                case "sleeves":
+                    limb((sx, sy), (sx + s * 0.08, (sy + hy) / 2), (hx, hy),
+                         width: 0.102, color: look.body, c)
+                    fill(ellipse(hx, hy, 0.054, 0.046), look.cream, c)
+                default: // mittens
+                    limb((sx, sy), (sx + s * 0.07, (sy + hy) / 2), (hx, hy),
+                         width: 0.090, color: look.body, c)
+                    fill(ellipse(hx, hy, 0.056, 0.050), look.cream, c)
+                }
             }
         }
 
@@ -427,22 +571,75 @@ enum MolibooSpritePainter {
             // One bead eye, shared by the resting face and the wink's
             // open side (Slice 2, D1).
             func beadEye(_ cx: Double, _ cy: Double) {
-                let eye: (Double, Double) = switch look.eyeClass {
-                case "small": (0.037, 0.050)
-                case "lidded": (0.054, 0.040)
-                case "large": (0.060, 0.080)
-                default: (0.049, 0.067)
+                let eye: (Double, Double) = switch look.eyeStyle {
+                case "buttonBright": (0.046, 0.054)
+                case "sleepyCrescent": (0.056, 0.046)
+                case "starryWide": (0.062, 0.080)
+                case "catCurious": (0.055, 0.066)
+                case "almondGentle": (0.056, 0.062)
+                default: (0.052, 0.070)
                 }
                 let es = u < 44 ? 1.18 : 1.0
-                c.fill(ellipse(cx, cy, eye.0 * es, eye.1 * es), with: .color(ink))
+                let rx = eye.0 * es, ry = eye.1 * es
+                c.fill(ellipse(cx, cy, rx, ry), with: .color(ink))
                 if u >= 44 {
-                    c.fill(ellipse(cx - 0.016, cy - 0.024, 0.018, 0.022), with: .color(.white))
-                    c.fill(ellipse(cx + 0.014, cy + 0.022, 0.008, 0.010), with: .color(.white.opacity(0.85)))
+                    // Subtle colored lower iris crescent for lively warmth
+                    c.fill(ellipse(cx, cy + ry * 0.34, rx * 0.62, ry * 0.32),
+                           with: .color(look.accent.color.opacity(0.55)))
+                    if look.eyeStyle == "starryWide" {
+                        c.fill(starPath(cx: cx - rx * 0.26, cy: cy - ry * 0.28, r: rx * 0.44),
+                               with: .color(.white))
+                        c.fill(ellipse(cx + rx * 0.26, cy + ry * 0.28, 0.009, 0.011),
+                               with: .color(.white.opacity(0.9)))
+                    } else if look.eyeStyle == "buttonBright" {
+                        c.fill(ellipse(cx - rx * 0.28, cy - ry * 0.28, 0.017, 0.017), with: .color(.white))
+                        c.fill(ellipse(cx + rx * 0.22, cy - ry * 0.14, 0.009, 0.009), with: .color(.white.opacity(0.9)))
+                        c.fill(ellipse(cx + rx * 0.12, cy + ry * 0.30, 0.008, 0.008), with: .color(.white.opacity(0.75)))
+                    } else {
+                        c.fill(ellipse(cx - rx * 0.30, cy - ry * 0.32, 0.019, 0.023), with: .color(.white))
+                        c.fill(ellipse(cx + rx * 0.24, cy + ry * 0.30, 0.009, 0.011), with: .color(.white.opacity(0.85)))
+                    }
+                    if look.eyeStyle == "sleepyCrescent" {
+                        // Dreamy half-lid sweep
+                        var lid = Path()
+                        lid.move(to: pt(cx - rx * 1.05, cy - ry * 0.35))
+                        lid.addQuadCurve(to: pt(cx + rx * 1.05, cy - ry * 0.35),
+                                         control: pt(cx, cy - ry * 0.05))
+                        c.stroke(lid, with: .color(ink), style: StrokeStyle(lineWidth: line * 0.9, lineCap: .round))
+                    } else if look.eyeStyle == "catCurious" {
+                        let dir: Double = cx < 0 ? -1 : 1
+                        var flick = Path()
+                        flick.move(to: pt(cx + dir * rx * 0.72, cy - ry * 0.55))
+                        flick.addLine(to: pt(cx + dir * (rx + 0.022), cy - ry * 0.78))
+                        c.stroke(flick, with: .color(ink), style: StrokeStyle(lineWidth: line * 0.75, lineCap: .round))
+                    }
                 }
             }
-            for s in u < 44 ? [Double]() : [-1.0, 1.0] {   // blush, dropped at 32pt
-                c.fill(ellipse(s * 0.21, -0.44 + look.faceOffset, 0.058, 0.032, rot: s * -0.2),
-                       with: .color(Color(red: 0.96, green: 0.55, blue: 0.52).opacity(0.75)))
+            for s in u < 44 ? [Double]() : [-1.0, 1.0] {
+                let bx = s * 0.215, by = -0.44 + look.faceOffset
+                let blushColor = Color(red: 0.97, green: 0.52, blue: 0.54)
+                c.fill(ellipse(bx, by, 0.062, 0.034, rot: s * -0.18),
+                       with: .color(blushColor.opacity(0.55)))
+                switch look.cheekStyle {
+                case "freckles":
+                    for (dx, dy) in [(-0.022, 0.004), (0.0, -0.008), (0.022, 0.006)] {
+                        c.fill(ellipse(bx + dx, by + dy, 0.009, 0.009),
+                               with: .color(blushColor.opacity(0.90)))
+                    }
+                case "starFreckles":
+                    c.fill(starPath(cx: bx, cy: by, r: 0.022), with: .color(.white.opacity(0.85)))
+                case "warmStripes":
+                    for dy in [-0.010, 0.012] {
+                        var st = Path()
+                        st.move(to: pt(bx - 0.026, by + dy))
+                        st.addLine(to: pt(bx + 0.026, by + dy - s * 0.006))
+                        c.stroke(st, with: .color(blushColor.opacity(0.85)),
+                                 style: StrokeStyle(lineWidth: line * 0.55, lineCap: .round))
+                    }
+                default:
+                    c.fill(ellipse(bx, by, 0.040, 0.022, rot: s * -0.18),
+                           with: .color(blushColor.opacity(0.40)))
+                }
             }
             for s in [-1.0, 1.0] {
                 let cx = s * 0.115 + gx, cy = -0.52 + look.faceOffset + gy

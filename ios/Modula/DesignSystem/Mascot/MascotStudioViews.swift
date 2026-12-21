@@ -1500,11 +1500,14 @@ struct MascotAssistantSettingsSection: View {
                         .padding(10)
                         .background(RoundedRectangle(cornerRadius: ModulaRadius.control).fill(Color.primary.opacity(0.04)))
                     }
-                    HStack {
+                    HStack(alignment: .center, spacing: 10) {
                         TextField("Add keyword", text: $newKeyword)
                             .textFieldStyle(.roundedBorder)
+                            .frame(minHeight: 40)
                             .onSubmit(addKeyword)
-                        Button("Add", action: addKeyword).buttonStyle(.modulaSecondary)
+                        Button("Add", action: addKeyword)
+                            .buttonStyle(.modulaSecondary)
+                            .frame(minHeight: 40)
                     }
                 }
 

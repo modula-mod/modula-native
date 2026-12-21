@@ -158,9 +158,23 @@ struct MolibooStickerBrowser: View {
                         HapticEngine.shared.play(copied ? .success : .failure)
                         notify(copied ? "\(kind.name) · \(e.label) copied" : "Couldn't make that sticker")
                     } label: {
-                        MolibooStickerArt(kind: kind, expression: e, size: 98)
-                            .padding(ModulaSpacing.xxs)
-                            .background(kind.palette.mid.opacity(0.1), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                        VStack(spacing: 4) {
+                            MolibooStickerArt(kind: kind, expression: e, size: 90)
+                            Text(e.label)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground),
+                                    in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                                .strokeBorder(kind.palette.mid.opacity(0.24), lineWidth: 0.85)
+                        )
+                        .shadow(color: .black.opacity(0.05), radius: 5, y: 2)
                     }
                     .buttonStyle(MolibooSpringPressStyle())
                     .transition(.scale(scale: 0.9).combined(with: .opacity))

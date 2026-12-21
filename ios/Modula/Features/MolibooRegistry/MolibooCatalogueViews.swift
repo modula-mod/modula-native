@@ -289,14 +289,43 @@ struct MolibooCharacterDetailView: View {
     }
 
     private func meter(_ title: String, _ value: Double) -> some View {
-        HStack {
-            Text(title).font(.subheadline)
-            Spacer()
-            ProgressView(value: min(max(value, 0), 1)).frame(width: 120)
+        let clamped = min(max(value, 0), 1)
+        let pct = Int((clamped * 100).rounded())
+        let gradientColors: [Color] = switch title {
+        case "Energy": [Color(red: 1.0, green: 0.58, blue: 0.24), Color(red: 0.98, green: 0.78, blue: 0.28)]
+        case "Curiosity": [Color(red: 0.34, green: 0.64, blue: 0.98), Color(red: 0.56, green: 0.44, blue: 0.98)]
+        default: [Color(red: 0.96, green: 0.42, blue: 0.64), Color(red: 0.98, green: 0.62, blue: 0.44)]
+        }
+        return HStack(spacing: 12) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 92, alignment: .leading)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.10))
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: gradientColors,
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(8, geo.size.width * clamped))
+                }
+            }
+            .frame(height: 9)
+            Text("\(pct)%")
+                .font(.caption.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 36, alignment: .trailing)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue("\(Int((value * 100).rounded())) percent")
+        .accessibilityValue("\(pct) percent")
     }
 }
 

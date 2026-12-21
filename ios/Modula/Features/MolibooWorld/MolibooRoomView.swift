@@ -64,6 +64,7 @@ struct MolibooRoomView: View {
     @State private var hopping = false
     @State private var hearts = 0
     @State private var confirmReset = false
+    @State private var showRoomNotes = false
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     /// The catalogue panel's resting height, and how far a drag in
     /// progress has pulled it from there.
@@ -187,6 +188,8 @@ struct MolibooRoomView: View {
                 in: CGRect(origin: .zero, size: sceneGeo.size))
             ZStack {
                 MolibooRoomScene(selection: selection, period: period, now: now)
+                MolibooRoomAtmosphereOverlay(period: period, animating: !reduceMotion && !lowPower && scenePhase == .active)
+                    .allowsHitTesting(false)
                 furnitureTargets(in: frame)
                 being(in: frame)
                 lightChip
@@ -507,30 +510,51 @@ struct MolibooRoomView: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(MolibooRoomCategory.allCases) { kind in
+                    let active = category == kind
                     Button {
-                        point(at: kind)
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                            point(at: kind)
+                        }
                     } label: {
-                        Label(kind.title, systemImage: kind.symbol)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 44)
-                            .background(category == kind
-                                        ? Color.accentColor.opacity(0.20)
-                                        : Color.primary.opacity(0.06),
-                                        in: Capsule())
-                            .overlay(Capsule().stroke(
-                                category == kind ? Color.accentColor.opacity(0.65) : .clear,
-                                lineWidth: 1.6))
+                        HStack(spacing: 6) {
+                            Image(systemName: kind.symbol)
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(active ? Color(uiColor: .systemBackground) : .secondary)
+                            Text(kind.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(active ? Color(uiColor: .systemBackground) : .primary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 36)
+                        .background(
+                            active
+                                ? AnyShapeStyle(LinearGradient(
+                                    colors: [Color.accentColor, Color.accentColor.opacity(0.80)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ))
+                                : AnyShapeStyle(Color(uiColor: .tertiarySystemGroupedBackground)),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                active ? Color.white.opacity(0.24) : Color.primary.opacity(0.08),
+                                lineWidth: 0.85
+                            )
+                        )
+                        .shadow(color: active ? Color.accentColor.opacity(0.28) : .clear, radius: 6, y: 2)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.primary)
-                    .accessibilityAddTraits(category == kind ? [.isSelected] : [])
+                    .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .accessibilityAddTraits(active ? [.isSelected] : [])
                     .accessibilityIdentifier("world.room.category.\(kind.rawValue)")
                 }
             }
             .padding(.horizontal, ModulaSpacing.lg)
-            .padding(.vertical, ModulaSpacing.sm)
+            .padding(.vertical, 4)
         }
         .scrollIndicators(.hidden)
         .accessibilityLabel("Kinds of piece")
@@ -578,43 +602,57 @@ struct MolibooRoomView: View {
             // cards in a row line up with each other whatever the
             // words' lengths: the name always gets two lines' room,
             // the line always two, the status always one.
-            VStack(alignment: .leading, spacing: 6) {
-                MolibooRoomItemArt(item: item)
-                    .frame(height: 84)
-                    .frame(maxWidth: .infinity)
-                    .background(
-                        LinearGradient(
-                            colors: [Color.primary.opacity(0.045), Color.primary.opacity(0.09)],
-                            startPoint: .top, endPoint: .bottom),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            VStack(alignment: .leading, spacing: 7) {
+                ZStack(alignment: .topTrailing) {
+                    MolibooRoomItemArt(item: item)
+                        .frame(height: 86)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            LinearGradient(
+                                colors: [
+                                    chosen ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04),
+                                    Color.primary.opacity(0.09)
+                                ],
+                                startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    if chosen {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Color(uiColor: .systemBackground), Color.accentColor)
+                            .padding(6)
+                    }
+                }
                 Text(item.name)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
-                    .frame(height: 38, alignment: .topLeading)
+                    .frame(height: 36, alignment: .topLeading)
                 Text(item.line)
                     .font(.caption)
                     .foregroundStyle(palette.secondary)
                     .lineLimit(2)
                     .frame(height: 30, alignment: .topLeading)
-                Label(chosen ? "In the room" : "Free",
-                      systemImage: chosen ? "checkmark.circle.fill" : "gift")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(chosen ? Color.accentColor : palette.secondary)
-                    .frame(height: 18, alignment: .leading)
+                HStack(spacing: 4) {
+                    Image(systemName: chosen ? "sparkles" : "gift.fill")
+                        .font(.caption2.weight(.bold))
+                    Text(chosen ? "Placed in room" : "Free starter")
+                        .font(.caption2.weight(.bold))
+                }
+                .foregroundStyle(chosen ? Color.accentColor : palette.secondary)
+                .frame(height: 18, alignment: .leading)
             }
-            .padding(ModulaSpacing.sm)
+            .padding(10)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .frame(height: dynamicTypeSize.isAccessibilitySize ? nil : 212)
+            .frame(height: dynamicTypeSize.isAccessibilitySize ? nil : 210)
             .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .background(reduceTransparency ? AnyShapeStyle(Color(uiColor: .secondarySystemBackground))
-                                       : AnyShapeStyle(Color.primary.opacity(0.04)),
+        .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
+        .background(Color(uiColor: .secondarySystemGroupedBackground),
                     in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
-            .stroke(chosen ? Color.accentColor : Color.primary.opacity(0.08),
-                    lineWidth: chosen ? 2.4 : 1))
+            .strokeBorder(chosen ? Color.accentColor : Color.primary.opacity(0.08),
+                          lineWidth: chosen ? 2 : 0.85))
+        .shadow(color: chosen ? Color.accentColor.opacity(0.18) : .black.opacity(0.05), radius: chosen ? 10 : 4, y: 3)
         .accessibilityLabel("\(item.name). \(item.line). \(chosen ? "In the room" : "Free")")
         .accessibilityAddTraits(chosen ? [.isSelected] : [])
         .accessibilityIdentifier("world.room.item.\(item.id)")
@@ -656,35 +694,87 @@ struct MolibooRoomView: View {
             .background(Color.primary.opacity(0.045),
                         in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
             Button {
-                // The room is already saved piece by piece, so going
-                // to Studio can never lose a choice just made.
+                HapticEngine.shared.play(.selection)
                 onOpenStudio()
             } label: {
-                Label("Change the outfit in Studio", systemImage: "paintbrush.pointed")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                HStack(spacing: 10) {
+                    Image(systemName: "paintbrush.pointed.fill")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            LinearGradient(
+                                colors: [Color.accentColor, Color.accentColor.opacity(0.75)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            in: Circle()
+                        )
+                    Text("Style outfit in Studio")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1))
+                .shadow(color: Color.accentColor.opacity(0.10), radius: 8, y: 3)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary)
+            .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
             .accessibilityIdentifier("world.room.studio")
         }
     }
 
     private var honestNotes: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(store.canSave
-                  ? "Saved only on this iPhone, for this account. The room does not sync, and switching account removes it from this iPhone — signing back in will not bring it back."
-                  : "This visit has no account to save to, so the room lasts only while you are here.",
-                  systemImage: "iphone")
-            Label(MolibooRoomLight.note(lamp: selection.item(.lamp)),
-                  systemImage: "clock")
-            Label("Every starter piece is free. \(name) is yours and is never for sale.",
-                  systemImage: "heart")
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.snappy(duration: 0.24)) { showRoomNotes.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("Room storage & lighting notes")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Image(systemName: showRoomNotes ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 40)
+                .background(Color(uiColor: .secondarySystemGroupedBackground).opacity(0.65),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            if showRoomNotes {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(store.canSave
+                          ? "Saved on this iPhone for this account."
+                          : "Saved for this visit only.",
+                          systemImage: "iphone")
+                    Label(MolibooRoomLight.note(lamp: selection.item(.lamp)),
+                          systemImage: "clock")
+                    Label("Every starter piece is free. \(name) is yours and never for sale.",
+                          systemImage: "heart")
+                }
+                .font(.caption)
+                .foregroundStyle(palette.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(uiColor: .secondarySystemGroupedBackground).opacity(0.45),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .fixedSize(horizontal: false, vertical: true)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
-        .font(.caption)
-        .foregroundStyle(palette.secondary)
-        .fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("world.room.notes")
     }
 }
@@ -711,17 +801,28 @@ struct MolibooRoomDoor: View {
                 ZStack(alignment: .bottomLeading) {
                     MolibooRoomScene(selection: selection,
                                      period: MolibooTimeOfDay.at(now), now: now)
+                    MolibooRoomAtmosphereOverlay(period: MolibooTimeOfDay.at(now), animating: false)
+                        .allowsHitTesting(false)
                     HStack(spacing: ModulaSpacing.sm) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(resident.displayName)'s room")
                                 .font(.system(.title3, design: .rounded).weight(.bold))
                             Text("Walls, a bed, a lamp for the night — free to arrange")
                                 .font(.caption)
+                                .foregroundStyle(.white.opacity(0.88))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.bold))
+                        HStack(spacing: 4) {
+                            Text("Enter")
+                                .font(.caption.weight(.bold))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75))
                     }
                     .foregroundStyle(.white)
                     .padding(ModulaSpacing.md)
@@ -747,6 +848,57 @@ struct MolibooRoomDoor: View {
             now = Date()
             selection = MolibooRoomStore(accountID: accountID,
                                          registryID: resident.registryID).saved
+        }
+    }
+}
+
+
+// MARK: - Cozy Room Atmosphere & Lighting Depth
+
+private struct MolibooRoomAtmosphereOverlay: View {
+    let period: MolibooTimeOfDay
+    let animating: Bool
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                // Diagonal volumetric light shaft from the window
+                LinearGradient(
+                    colors: [
+                        (period.isDark ? Color(red: 0.56, green: 0.68, blue: 1.0) : Color(red: 1.0, green: 0.94, blue: 0.76))
+                            .opacity(period.isDark ? 0.14 : 0.22),
+                        Color.clear
+                    ],
+                    startPoint: .topTrailing,
+                    endPoint: .bottomLeading
+                )
+                .blendMode(.screen)
+
+                // Warm ambient lamp glow on the left/bedside
+                RadialGradient(
+                    colors: [
+                        Color(red: 1.0, green: 0.76, blue: 0.38).opacity(period.isDark ? 0.34 : 0.16),
+                        Color(red: 1.0, green: 0.64, blue: 0.28).opacity(period.isDark ? 0.12 : 0.05),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.24, y: 0.56),
+                    startRadius: 8,
+                    endRadius: max(geo.size.width, geo.size.height) * 0.58
+                )
+                .blendMode(.plusLighter)
+
+                // Soft depth vignette to ground the furniture and companion
+                RadialGradient(
+                    colors: [
+                        Color.clear,
+                        Color.black.opacity(period.isDark ? 0.32 : 0.14)
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.48),
+                    startRadius: geo.size.width * 0.28,
+                    endRadius: max(geo.size.width, geo.size.height) * 0.76
+                )
+                .blendMode(.multiply)
+            }
         }
     }
 }

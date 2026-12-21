@@ -304,18 +304,30 @@ struct MolibooBondStrip: View {
 
     var body: some View {
         HStack(spacing: ModulaSpacing.sm) {
-            Text(name)
-                .font(.headline)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color.green)
+                    .frame(width: 7, height: 7)
+                    .shadow(color: Color.green.opacity(0.6), radius: 4)
+                Text(name)
+                    .font(.subheadline.weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
             Spacer(minLength: ModulaSpacing.sm)
             MolibooBondRing(value: mood, symbol: "heart.fill", tint: .pink)
             MolibooBondRing(value: energy, symbol: "bolt.fill", tint: .orange)
         }
-        .padding(.horizontal, ModulaSpacing.md)
-        .frame(height: 44)
-        .frame(maxWidth: 520)
-        .modulaGlass(in: Capsule(), interactive: false)
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+        .frame(maxWidth: 420)
+        .background(Color(uiColor: .systemBackground).opacity(0.84), in: Capsule())
+        .modulaGlass(in: Capsule(), interactive: false, specular: true)
+        .overlay(
+            Capsule()
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+        )
+        .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name), mood \(Int(mood.rounded())) percent, energy \(Int(energy.rounded())) percent")
         .accessibilityIdentifier("world.bondStrip")

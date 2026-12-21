@@ -156,6 +156,46 @@ enum MolibooSpriteAdapter {
              "single_patch", "belly_spots": "spots"
         default: "stripe"  // cap/hood/saddle/stripes/chevrons/rows/bands/...
         }
+        // Deterministic unique character styling derived from real DNA fields
+        let seed = deterministicHash(
+            "\(id.family)|\(id.shape.id)|\(id.eye.id)|\(id.mouth.id)|\(id.pattern)|\(id.cheek)|\(id.motif)|\(id.ramp.mid)"
+        )
+        let bodyVariants: [String] = switch id.family {
+        case "puff": ["cloud", "mochi", "plush"]
+        case "wisp": ["spirit", "sprout", "crystal"]
+        case "orb": ["pebble", "mochi", "crystal"]
+        case "sprite": ["sprout", "acorn", "crystal"]
+        default: ["plush", "acorn", "mochi", "pebble"]
+        }
+        look.bodyVariant = bodyVariants[Int(seed % UInt64(bodyVariants.count))]
+
+        let handStyles: [String] = switch id.family {
+        case "wisp", "orb": ["spirit", "starCuffs", "leafy"]
+        case "sprite": ["leafy", "starCuffs", "spirit", "mittens"]
+        case "puff": ["mittens", "paws", "sleeves", "starCuffs"]
+        default: ["paws", "mittens", "sleeves", "starCuffs"]
+        }
+        look.handStyle = handStyles[Int((seed >> 5) % UInt64(handStyles.count))]
+
+        let eyeStyles: [String] = switch look.eyeClass {
+        case "lidded": ["sleepyCrescent", "catCurious", "almondGentle"]
+        case "large": ["starryWide", "sparkleOval", "buttonBright"]
+        case "small": ["buttonBright", "catCurious", "sparkleOval"]
+        default: ["sparkleOval", "starryWide", "almondGentle", "catCurious"]
+        }
+        look.eyeStyle = eyeStyles[Int((seed >> 11) % UInt64(eyeStyles.count))]
+
+        let cheekStyles = ["roseGlow", "freckles", "starFreckles", "warmStripes"]
+        look.cheekStyle = cheekStyles[Int((seed >> 17) % UInt64(cheekStyles.count))]
+
+        let extraMarkings: [String] = switch id.pattern {
+        case "ombre", "tips": ["ombreCrown"]
+        case "constellation", "glyph_scatter", "glyph_arc": ["constellation", "foreheadStar"]
+        case "forehead_mark", "glyph_medallion": ["foreheadStar", "bellyCrescent"]
+        case "plain_belly", "muzzle_belly": ["bellyCrescent", "ombreCrown", "clean"]
+        default: [look.marking, "bellyCrescent", "foreheadStar"]
+        }
+        look.markingStyle = extraMarkings[Int((seed >> 23) % UInt64(extraMarkings.count))]
         return look
     }
 
@@ -214,5 +254,124 @@ enum MolibooSpriteAdapter {
         let base = state(plan: plan, signal: signal, dozing: dozing)
         guard !dozing, signal.isReal, case .milestone = signal else { return base }
         return milestoneElapsed < 1.7 ? .celebrate : .idle
+    }
+}
+
+
+// MARK: - Deterministic DNA Hash & Trait Inspector Summary
+
+extension MolibooSpriteAdapter {
+    /// FNV-1a 64-bit deterministic hash so every born Moliboo keeps the exact
+    /// same unique body, hand, eye, cheek, and marking traits across launches.
+    static func deterministicHash(_ input: String) -> UInt64 {
+        var hash: UInt64 = 14695981039346656037
+        for byte in input.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return hash
+    }
+
+    struct DNATraitItem: Identifiable, Equatable, Sendable {
+        let id: String
+        let category: String
+        let value: String
+        let symbol: String
+    }
+
+    /// Human-readable unique visual traits for the DNA / Lineage Trait Inspector,
+    /// derived strictly from the companion's real server DNA.
+    static func traitItems(for dna: MolibooGenesisDNA?) -> [DNATraitItem] {
+        guard let dna else { return [] }
+        if let figure = AliveMolibooResidentFigure.resolve(dna: dna),
+           let identity = figure.style.identity {
+            let look = self.look(identity)
+            return [
+                DNATraitItem(id: "body", category: "Body Shape", value: prettyBody(look.bodyVariant), symbol: "sparkles.rectangle.stack.fill"),
+                DNATraitItem(id: "hands", category: "Hands & Limbs", value: prettyHand(look.handStyle), symbol: "hand.raised.fill"),
+                DNATraitItem(id: "eyes", category: "Eyes", value: prettyEye(look.eyeStyle), symbol: "eye.fill"),
+                DNATraitItem(id: "mouth", category: "Expression", value: prettyMouth(look.mouthClass), symbol: "face.smiling.fill"),
+                DNATraitItem(id: "cheeks", category: "Cheeks", value: prettyCheek(look.cheekStyle), symbol: "heart.circle.fill"),
+                DNATraitItem(id: "crest", category: "Crown & Ears", value: "\(look.crest.capitalized) · \(look.side.capitalized)", symbol: "crown.fill"),
+                DNATraitItem(id: "marking", category: "Coat Marking", value: prettyMarking(look.markingStyle), symbol: "star.fill"),
+                DNATraitItem(id: "tail", category: "Tail & Trail", value: look.tail.capitalized, symbol: "wind"),
+            ]
+        }
+        var items: [DNATraitItem] = []
+        if let body = dna.body { items.append(DNATraitItem(id: "body", category: "Body", value: body.capitalized, symbol: "sparkles.rectangle.stack.fill")) }
+        if let sil = dna.silhouette { items.append(DNATraitItem(id: "sil", category: "Silhouette", value: sil.capitalized, symbol: "circle.hexagongrid.fill")) }
+        if let eyes = dna.eyes { items.append(DNATraitItem(id: "eyes", category: "Eyes", value: eyes.capitalized, symbol: "eye.fill")) }
+        if let humour = dna.humour { items.append(DNATraitItem(id: "humour", category: "Temperament", value: humour.capitalized, symbol: "heart.fill")) }
+        return items
+    }
+
+    private static func prettyBody(_ raw: String) -> String {
+        switch raw {
+        case "plush": "Plush Pear"
+        case "cloud": "Cloud Puff"
+        case "mochi": "Star-Cheek Mochi"
+        case "sprout": "Tall Sprout"
+        case "acorn": "Cozy Acorn"
+        case "spirit": "Floating Spirit"
+        case "crystal": "Crystal Critter"
+        case "pebble": "Round Pebble"
+        default: raw.capitalized
+        }
+    }
+
+    private static func prettyHand(_ raw: String) -> String {
+        switch raw {
+        case "paws": "Toe-Bean Paws"
+        case "mittens": "Plush Mittens"
+        case "spirit": "Spirit Hands"
+        case "leafy": "Leafy Nubs"
+        case "starCuffs": "Star-Tipped Cuffs"
+        case "sleeves": "Cozy Sleeves"
+        default: raw.capitalized
+        }
+    }
+
+    private static func prettyEye(_ raw: String) -> String {
+        switch raw {
+        case "sparkleOval": "Sparkle Oval"
+        case "starryWide": "Starry Wide"
+        case "catCurious": "Curious Cat"
+        case "sleepyCrescent": "Sleepy Crescent"
+        case "buttonBright": "Button Bright"
+        case "almondGentle": "Gentle Almond"
+        default: raw.capitalized
+        }
+    }
+
+    private static func prettyMouth(_ raw: String) -> String {
+        switch raw {
+        case "cat": "Cat Smile (:3)"
+        case "open": "Joyful Grin"
+        case "small": "Curious o"
+        default: "Cozy Smile"
+        }
+    }
+
+    private static func prettyCheek(_ raw: String) -> String {
+        switch raw {
+        case "roseGlow": "Soft Rose Glow"
+        case "freckles": "Warm Freckles"
+        case "starFreckles": "Star Freckles"
+        case "warmStripes": "Whisker Stripes"
+        default: raw.capitalized
+        }
+    }
+
+    private static func prettyMarking(_ raw: String) -> String {
+        switch raw {
+        case "bellyCrescent": "Belly Crescent"
+        case "foreheadStar": "Forehead Star"
+        case "constellation": "Constellation Speckles"
+        case "ombreCrown": "Pastel Ombré"
+        case "glyph": "Lineage Glyph"
+        case "spots": "Soft Spots"
+        case "stripe": "Crown Stripe"
+        default: "Pure Coat"
+        }
     }
 }

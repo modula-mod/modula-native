@@ -386,8 +386,9 @@ struct MolibooResidentWardrobeContent: View {
     /// live in the overlay, so wearing a first piece never moves the
     /// page.
     private func preview(figure: AliveMolibooResidentFigure, clean: ResidentOutfit) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 36, style: .continuous)
-        return ZStack(alignment: .top) {
+        let shape = RoundedRectangle(cornerRadius: 32, style: .continuous)
+        let wornCount = clean.items.count
+        return ZStack(alignment: .bottom) {
             GeometryReader { geo in
                 Image(scene.assetName)
                     .resizable().interpolation(.high).scaledToFill()
@@ -395,57 +396,95 @@ struct MolibooResidentWardrobeContent: View {
                     .offset(y: -120)
                     .clipped()
             }
+            // Subtle bottom gradient so the docked stage bar reads cleanly in both light & dark modes
+            LinearGradient(
+                colors: [.clear, .clear, Color.black.opacity(0.28)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+
             AliveMolibooResidentView(companion: companion, focusOrDND: focusOrDND,
                                      soundFences: soundFences, compact: true,
                                      forceReduceMotion: forceReduceMotion,
                                      bounceToken: bounceToken,
                                      outfit: outfit, ambientLife: false)
-                .frame(maxWidth: .infinity).frame(height: 286).padding(.top, 34)
-                .allowsHitTesting(false)
-            VStack {
-                HStack(alignment: .top) {
+                .frame(maxWidth: .infinity).frame(height: 292).padding(.bottom, 44)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    HapticEngine.shared.play(.selection)
+                    onSeeItMove()
+                }
+
+            // Cleanly docked footer inside the stage card: circular interactive
+            // controls bottom-left, companion name + equipped count bottom-right.
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     if !reduceMotion {
-                        Button { onSeeItMove() } label: {
-                            Label("See it move", systemImage: "hand.tap")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 14).padding(.vertical, 9)
-                                .background(chipFill, in: Capsule())
+                        Button {
+                            HapticEngine.shared.play(.selection)
+                            onSeeItMove()
+                        } label: {
+                            Image(systemName: "hand.tap.fill")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 38, height: 38)
+                                .background(chipFill, in: Circle())
+                                .overlay(Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ModulaPressStyle(scale: 0.90, haptic: nil))
+                        .accessibilityLabel("See it move")
                         .accessibilityIdentifier("world.wardrobe.move")
                     }
-                    Spacer(minLength: 8)
                     if !clean.isBare {
-                        Button { onNatural() } label: {
-                            Text("Back to natural")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 14).padding(.vertical, 9)
-                                .background(chipFill, in: Capsule())
+                        Button {
+                            HapticEngine.shared.play(.selection)
+                            onNatural()
+                        } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 38, height: 38)
+                                .background(chipFill, in: Circle())
+                                .overlay(Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ModulaPressStyle(scale: 0.90, haptic: nil))
+                        .accessibilityLabel("Back to natural")
                         .accessibilityIdentifier("world.wardrobe.natural")
                     }
                 }
-                Spacer()
+
+                Spacer(minLength: 8)
+
                 HStack(spacing: 8) {
                     Text(companion.displayName)
-                        .font(.system(.title3, design: .rounded).weight(.bold))
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                    Text(companion.isNamed ? "Yours · bonded" : "Not named yet")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
+                        .font(.system(.headline, design: .rounded).weight(.bold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                    Text(wornCount == 0 ? "Natural" : "\(wornCount) worn")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(wornCount == 0 ? Color.secondary : Color.accentColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            (wornCount == 0 ? Color.primary.opacity(0.08) : Color.accentColor.opacity(0.16)),
+                            in: Capsule()
+                        )
                 }
-                .padding(.horizontal, 16).padding(.vertical, 11)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 8)
                 .background(chipFill, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
             }
-            .padding(14)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 14)
         }
-        .frame(height: 344)
+        .frame(height: 350)
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
         .clipShape(shape)
-        .shadow(color: .black.opacity(0.12), radius: 18, y: 8)
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
+        .shadow(color: .black.opacity(0.16), radius: 20, y: 10)
         .accessibilityIdentifier("world.wardrobe.preview")
     }
 
@@ -507,18 +546,21 @@ struct MolibooResidentWardrobeContent: View {
                         .opacity(worn ? 1 : 0)
                         .accessibilityHidden(true)
                 }
-                Text(look.line).font(.caption).foregroundStyle(.secondary)
+                Text(look.line)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.primary.opacity(0.76))
                     .lineLimit(3, reservesSpace: true)
             }
             .padding(10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color.primary.opacity(0.045),
+            .background(Color(uiColor: .secondarySystemGroupedBackground),
                         in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(worn ? Color.accentColor : Color.primary.opacity(0.08),
-                        lineWidth: worn ? 2 : 1))
+                .strokeBorder(worn ? Color.accentColor : Color.primary.opacity(0.09),
+                              lineWidth: worn ? 2 : 0.85))
+            .shadow(color: worn ? Color.accentColor.opacity(0.16) : .black.opacity(0.05), radius: worn ? 10 : 4, y: 3)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
         .accessibilityLabel("\(look.title) look\(worn ? ", worn" : "")")
         .accessibilityHint("Wears \(look.outfit.items.count) real pieces together")
         .accessibilityIdentifier("world.wardrobe.look.\(look.id)")
@@ -546,25 +588,44 @@ struct MolibooResidentWardrobeContent: View {
 
     private func tile(title: String, symbol: String, tint: Color, count: Int,
                       selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            HapticEngine.shared.play(.selection)
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) { action() }
+        } label: {
             VStack(spacing: 5) {
-                Image(systemName: symbol).font(.title3.weight(.semibold))
-                    .foregroundStyle(pastelInk)
-                    .frame(maxWidth: .infinity).frame(height: 52)
-                    .background(tint, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(selected ? Color.accentColor : .clear, lineWidth: 2.2))
-                Text(title).font(.caption.weight(selected ? .bold : .semibold))
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(pastelInk)
+                        .frame(maxWidth: .infinity).frame(height: 50)
+                        .background(tint, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(selected ? Color.accentColor : Color.black.opacity(0.06),
+                                          lineWidth: selected ? 2 : 0.75))
+                        .shadow(color: selected ? Color.accentColor.opacity(0.20) : .black.opacity(0.04),
+                                radius: selected ? 6 : 2, y: 2)
+                    Text("\(count)")
+                        .font(.system(size: 9, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(pastelInk.opacity(0.75))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.78), in: Capsule())
+                        .padding(4)
+                }
+                Text(title)
+                    .font(.caption.weight(selected ? .bold : .semibold))
                     .foregroundStyle(selected ? .primary : .secondary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2, reservesSpace: true)
-                Text("\(count)").font(.caption2).foregroundStyle(.secondary)
-                    .monospacedDigit()
+                Capsule()
+                    .fill(selected ? Color.accentColor : Color.clear)
+                    .frame(width: 24, height: 3)
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
         .accessibilityLabel("\(title), \(count) pieces")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
@@ -648,18 +709,20 @@ struct MolibooResidentWardrobeContent: View {
                         .accessibilityHidden(true)
                 }
                 Text(item.line)
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.primary.opacity(0.76))
                     .lineLimit(3, reservesSpace: true)
             }
             .padding(10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color.primary.opacity(0.045),
+            .background(Color(uiColor: .secondarySystemGroupedBackground),
                         in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(worn ? Color.accentColor : Color.primary.opacity(0.08),
-                        lineWidth: worn ? 2 : 1))
+                .strokeBorder(worn ? Color.accentColor : Color.primary.opacity(0.09),
+                              lineWidth: worn ? 2 : 0.85))
+            .shadow(color: worn ? Color.accentColor.opacity(0.16) : .black.opacity(0.05), radius: worn ? 10 : 4, y: 3)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
         .accessibilityLabel("\(item.name), \(worn ? "worn" : "not worn"), free on this iPhone")
         .accessibilityHint(worn ? "Tap to remove" : "Tap to wear")
         .accessibilityIdentifier("world.wardrobe.item.\(item.id)")

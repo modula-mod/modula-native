@@ -440,22 +440,26 @@ struct MolibooDistrictsContent: View {
                             .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.72))
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.72))
-                        .padding(.top, 6)
+                    Spacer(minLength: 8)
+                    HStack(spacing: 6) {
+                        Text("\(district.visibleCitizens.count) citizens")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 9).padding(.vertical, 5)
+                            .background(Color.white.opacity(0.78), in: Capsule())
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.72))
+                    }
+                    .padding(.top, 2)
                 }
-                HStack(spacing: ModulaSpacing.xs) {
+                HStack(spacing: ModulaSpacing.sm) {
                     ForEach(district.previewCitizens) { citizen in
-                        MolibooCitizenThumb(citizen: citizen, size: 84)
+                        MolibooCitizenThumb(citizen: citizen, size: 76)
                     }
                     Spacer(minLength: 0)
-                    Text("\(district.visibleCitizens.count) citizens")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Color.white.opacity(0.72), in: Capsule())
                 }
             }
             .padding(ModulaSpacing.md)

@@ -1283,20 +1283,44 @@ struct MolibooBagView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 hero
-                // Every filter whole and visible: a wrapping grid, never
-                // a rail with "Scene" sliced at the screen edge.
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 160 : 104), spacing: 8)],
-                          alignment: .leading, spacing: 8) {
-                    ForEach(shelves, id: \.self) { name in
-                        Button(name) { shelf = name }
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1).minimumScaleFactor(0.8)
-                            .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44)
-                            .background(shelf == name ? Color.accentColor.opacity(0.20) : Color.primary.opacity(0.06), in: Capsule())
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(shelf == name ? [.isSelected] : [])
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(shelves, id: \.self) { name in
+                            let active = shelf == name
+                            Button {
+                                HapticEngine.shared.play(.selection)
+                                withAnimation(.spring(response: 0.26, dampingFraction: 0.80)) {
+                                    shelf = name
+                                }
+                            } label: {
+                                Text(name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(active ? Color(uiColor: .systemBackground) : .primary)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 15)
+                                    .padding(.vertical, 9)
+                                    .background(
+                                        active
+                                            ? AnyShapeStyle(LinearGradient(
+                                                colors: [Color.accentColor, Color.accentColor.opacity(0.80)],
+                                                startPoint: .topLeading, endPoint: .bottomTrailing))
+                                            : AnyShapeStyle(Color(uiColor: .secondarySystemGroupedBackground)),
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule().strokeBorder(
+                                            active ? Color.white.opacity(0.22) : Color.primary.opacity(0.08),
+                                            lineWidth: 0.85
+                                        )
+                                    )
+                            }
+                            .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                            .frame(minHeight: 44)
+                            .accessibilityAddTraits(active ? [.isSelected] : [])
                             .accessibilityIdentifier("world.inventory.shelf.\(name.lowercased())")
+                        }
                     }
+                    .padding(.vertical, 2)
                 }
                 if shelf == "All" || shelf == "Wardrobe" {
                     wardrobe
@@ -1321,7 +1345,7 @@ struct MolibooBagView: View {
             .frame(maxWidth: .infinity)
         }
         .navigationTitle("Inventory").navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .navigationBar)
         .accessibilityIdentifier("world.inventory")
         .task {
             do {
@@ -1343,21 +1367,32 @@ struct MolibooBagView: View {
                 }
             }
             .frame(width: 96, height: 96)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("\(resident.displayName)'s bag").font(.title3.weight(.bold))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(resident.displayName)'s bag")
+                    .font(.system(.title3, design: .rounded).weight(.bold))
                     .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28))
-                Text("What is really held, and what can be earned.")
-                    .font(.caption)
-                    .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.72))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text("Owned keepsakes, worn pieces, and earnable rewards.")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.76))
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
-        .padding(ModulaSpacing.sm)
-        .frame(minHeight: 112)
-        .background(LinearGradient(colors: [Color(red:0.96,green:0.87,blue:0.70), Color(red:0.74,green:0.85,blue:0.70)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(14)
+        .frame(minHeight: 116)
+        .background(
+            LinearGradient(
+                colors: [Color(red: 0.97, green: 0.89, blue: 0.74), Color(red: 0.76, green: 0.88, blue: 0.74)],
+                startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 26, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.40), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.08), radius: 12, y: 5)
     }
 
     @ViewBuilder private var wardrobe: some View {
@@ -1620,16 +1655,31 @@ struct MolibooServerWardrobeCatalogueView: View {
                                 .accessibilityIdentifier("world.inventory.catalogue.slot.\(choice.rawValue)")
                         }
                     }
-                    // One honest line, not a wall: these pieces cannot be
-                    // worn yet, and nothing here pretends otherwise.
-                    Text("\(shown.count) of \(items.count) pieces · preview only, wearing them is not connected yet.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Text("\(shown.count) of \(items.count) pieces")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("Catalogue")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                    }
                     if shown.isEmpty {
-                        Text("Nothing matches.").font(.caption).foregroundStyle(.secondary)
+                        Text("Nothing matches your filter.").font(.caption).foregroundStyle(.secondary)
                             .frame(minHeight: 44, alignment: .topLeading)
                     } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)], alignment: .leading, spacing: 10) {
+                        LazyVGrid(
+                            columns: [
+                                GridItem(.flexible(), spacing: 10),
+                                GridItem(.flexible(), spacing: 10),
+                                GridItem(.flexible(), spacing: 10)
+                            ],
+                            alignment: .leading,
+                            spacing: 10
+                        ) {
                             ForEach(shown) { item in cell(item) }
                         }
                     }
@@ -1674,12 +1724,31 @@ struct MolibooServerWardrobeCatalogueView: View {
     }
 
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 14).frame(minHeight: 40)
-            .background(selected ? Color.accentColor.opacity(0.20) : Color.primary.opacity(0.06), in: Capsule())
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(selected ? [.isSelected] : [])
+        Button {
+            HapticEngine.shared.play(.selection)
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.80)) { action() }
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(selected ? Color(uiColor: .systemBackground) : .primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(
+                    selected
+                        ? AnyShapeStyle(Color.accentColor)
+                        : AnyShapeStyle(Color(uiColor: .secondarySystemGroupedBackground)),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule().strokeBorder(
+                        selected ? Color.white.opacity(0.22) : Color.primary.opacity(0.08),
+                        lineWidth: 0.85
+                    )
+                )
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+        .frame(minHeight: 44)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     private func load() async {
@@ -1733,33 +1802,39 @@ struct MolibooServerWardrobeCatalogueView: View {
     }
 
     private func cell(_ item: MolibooWardrobeCatalogueItem) -> some View {
-        Button { preview = item } label: {
-            VStack(alignment: .leading, spacing: 5) {
+        let tint = item.palette.first.map { Color(genesisHex: $0) } ?? .gray
+        return Button {
+            HapticEngine.shared.play(.selection)
+            preview = item
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
                 art(item)
                     .frame(maxWidth: .infinity).frame(height: 76)
-                    .padding(4)
+                    .padding(6)
                     .background(LinearGradient(
-                        colors: [(item.palette.first.map { Color(genesisHex: $0) } ?? .gray).opacity(0.18),
-                                 Color.primary.opacity(0.04)],
-                        startPoint: .top, endPoint: .bottom),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        colors: [tint.opacity(0.22), tint.opacity(0.06)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityHidden(true)
-                Text(item.name).font(.caption.weight(.semibold))
+                Text(item.name)
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.leading)
                     .lineLimit(2, reservesSpace: true)
-                HStack(spacing: 5) {
-                    badge(item)
-                    if let title = item.wearableSlot?.title {
-                        Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
+                badge(item)
             }
-            .padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .contentShape(Rectangle())
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground),
+                        in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(tint.opacity(0.20), lineWidth: 0.85)
+            )
+            .shadow(color: .black.opacity(0.05), radius: 5, y: 2)
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
         .accessibilityLabel("\(item.name), \(item.stateLabel)")
         .accessibilityHint("Shows the piece")
         .accessibilityIdentifier("world.inventory.catalogue.\(item.itemId)")
@@ -1776,24 +1851,31 @@ struct MolibooServerWardrobeCatalogueView: View {
                     startPoint: .top, endPoint: .bottom),
                     in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .accessibilityHidden(true)
-            Text(item.name).font(.title3.weight(.bold))
-            HStack(spacing: 6) {
+            Text(item.name)
+                .font(.system(.title3, design: .rounded).weight(.bold))
+            HStack(alignment: .center, spacing: 8) {
                 badge(item)
                 if let title = item.wearableSlot?.title {
-                    Text(title).font(.caption).foregroundStyle(.secondary)
+                    Text(title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 }
                 if let family = item.family, !family.isEmpty {
-                    Text("· \(family.capitalized)").font(.caption).foregroundStyle(.secondary)
+                    Text("· \(family.capitalized)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 }
             }
             if item.state == "earnable" {
-                Text(item.unlockQuestId.flatMap { questTitles[$0] }.map { "Earn it: \($0)" }
-                     ?? "Earned through its own quest.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Label(
+                    item.unlockQuestId.flatMap { questTitles[$0] }.map { "Earn through: \($0)" }
+                        ?? "Earned through its own quest.",
+                    systemImage: "sparkles"
+                )
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary.opacity(0.85))
+                .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Preview only — wearing server pieces is not connected yet.")
-                .font(.caption).foregroundStyle(.secondary)
         }
         .padding(ModulaSpacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)

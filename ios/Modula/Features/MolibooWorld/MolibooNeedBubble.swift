@@ -45,6 +45,15 @@ enum MolibooNeed: String, CaseIterable, Sendable {
         }
     }
 
+    var accent: Color {
+        switch self {
+        case .hungry: Color(red: 0.96, green: 0.58, blue: 0.22)
+        case .sleepy: Color(red: 0.48, green: 0.44, blue: 0.95)
+        case .messy: Color(red: 0.20, green: 0.76, blue: 0.92)
+        case .lonely: Color(red: 0.95, green: 0.36, blue: 0.56)
+        }
+    }
+
     /// The most pressing need, or nil when everything is fine (or it's asleep).
     static func top(hunger: Double, energy: Double, cleanliness: Double, mood: Double, asleep: Bool) -> MolibooNeed? {
         guard !asleep else { return nil }
@@ -77,26 +86,56 @@ struct MolibooNeedBubble: View {
             HapticEngine.shared.play(.selection)
             action()
         } label: {
-            HStack(spacing: 7) {
-                Image(systemName: need.symbol)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(need.title).font(.caption.weight(.semibold))
-                    Text(need.actionTitle).font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
+            HStack(spacing: 9) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [need.accent, need.accent.opacity(0.72)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 28, height: 28)
+                        .shadow(color: need.accent.opacity(0.40), radius: 6, y: 2)
+                    Image(systemName: need.symbol)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
                 }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(need.title)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.primary)
+                    Text(need.actionTitle)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(need.accent)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 2)
             }
-            .foregroundStyle(.primary)
             .fixedSize()
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-                .modulaGlass(in: Capsule(), interactive: true)
-                .overlay(alignment: .bottomLeading) {
-                    // Thought-bubble tail towards the pet.
-                    Circle().fill(.regularMaterial).frame(width: 8, height: 8).offset(x: 6, y: 9)
-                }
+            .padding(.leading, 6)
+            .padding(.trailing, 12)
+            .padding(.vertical, 6)
+            .background(Color(uiColor: .systemBackground).opacity(0.86), in: Capsule())
+            .modulaGlass(in: Capsule(), interactive: true, tint: need.accent.opacity(0.14), specular: true)
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [need.accent.opacity(0.55), need.accent.opacity(0.18)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: need.accent.opacity(0.22), radius: 12, y: 4)
         }
-        .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
-        .scaleEffect(popped || reduceMotion ? 1 : 0.6, anchor: .bottomLeading)
+        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+        .scaleEffect(popped || reduceMotion ? 1 : 0.72, anchor: .top)
         .onAppear {
             withAnimation(MolibooMotionLanguage.resolve(.pop, reduceMotion: reduceMotion)) { popped = true }
         }

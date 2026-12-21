@@ -333,6 +333,8 @@ struct MolibooWorldView: View {
     @State private var didApplyDebugKind = false
     @State private var rippleTick = 0
     @State private var joyPulseTick = 0
+    @State private var joyBurstKind: MolibooJoyBurstKind = .hearts
+    @State private var showDNATraits = false
     @AppStorage(MolibooSettings.onboardedKey) private var onboarded = false
     @State private var showWelcome = false
     @Namespace private var heroNS
@@ -577,15 +579,27 @@ struct MolibooWorldView: View {
         .padding(.bottom, ModulaSpacing.xs)
         .frame(maxWidth: .infinity, alignment: .top)
         .background(alignment: .top) {
-            LinearGradient(
-                colors: [
-                    Color(uiColor: .systemBackground).opacity(colorScheme == .dark ? 0.52 : 0.42),
-                    Color(uiColor: .systemBackground).opacity(colorScheme == .dark ? 0.18 : 0.12),
-                    Color.clear
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            Group {
+                if selectedTab == .home {
+                    LinearGradient(
+                        colors: [
+                            Color(uiColor: .systemBackground).opacity(colorScheme == .dark ? 0.52 : 0.42),
+                            Color(uiColor: .systemBackground).opacity(colorScheme == .dark ? 0.18 : 0.12),
+                            Color.clear
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                } else {
+                    Color(uiColor: .systemBackground)
+                        .opacity(0.94)
+                        .overlay(alignment: .bottom) {
+                            Rectangle()
+                                .fill(Color.primary.opacity(0.08))
+                                .frame(height: 0.5)
+                        }
+                }
+            }
             .ignoresSafeArea(edges: .top)
             .allowsHitTesting(false)
         }
@@ -633,6 +647,11 @@ struct MolibooWorldView: View {
                     // over the scene: painted room above, calm readable
                     // surface below, no card floating on artwork.
                     VStack(spacing: ModulaSpacing.xl) {
+                        Capsule()
+                            .fill(Color.primary.opacity(0.16))
+                            .frame(width: 40, height: 4.5)
+                            .padding(.top, -6)
+                            .accessibilityHidden(true)
                         if shows("identity") || shows("stage") { heroDashboardCard }
                         if shows("stage"), residentState.isResident { atHomeCard }
                         // The room's own door, directly under At home --
@@ -773,7 +792,7 @@ struct MolibooWorldView: View {
             // directly under the section bar, over the stage, so the
             // connection is never scrolled off. Read-only glass; the
             // facts themselves stay in the sheet below.
-            if scrollSteps.bondStripPinned, residentState.isResident {
+            if scrollSteps.bondStripPinned, residentState.isResident, !composerFocused {
                 MolibooBondStrip(name: displayName, mood: careState.mood,
                                  energy: careState.energy)
                     .padding(.horizontal, ModulaSpacing.lg)
@@ -936,6 +955,14 @@ struct MolibooWorldView: View {
                 }
             }
             .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showDNATraits) {
+            if let resident {
+                ModulaSheet(sizing: .content()) {
+                    MolibooDNATraitInspectorView(resident: resident, accent: stageAccent)
+                }
+                .modulaSheetStyle()
+            }
         }
         .sheet(isPresented: $showGoalsSheet) {
             Group {
@@ -1301,55 +1328,113 @@ struct MolibooWorldView: View {
                         .accessibilityAddTraits(.isButton)
                         .accessibilityIdentifier("world.stage")
                         .matchedTransitionSource(id: "world.hero", in: zoomNS)
-                    if let speech {
+                    if joyPulseTick > 0, !reduceMotion {
+                        MolibooJoyBurstOverlay(tick: joyPulseTick, kind: joyBurstKind, accent: stageAccent)
+                            .allowsHitTesting(false)
+                    }
+                    if let speech, !composerFocused {
                         Text(speech)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
-                            .padding(.horizontal, 14).padding(.vertical, 9)
-                            .modulaGlass(in: Capsule(), interactive: false)
-                            // Above the head, from the rig's own
-                            // landmarks: the old -150 on the 300pt
-                            // canvas at figure 192 was the centre less
-                            // 0.73 figure units, less the bubble's
-                            // own room.
-                            .offset(y: -(0.73 * place.figureUnit) - 10)
-                            .transition(reduceMotion ? .opacity : .scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
+                            .padding(.horizontal, 15).padding(.vertical, 9)
+                            .background(Color(uiColor: .systemBackground).opacity(0.86), in: Capsule())
+                            .modulaGlass(in: Capsule(), interactive: false, specular: true)
+                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
+                            .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+                            .offset(y: -(0.73 * place.figureUnit) - 18)
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.85, anchor: .bottom).combined(with: .opacity))
                             .allowsHitTesting(false)
                             .accessibilityIdentifier("world.speech")
-                    }
-                    // The most pressing need floats by its head, and
-                    // tapping it does the care it names -- a bath for
-                    // "Needs a bath" -- through the same store path
-                    // (cooldowns and all) as the Care sheet.
-                    if speech == nil, !showWelcome, residentState.isResident, let need = MolibooNeed.top(careState) {
-                        MolibooNeedBubble(need: need, animating: motionAllowed && scrollSteps.needBubbleNear) {
-                            performAction(need.careAction)
-                        }
-                            // By the head, from the same landmarks:
-                            // the old (92, -118) at figure 192 was
-                            // 0.48 units across, 0.73 up less 22.
-                            .offset(x: 0.48 * place.figureUnit, y: -(0.73 * place.figureUnit) + 22)
-                            .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: place.figureCanvas.height)
                 .offset(y: place.canvasTopInWindow)
             }
-            .overlay(alignment: .bottomLeading) {
-                // Play lives on the stage it plays on, not under the
-                // hero and the At home facts where nobody found it.
-                if !showWelcome, residentState.isResident {
-                    Button { showAlivePlay = true } label: {
-                        Label("Play together", systemImage: "hand.tap")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14).padding(.vertical, 9)
-                            .modulaGlass(in: Capsule(), interactive: true)
+            .overlay(alignment: .top) {
+                // Interactive care prompt docked cleanly at the top of the
+                // stage — never overlapping Matei's ear or the keyboard.
+                if speech == nil, !composerFocused, !showWelcome, residentState.isResident,
+                   activePreSelection == nil, let need = MolibooNeed.top(careState) {
+                    MolibooNeedBubble(need: need, animating: motionAllowed && scrollSteps.needBubbleNear) {
+                        joyPulseTick += 1
+                        performAction(need.careAction)
                     }
-                    .buttonStyle(.plain)
-                    .padding(.leading, ModulaSpacing.lg).padding(.bottom, 18)
-                    .accessibilityIdentifier("world.stage.play")
-                    .accessibilityHint("Opens the stage where \(displayName) can move, be poked and tickled. Teasing can be turned off there.")
+                    .padding(.top, 10)
+                    .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .overlay(alignment: .bottom) {
+                // Interactive stage action dock: quick tactile care + Play together.
+                if !showWelcome, residentState.isResident, !composerFocused {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 4) {
+                            stageQuickAction(symbol: "hand.wave.fill", tint: Color(red: 0.36, green: 0.66, blue: 0.98), label: "Wave to \(displayName)") {
+                                joyBurstKind = .sparkles
+                                joyPulseTick += 1
+                                stage.care(.wave, allowed: motionAllowed)
+                                care.interact(careID, mood: 1, bond: 1)
+                                say("Hey there!")
+                            }
+                            stageQuickAction(symbol: "music.note", tint: Color(red: 0.68, green: 0.44, blue: 0.98), label: "Dance with \(displayName)") {
+                                joyBurstKind = .notes
+                                joyPulseTick += 1
+                                stage.care(.dance, allowed: motionAllowed)
+                                care.interact(careID, mood: 2, bond: 1)
+                            }
+                            stageQuickAction(symbol: "party.popper.fill", tint: Color(red: 0.98, green: 0.64, blue: 0.22), label: "Celebrate with \(displayName)") {
+                                joyBurstKind = .confetti
+                                joyPulseTick += 1
+                                stage.care(.celebrate, allowed: motionAllowed)
+                                care.interact(careID, mood: 2, bond: 1)
+                            }
+                            stageQuickAction(symbol: "heart.fill", tint: .pink, label: "Pet \(displayName)") {
+                                joyBurstKind = .hearts
+                                rippleTick += 1
+                                joyPulseTick += 1
+                                stage.care(.cuddle, allowed: motionAllowed)
+                                care.interact(careID, mood: 2, bond: 1)
+                                say(emotion.speech)
+                            }
+                            stageQuickAction(symbol: "bubbles.and.sparkles.fill", tint: Color(red: 0.20, green: 0.76, blue: 0.92), label: "Bathe \(displayName)") {
+                                joyBurstKind = .bubbles
+                                joyPulseTick += 1
+                                performAction(.bath)
+                            }
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 5)
+                        .background(Color(uiColor: .systemBackground).opacity(0.80), in: Capsule())
+                        .modulaGlass(in: Capsule(), interactive: true, specular: true)
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
+
+                        Spacer(minLength: 8)
+
+                        Button {
+                            HapticEngine.shared.play(.selection)
+                            showAlivePlay = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "hand.tap.fill")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(stageAccent)
+                                Text("Play")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 10)
+                            .background(Color(uiColor: .systemBackground).opacity(0.80), in: Capsule())
+                            .modulaGlass(in: Capsule(), interactive: true, specular: true)
+                            .overlay(Capsule().strokeBorder(stageAccent.opacity(0.32), lineWidth: 0.85))
+                            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                        }
+                        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                        .accessibilityIdentifier("world.stage.play")
+                        .accessibilityHint("Opens the stage where \(displayName) can move, be poked and tickled. Teasing can be turned off there.")
+                    }
+                    .padding(.horizontal, ModulaSpacing.lg)
+                    .padding(.bottom, 16)
+                    .transition(.opacity)
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { settleStageWidth($0) }
@@ -1475,22 +1560,50 @@ struct MolibooWorldView: View {
                     if residentState.isResident {
                     traitLayout {
                         ForEach(traits, id: \.1) { t in
-                            HStack(spacing: 5) {
+                            HStack(spacing: 6) {
                                 Image(systemName: t.0)
-                                    .font(.caption2.weight(.bold))
+                                    .font(.system(size: 11, weight: .bold))
                                     .foregroundStyle(t.2)
+                                    .frame(width: 22, height: 22)
+                                    .background(t.2.opacity(0.16), in: Circle())
                                 Text(t.1)
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.primary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            .padding(.horizontal, 11).padding(.vertical, 7)
-                            .background(t.2.opacity(0.13), in: Capsule())
-                            .overlay(Capsule().strokeBorder(t.2.opacity(0.22), lineWidth: 0.6))
+                            .padding(.leading, 5).padding(.trailing, 12).padding(.vertical, 5)
+                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                            .overlay(Capsule().strokeBorder(t.2.opacity(0.30), lineWidth: 0.85))
+                            .shadow(color: t.2.opacity(0.10), radius: 6, y: 2)
                         }
                     }
                     .padding(.top, ModulaSpacing.xxs)
                     .accessibilityIdentifier("world.identity.traits")
+                    if resident?.dna != nil {
+                        Button {
+                            HapticEngine.shared.play(.selection)
+                            showDNATraits = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "sparkles")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(stageAccent)
+                                Text("Inspect unique DNA traits")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.primary)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(stageAccent.opacity(0.12), in: Capsule())
+                            .overlay(Capsule().strokeBorder(stageAccent.opacity(0.32), lineWidth: 0.85))
+                        }
+                        .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
+                        .padding(.top, 4)
+                        .accessibilityIdentifier("world.identity.dnaTraits")
+                    }
                     }
                 }
             }
@@ -1561,23 +1674,37 @@ struct MolibooWorldView: View {
     }
 
     private func homeFact(symbol: String, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: ModulaSpacing.xs) {
+        HStack(alignment: .center, spacing: 10) {
             Image(systemName: symbol)
-                .font(.body.weight(.semibold))
+                .font(.subheadline.weight(.bold))
                 .foregroundStyle(modeAccent)
                 .frame(width: 34, height: 34)
-                .background(modeAccent.opacity(0.13), in: Circle())
+                .background(
+                    LinearGradient(
+                        colors: [modeAccent.opacity(0.22), modeAccent.opacity(0.10)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(2, reservesSpace: true)
+                    .lineLimit(1)
                 Text(detail).font(.caption2).foregroundStyle(.secondary)
-                    .lineLimit(2, reservesSpace: true)
+                    .lineLimit(2)
             }
         }
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
+        .background(Color(uiColor: .tertiarySystemGroupedBackground).opacity(0.75),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -1756,7 +1883,7 @@ struct MolibooWorldView: View {
         AnyView(Group {
         let side = ProductHubSpineSide(rawValue: modeReelSide) ?? .right
         if side != .off, dynamicTypeSize < .accessibility1,
-           shows("stage"), residentState.isResident, !showWelcome,
+           shows("stage"), residentState.isResident, !showWelcome, !composerFocused,
            celebrationStore?.presented == nil, route == nil, selectedTab == .home, activePanel == nil, game == nil,
            !showSwitcher, !showAlivePlay, !showGoalsSheet {
             GeometryReader { geometry in
@@ -1784,7 +1911,7 @@ struct MolibooWorldView: View {
                     bottomClearance: shellChromeMetrics.occupiedBottomHeight
                         + shellChromeMetrics.opticalClearance + composerHeight + MolibooHomeInsets.breathingRoom))
             }
-            .ignoresSafeArea(edges: [.leading, .trailing])
+            .padding(.horizontal, 6)
             // Physical sides, not leading/trailing: a left-handed
             // person in an RTL language is still left-handed.
             .environment(\.layoutDirection, .leftToRight)
@@ -1857,21 +1984,67 @@ struct MolibooWorldView: View {
         Group {
             switch chat.phase {
             case .composing: EmptyView()
-            case .submitting: Label("Sending…", systemImage: "paperplane")
-            case .awaiting: Label("\(displayName) is thinking…", systemImage: "ellipsis.bubble")
-            case .done(let reply, _): Text(reply).font(.subheadline)
+            case .submitting:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(teal)
+                    Text("Sending…").font(.footnote.weight(.semibold))
+                }
+            case .awaiting:
+                HStack(spacing: 8) {
+                    MolibooThinkingDots(tint: teal)
+                    Text("\(displayName) is thinking…")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.primary)
+                }
+            case .done(let reply, _):
+                Text(reply)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
             case .failed(let msg):
-                HStack { Label(msg, systemImage: "exclamationmark.triangle"); Spacer(); Button("Retry") { chat.draft = chat.lastSent; send() }.accessibilityIdentifier("world.composer.retry") }
-            case .unavailable(let msg): Label("Chat unavailable: \(msg)", systemImage: "bubble.left.and.exclamationmark.bubble.right")
+                HStack(spacing: 8) {
+                    Label(msg, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Button("Retry") { chat.draft = chat.lastSent; send() }
+                        .font(.footnote.weight(.bold))
+                        .buttonStyle(.modulaSecondary)
+                        .accessibilityIdentifier("world.composer.retry")
+                }
+            case .unavailable(let msg):
+                Label("Chat unavailable: \(msg)", systemImage: "bubble.left.and.exclamationmark.bubble.right")
+                    .foregroundStyle(.secondary)
             }
         }
         .font(.footnote)
-        .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, chat.phase == .composing ? 0 : 8)
+        .padding(.horizontal, 12).padding(.vertical, chat.phase == .composing ? 0 : 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium), interactive: false)
+        .background(Color(uiColor: .secondarySystemBackground).opacity(0.95),
+                    in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
+                .strokeBorder(teal.opacity(chat.phase == .awaiting ? 0.35 : 0.14), lineWidth: 0.85)
+        )
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
         .opacity(chat.phase == .composing ? 0 : 1)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("world.chat.status")
+    }
+
+    private func stageQuickAction(symbol: String, tint: Color, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            HapticEngine.shared.play(.selection)
+            action()
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(tint)
+                .frame(width: 38, height: 38)
+                .background(tint.opacity(0.14), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.88, haptic: nil))
+        .accessibilityLabel(label)
     }
 
     private func send() {
@@ -2355,4 +2528,226 @@ private struct MolibooWorldBackButton: View {
 extension MolibooFamily {
     /// Chip colour for the selected family tab: the family's first Moliboo's deep tone.
     var chipTint: Color { (kinds.first?.palette.dark ?? .accentColor).opacity(0.9) }
+}
+
+
+// MARK: - Interactive Joy Burst & Thinking Dots
+
+private enum MolibooJoyBurstKind {
+    case hearts, notes, confetti, bubbles, sparkles
+}
+
+private struct MolibooJoyBurstOverlay: View {
+    let tick: Int
+    let kind: MolibooJoyBurstKind
+    let accent: Color
+    @State private var animate = false
+
+    private var particles: [(symbol: String, dx: CGFloat, dy: CGFloat, size: CGFloat, tint: Color)] {
+        switch kind {
+        case .hearts:
+            [
+                ("heart.fill", -54, -96, 17, .pink),
+                ("heart.fill", 48, -108, 15, Color(red: 0.98, green: 0.38, blue: 0.58)),
+                ("sparkle", 20, -80, 13, .yellow),
+                ("heart.fill", -24, -118, 14, Color(red: 1.0, green: 0.55, blue: 0.72)),
+                ("sparkles", 62, -72, 12, .pink),
+            ]
+        case .notes:
+            [
+                ("music.note", -56, -98, 18, Color(red: 0.68, green: 0.44, blue: 0.98)),
+                ("music.note.list", 52, -106, 16, .cyan),
+                ("music.note", 18, -82, 14, .pink),
+                ("sparkles", -26, -116, 13, .yellow),
+                ("music.note", 60, -70, 13, .indigo),
+            ]
+        case .confetti:
+            [
+                ("star.fill", -58, -102, 17, .orange),
+                ("sparkle", 52, -112, 16, .yellow),
+                ("party.popper.fill", -18, -120, 15, .pink),
+                ("star.fill", 26, -86, 13, .cyan),
+                ("sparkles", 64, -74, 14, .green),
+            ]
+        case .bubbles:
+            [
+                ("circle.fill", -50, -96, 16, Color.cyan.opacity(0.75)),
+                ("bubbles.and.sparkles.fill", 48, -110, 18, Color(red: 0.25, green: 0.80, blue: 0.96)),
+                ("circle.fill", -22, -118, 12, Color.white.opacity(0.85)),
+                ("sparkle", 22, -82, 14, .cyan),
+                ("circle.fill", 56, -72, 10, Color.mint.opacity(0.80)),
+            ]
+        case .sparkles:
+            [
+                ("sparkles", -54, -96, 17, accent),
+                ("sparkle", 48, -108, 16, .yellow),
+                ("star.fill", 20, -80, 13, .cyan),
+                ("sparkle", -26, -116, 14, .pink),
+                ("star.fill", 60, -70, 12, .orange),
+            ]
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(particles.enumerated()), id: \.offset) { idx, p in
+                Image(systemName: p.symbol)
+                    .font(.system(size: p.size, weight: .bold))
+                    .foregroundStyle(p.tint)
+                    .shadow(color: p.tint.opacity(0.45), radius: 5)
+                    .offset(x: animate ? p.dx : 0, y: animate ? p.dy : -10)
+                    .scaleEffect(animate ? 1.15 : 0.35)
+                    .opacity(animate ? 0 : 0.95)
+                    .animation(
+                        .easeOut(duration: 0.85).delay(Double(idx) * 0.04),
+                        value: animate
+                    )
+            }
+        }
+        .onChange(of: tick, initial: true) { _, _ in
+            animate = false
+            DispatchQueue.main.async {
+                animate = true
+            }
+        }
+    }
+}
+
+private struct MolibooThinkingDots: View {
+    let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var phase = 0
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<3, id: \.self) { index in
+                Circle()
+                    .fill(tint)
+                    .frame(width: 6, height: 6)
+                    .scaleEffect(phase == index ? 1.25 : 0.72)
+                    .opacity(phase == index ? 1.0 : 0.40)
+            }
+        }
+        .task(id: reduceMotion) {
+            guard !reduceMotion else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(260))
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    phase = (phase + 1) % 3
+                }
+            }
+        }
+    }
+}
+
+
+// MARK: - DNA / Lineage Trait Inspector
+
+struct MolibooDNATraitInspectorView: View {
+    let resident: MolibooGenesisCompanion
+    let accent: Color
+
+    private var traits: [MolibooSpriteAdapter.DNATraitItem] {
+        MolibooSpriteAdapter.traitItems(for: resident.dna)
+    }
+
+    private var swatches: [(String, String)] {
+        guard let dna = resident.dna else { return [] }
+        return [
+            ("Primary", dna.palettePrimary),
+            ("Secondary", dna.paletteSecondary),
+            ("Accent", dna.paletteAccent),
+        ].compactMap { label, hex in
+            guard let hex, !hex.isEmpty else { return nil }
+            return (label, hex)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+            HStack(spacing: 14) {
+                if let dna = resident.dna {
+                    MolibooGenesisDNAFigure(dna: dna, size: 78)
+                        .frame(width: 88, height: 88)
+                        .background(
+                            RadialGradient(colors: [accent.opacity(0.24), accent.opacity(0.05)],
+                                           center: .center, startRadius: 6, endRadius: 46),
+                            in: Circle()
+                        )
+                        .overlay(Circle().strokeBorder(accent.opacity(0.35), lineWidth: 1))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(resident.displayName)'s unique DNA")
+                        .font(.system(.title3, design: .rounded).weight(.bold))
+                    Text("Every born Moliboo has a deterministic combination of body silhouette, hands, eyes, cheeks, and markings.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                alignment: .leading,
+                spacing: 10
+            ) {
+                ForEach(traits) { item in
+                    HStack(spacing: 10) {
+                        Image(systemName: item.symbol)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(accent)
+                            .frame(width: 30, height: 30)
+                            .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.category.uppercased())
+                                .font(.system(size: 9, weight: .bold))
+                                .tracking(0.6)
+                                .foregroundStyle(.secondary)
+                            Text(item.value)
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground),
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
+                    )
+                }
+            }
+
+            if !swatches.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("LINEAGE PALETTE")
+                        .font(.caption2.weight(.bold))
+                        .tracking(1.0)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        ForEach(swatches, id: \.0) { label, hex in
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(Color(genesisHex: hex))
+                                    .frame(width: 18, height: 18)
+                                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.75))
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(label).font(.caption2.weight(.bold))
+                                    Text(hex.uppercased()).font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                        }
+                    }
+                }
+            }
+        }
+        .padding(ModulaSpacing.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("world.dna.inspector")
+    }
 }
