@@ -419,6 +419,8 @@
 		3240B6B84CEF3F74E09A3FAA /* BuilderSigningView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */; };
 		86D866944CABF7E6FDA5415E /* BuilderStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */; };
 		72AC538DEAA295D32C5927B2 /* StudioPackage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFCAC676DB20AA107EB21D8E /* StudioPackage.swift */; };
+		A05AEA2CED672F427A3CDFFE /* StudioGitHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 160EF3BA3F6080290826E992 /* StudioGitHubView.swift */; };
+		F29FD423A87DD028BF9327E0 /* StudioGitHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8557553659839C17AB26C8AB /* StudioGitHub.swift */; };
 		C898C3F656D3F49525E95AAF /* StudioDistribution.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72DACE759AB59EF41E946351 /* StudioDistribution.swift */; };
 		A9F3AA3BF13DC7307D33A3BF /* StudioDistributionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5AE012AAF5E6B9726454278 /* StudioDistributionView.swift */; };
 		225BF65607E259AE0C1122A6 /* BuilderWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5272A919CFC69543B36206E /* BuilderWorkspaceView.swift */; };
@@ -627,6 +629,7 @@
 		HA1200000000000000000002 /* HandlesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = HA1100000000000000000002 /* HandlesView.swift */; };
 		HA1200000000000000000003 /* HandlesModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = HA1100000000000000000003 /* HandlesModelsTests.swift */; };
 		8C9610E92B272ABB27C3E4E9 /* BuilderSigningTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 245034900213DF8A734DB00A /* BuilderSigningTests.swift */; };
+		988628A690EC0E4C7DD63110 /* StudioGitHubTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8541150B262EACCB8477FDEB /* StudioGitHubTests.swift */; };
 		37A0D700A836919B30D8D080 /* GubicBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B9B9C7623E5312951F7AA3 /* GubicBridgeTests.swift */; };
 		P90200000000000000000007 /* CameraEffectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = P90100000000000000000007 /* CameraEffectTests.swift */; };
 		E0D95AA46131E2250F52B55D /* NodusKnowledgeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC3695AE2813EB68FE1AE272 /* NodusKnowledgeModels.swift */; };
@@ -1532,6 +1535,8 @@
 		96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderSigningView.swift; path = Features/Developer/BuilderSigningView.swift; sourceTree = "<group>"; };
 		FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderStudio.swift; path = Features/Developer/BuilderStudio.swift; sourceTree = "<group>"; };
 		BFCAC676DB20AA107EB21D8E /* StudioPackage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioPackage.swift; path = Features/Developer/StudioPackage.swift; sourceTree = "<group>"; };
+		160EF3BA3F6080290826E992 /* StudioGitHubView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioGitHubView.swift; path = Features/Developer/StudioGitHubView.swift; sourceTree = "<group>"; };
+		8557553659839C17AB26C8AB /* StudioGitHub.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioGitHub.swift; path = Features/Developer/StudioGitHub.swift; sourceTree = "<group>"; };
 		72DACE759AB59EF41E946351 /* StudioDistribution.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioDistribution.swift; path = Features/Developer/StudioDistribution.swift; sourceTree = "<group>"; };
 		D5AE012AAF5E6B9726454278 /* StudioDistributionView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioDistributionView.swift; path = Features/Developer/StudioDistributionView.swift; sourceTree = "<group>"; };
 		E5272A919CFC69543B36206E /* BuilderWorkspaceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderWorkspaceView.swift; path = Features/Developer/BuilderWorkspaceView.swift; sourceTree = "<group>"; };
@@ -1637,6 +1642,7 @@
 		HA1100000000000000000002 /* HandlesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HandlesView.swift; path = Features/ProductHub/Handles/HandlesView.swift; sourceTree = "<group>"; };
 		HA1100000000000000000003 /* HandlesModelsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HandlesModelsTests.swift; path = HandlesModelsTests.swift; sourceTree = "<group>"; };
 		245034900213DF8A734DB00A /* BuilderSigningTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuilderSigningTests.swift; sourceTree = "<group>"; };
+		8541150B262EACCB8477FDEB /* StudioGitHubTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StudioGitHubTests.swift; sourceTree = "<group>"; };
 		15B9B9C7623E5312951F7AA3 /* GubicBridgeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GubicBridgeTests.swift; sourceTree = "<group>"; };
 		P90100000000000000000007 /* CameraEffectTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CameraEffectTests.swift; sourceTree = "<group>"; };
 		DC4EF43E9E96C1202C4F7E36 /* Debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
@@ -2301,6 +2307,7 @@
 				D98B000000000000000000A4 /* ProductHubLayoutTests.swift */,
 				HA1100000000000000000003 /* HandlesModelsTests.swift */,
 				245034900213DF8A734DB00A /* BuilderSigningTests.swift */,
+				8541150B262EACCB8477FDEB /* StudioGitHubTests.swift */,
 				15B9B9C7623E5312951F7AA3 /* GubicBridgeTests.swift */,
 				P90100000000000000000007 /* CameraEffectTests.swift */,
 				04756B524E52AA56A61D2E0D /* LocalizationCatalogTests.swift */,
@@ -3152,6 +3159,8 @@
 				96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */,
 				FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */,
 				BFCAC676DB20AA107EB21D8E /* StudioPackage.swift */,
+				160EF3BA3F6080290826E992 /* StudioGitHubView.swift */,
+				8557553659839C17AB26C8AB /* StudioGitHub.swift */,
 				72DACE759AB59EF41E946351 /* StudioDistribution.swift */,
 				D5AE012AAF5E6B9726454278 /* StudioDistributionView.swift */,
 				E5272A919CFC69543B36206E /* BuilderWorkspaceView.swift */,
@@ -3698,6 +3707,7 @@
 				D98B000000000000000000B4 /* ProductHubLayoutTests.swift in Sources */,
 				HA1200000000000000000003 /* HandlesModelsTests.swift in Sources */,
 				8C9610E92B272ABB27C3E4E9 /* BuilderSigningTests.swift in Sources */,
+				988628A690EC0E4C7DD63110 /* StudioGitHubTests.swift in Sources */,
 				37A0D700A836919B30D8D080 /* GubicBridgeTests.swift in Sources */,
 				P90200000000000000000007 /* CameraEffectTests.swift in Sources */,
 				5900B968FE1D07B3EE4DAEA0 /* LocalizationCatalogTests.swift in Sources */,
@@ -4306,6 +4316,8 @@
 				3240B6B84CEF3F74E09A3FAA /* BuilderSigningView.swift in Sources */,
 				86D866944CABF7E6FDA5415E /* BuilderStudio.swift in Sources */,
 				72AC538DEAA295D32C5927B2 /* StudioPackage.swift in Sources */,
+				A05AEA2CED672F427A3CDFFE /* StudioGitHubView.swift in Sources */,
+				F29FD423A87DD028BF9327E0 /* StudioGitHub.swift in Sources */,
 				C898C3F656D3F49525E95AAF /* StudioDistribution.swift in Sources */,
 				A9F3AA3BF13DC7307D33A3BF /* StudioDistributionView.swift in Sources */,
 				225BF65607E259AE0C1122A6 /* BuilderWorkspaceView.swift in Sources */,

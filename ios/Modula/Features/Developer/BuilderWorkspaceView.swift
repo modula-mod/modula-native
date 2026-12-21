@@ -45,7 +45,8 @@ struct StudioBrowserButton: View {
             return
         } catch {
             failed = true
-            message = (error as? StudioFailure)?.errorDescription ?? (error as? APIError)?.userFacingMessage ??
+            message = (error as? StudioGitHub.Failure)?.errorDescription ??
+                (error as? StudioFailure)?.errorDescription ?? (error as? APIError)?.userFacingMessage ??
                 "Couldn’t confirm the request. Refresh before trying again."
         }
     }
@@ -160,6 +161,12 @@ struct BuilderWorkspaceView: View {
                         }
                     }
                 }
+            }
+            Section("Source control") {
+                NavigationLink { StudioGitHubView(session: session) } label: {
+                    Label("GitHub repositories", systemImage: "point.3.connected.trianglepath.dotted")
+                }
+                .accessibilityIdentifier("studio.github")
             }
             Section("Test and distribute") {
                 link(.packages) { StudioPackagesView(session: session) }
@@ -316,7 +323,8 @@ struct StudioGuideView: View {
                 NavigationLink("Check a package") { StudioPackagesView(session: session) }
             }
             Section("3 · Connect the repository") {
-                Text("Open your product. Connect GitHub, commit the source proof on the chosen branch and ask another operator to verify it. Request activation and a publisher grant.")
+                Text("In GitHub repositories, sign in or find a public project. Choose a repository and read modula.product.json to prepare a private draft.")
+                Text("In Product setup, connect the repository and commit the source proof. Check the committed proof, then ask another operator to verify it. Request activation and a publisher grant.")
             }
             Section("4 · Review and sign") {
                 Text("For a supported public product, attach the package and provenance to a published GitHub release. Select Start review, validate and share the job ID with an eligible approver. Check the exact digest and permissions before requesting online signing.")

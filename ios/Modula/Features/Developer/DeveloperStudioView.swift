@@ -43,6 +43,17 @@ struct DeveloperStudioView: View {
             } else {
                 if let studioSession, studioSession.binding.accountID == builderAccount {
                     BuilderSigningSection(session: studioSession)
+                } else if builderAccount == nil && !app.auth.accountChangeInFlight {
+                    Section("Publishing") {
+                        Button { app.navigation.open(.auth(.login)) } label: {
+                            Label("Sign in to Modula", systemImage: "person.crop.circle")
+                        }
+                        .accessibilityIdentifier("developer.signIn")
+                        Text("Sign in to connect GitHub, join the Builder Programme and manage releases.")
+                            .foregroundStyle(.secondary)
+                    }
+                } else if builderAccount != nil {
+                    Button("Reconnect Developer Studio") { Task { await bindStudioSession() } }
                 }
                 gallery
                 creator

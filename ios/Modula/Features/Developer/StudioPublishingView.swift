@@ -154,9 +154,11 @@ struct StudioProgrammeView: View {
 struct StudioCreateProductView: View {
     let session: BuilderSession
     var initial: StudioPackage?
+    var initialSource: StudioGitHub.Repository?
     @State private var action = StudioAction()
     @State private var picking = false
     @State private var choices: [StudioPackage] = []
+    @State private var importedSource: StudioGitHub.Repository?
     @State private var item: StudioPackage?
     @State private var name = ""
     @State private var productID = ""
@@ -172,11 +174,26 @@ struct StudioCreateProductView: View {
             if let created {
                 Section("Draft saved") {
                     NavigationLink("Connect GitHub") {
-                        StudioSourceView(session: session, product: created, initialRepository: item?.repository ?? "")
+                        StudioSourceView(session: session, product: created, initialRepository: item?.repository ?? "",
+                                         initialSource: importedSource ?? (item == initial ? initialSource : nil))
                     }
                 }
             } else {
-                Section("From a file") {
+                Section {
+                    NavigationLink {
+                        StudioGitHubView(session: session, onImport: { entries, repo in
+                            choices = entries
+                            importedSource = repo
+                            fill(entries.first)
+                        })
+                    } label: {
+                        Label("Import from GitHub", systemImage: "arrow.down.doc")
+                    }
+                    .accessibilityIdentifier("studio.github.import")
+                } footer: {
+                    Text("Choose a repository to read its modula.product.json. Review the details before saving a private draft.")
+                }
+                Section("Product details") {
                     Button("Choose manifest or package") { picking = true }
                     ForEach(choices) { entry in
                         Button { fill(entry) } label: {
@@ -230,6 +247,7 @@ struct StudioCreateProductView: View {
                 await action.run {
                     fill(nil)
                     choices = []
+                    importedSource = nil
                     choices = try await StudioPackage.read(url)
                     fill(choices.first)
                 }
@@ -277,6 +295,10 @@ struct StudioSourceView: View {
     let session: BuilderSession
     let product: BuilderProduct
     var initialRepository = ""
+    var initialSource: StudioGitHub.Repository?
+    @State private var chosen: StudioGitHub.Repository?
+    @State private var proofCommits: [String: String] = [:]
+    @State private var initialized = false
     @State private var action = StudioAction()
     @State private var sources: [JSONValue] = []
     @State private var repository = ""
@@ -306,13 +328,29 @@ struct StudioSourceView: View {
                 }
                 Section("GitHub source") {
                     ForEach(sources.indices, id: \.self) { index in sourceRow(sources[index]) }
-                    StudioField("owner/repository", $repository)
-                    StudioField("Default branch", $branch)
+                    NavigationLink {
+                        StudioGitHubView(session: session, onSelect: { repo in
+                            chosen = repo
+                            repository = repo.fullName
+                            branch = repo.branch
+                        })
+                    } label: {
+                        Label("Choose from GitHub", systemImage: "list.bullet")
+                    }
+                    .accessibilityIdentifier("studio.github.select")
+                    if let chosen {
+                        StudioValue("GitHub repository #\(chosen.id)", chosen.fullName + " · " + chosen.branch)
+                        Button("Enter a different source") { self.chosen = nil; repository = ""; branch = "main" }
+                    } else {
+                        StudioField("owner/repository", $repository)
+                        StudioField("Default branch", $branch)
+                    }
                     Button("Connect repository") {
-                        guard let repo = try? StudioInput.repository(repository) else { return }
-                        perform("/sources", ["provider": .string("github"), "repository": .string(repo),
-                                             "defaultBranch": .string(branch)])
-                    }.disabled((try? StudioInput.repository(repository)) == nil || branch.isEmpty)
+                        guard let fields = try? StudioGitHub.sourceFields(repository: repository, branch: branch, selected: chosen)
+                        else { return }
+                        perform("/sources", fields)
+                    }
+                    .disabled((try? StudioGitHub.sourceFields(repository: repository, branch: branch, selected: chosen)) == nil)
                 }
                 Section("Request review") {
                     Picker("Action", selection: $operation) {
@@ -331,8 +369,13 @@ struct StudioSourceView: View {
             Button("Refresh source status") { Task { await action.run { try await reload() } } }
         }
         .task {
-            repository = initialRepository
-            operation = product.state == "ACTIVE" ? "SUSPEND" : "ACTIVATE"
+            if !initialized {
+                initialized = true
+                repository = initialRepository
+                chosen = initialSource
+                branch = initialSource?.branch ?? "main"
+                operation = product.state == "ACTIVE" ? "SUSPEND" : "ACTIVATE"
+            }
             await action.run { try await reload() }
         }
         .confirmationDialog("\(operation.capitalized) \(product.id)?", isPresented: $confirm, titleVisibility: .visible) {
@@ -365,6 +408,20 @@ struct StudioSourceView: View {
                                           "challenge": .string(challenge)]).studioDescription
             StudioValue("Commit .well-known/modula-signing-source.json", proof)
             ShareLink(item: proof) { Label("Share control proof", systemImage: "square.and.arrow.up") }
+            if let sha = proofCommits[id] { StudioValue("Proof matches this commit. Operator review required.", sha) }
+            Button("Check committed proof on GitHub") {
+                Task {
+                    await action.run {
+                        proofCommits[id] = nil
+                        let github = StudioGitHub()
+                        let link = try await session.client.studioGitHubCredential(session.binding, clientID: github.clientID)
+                        let sha = try await github.checkProof(row, productID: product.id, credential: link)
+                        try await reload()
+                        guard sources.contains(row) else { throw StudioFailure.changed }
+                        proofCommits[id] = sha
+                    }
+                }
+            }
         }
     }
 
@@ -374,7 +431,7 @@ struct StudioSourceView: View {
                 guard ready, try await session.products().contains(where: { $0.id == product.id && $0.publisher == product.publisher })
                 else { throw StudioFailure.changed }
                 _ = try await session.studioWrite(path + suffix, method: method, fields)
-                reason = ""; recipient = ""; repository = ""
+                reason = ""; recipient = ""; repository = ""; chosen = nil; branch = "main"
                 try await reload()
             }
         }
@@ -388,6 +445,7 @@ struct StudioSourceView: View {
               item.studioText("state") == product.state else { throw StudioFailure.changed }
         name = item.studioText("displayName")
         description = item.studioText("description")
+        proofCommits = [:]
         sources = result.studioRows("sources").filter { $0.studioText("product_id") == product.id }
         ready = true
     }

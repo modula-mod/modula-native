@@ -2,6 +2,23 @@
 
 From **Product Hub**, open the menu and choose **Developer Studio → Sign and publish**. If you are editing a local project, return to the project list first. Check the handle at the top. Your local draft stays on your phone until you explicitly send product details.
 
+## Connect GitHub on iPhone
+
+1. If **Sign in to Modula** appears, use your Modula account first. Return to **Developer Studio → Sign and publish → GitHub repositories**.
+2. To try a public project, type its GitHub owner under **Browse public projects** and tap **Show public repositories**. You can also paste a public repository address and choose **Look up repository**. Neither action asks for GitHub credentials.
+3. For selected private projects, tap **Sign in to GitHub** and then **Copy code and open GitHub**. Enter only the code you just requested at `github.com/login/device`. Check the GitHub account and app before approving. Return to Modula. If a repository is missing, check the app installation and selected repositories with its owner, then refresh.
+4. Choose a repository. Check the owner, visibility and default branch. Tap **Read modula.product.json** to preview a root manifest. Choose the product and review the private draft before saving it. For an existing product, use **Product setup → Choose from GitHub → Use this repository**.
+5. Commit the proof shown by Modula on the selected branch. **Check committed proof on GitHub** compares the file at a specific commit. An operator must still verify the source. GreenField needs its own repository access. This phone connection never gives the server your GitHub token.
+
+The app reopens a valid GitHub session on the same iPhone and Modula account. Access is stored in the device Keychain while signed in and expires within eight hours. Sign in again after expiry. **Disconnect** removes local access. Revoke the app in GitHub settings to end its authorization there. Switching Modula accounts does not transfer access.
+
+### One-time setup for the app maintainer
+
+1. [Register a GitHub App](https://github.com/settings/apps/new). Enable [device flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app#using-the-device-flow-to-generate-a-user-access-token) and expiring user access tokens. This reader needs no webhook. Request read-only Metadata and [Contents](https://docs.github.com/en/rest/repos/contents#get-repository-content) permissions.
+2. Install the app for the intended user or organisation. Select only repositories that should be visible. The user must also have access.
+3. Set `MODULA_GITHUB_CLIENT_ID` to the public Client ID in `ios/Configuration/Debug.local.xcconfig` and `ios/Configuration/Release.local.xcconfig`, or supply the equivalent Xcode build settings. Optionally set `MODULA_GITHUB_APP_SLUG` to the name after `github.com/apps/` for the install link. Rebuild the app. Never put a client secret, private key or personal token in these files.
+4. Test approval, cancellation, disconnected public lookup, expiry and switching Modula accounts. Verify a repository outside the installation stays unavailable when private. If the Client ID is empty, the sign-in action is unavailable. Public lookup and manual entry still work.
+
 ## Try a package without publishing
 
 1. Save a generator-built MPS 1.1 React Native archive to Files. Open **Packages → Choose package**. Select the original `.modula` or `.tgz` file, up to 50 MiB.
@@ -53,4 +70,4 @@ pgrep -x xcodebuild
 ios/scripts/build-for-testing.sh
 ```
 
-In Xcode, run `ModulaTests/BuilderSigningTests` and exercise these flows on a staging account. Check the light and dark themes, large text, file selection, changing accounts during review, and refusal after a grant is suspended. Use a second account to verify an installed release. Opening the signing website must use the official origin without bearer tokens or file contents in the URL. No database migration is needed for this app change.
+In Xcode, run `ModulaTests/BuilderSigningTests` and `ModulaTests/StudioGitHubTests`. Exercise these flows on a staging account. Check the light and dark themes, large text, file selection, changing accounts during review, and refusal after a grant is suspended. Use a second account to verify an installed release. Opening the signing website must use the official origin without bearer tokens or file contents in the URL. No database migration is needed for this app change.
