@@ -7,17 +7,10 @@ struct DiscoverScreen: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
-    /// Only flips at the threshold, so scrolling doesn't storm state every frame.
-    @State private var collapsed = false
-    /// Expanded header height, reserved in both states so collapsing never changes the
-    /// scroll view's top inset (which used to shift the offset back across the threshold
-    /// and flip collapsed on/off forever, hanging the main thread).
-    @State private var expandedHeaderHeight: CGFloat = 0
     /// Round 52: people you marked "Not interested" (on this iPhone).
     @AppStorage(DiscoverHiddenPeople.storageKey) private var hiddenPeopleRaw = ""
     /// P10 — "Your Algorithm" sheet.
     @State private var showingAlgorithm = false
-    @Namespace private var glassNS
 
     private var section: DiscoverRoute {
         if case .discover(let route) = app.navigation.root(for: .discover) {
@@ -40,26 +33,49 @@ struct DiscoverScreen: View {
             }
         }
         .modulaCanvas()
-        .modulaSoftScrollEdge()
         .navigationTitle("Discover")
+        // Compact inline header matching Activity and Chats: frees ~120 pt of
+        // viewport height above the first card and keeps Search + Options in
+        // the shared Liquid Glass toolbar group.
         .navigationBarTitleDisplayMode(.inline)
-        // One title: the large "Discover" lives in the page; the small bar title only fades in
-        // once the large title has scrolled away (same as Profile).
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text("Discover")
-                    .font(.headline.weight(.semibold))
-                    .opacity(collapsed ? 1 : 0)
-                    .offset(y: collapsed || reduceMotion ? 0 : 6)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: collapsed)
-                    .accessibilityHidden(!collapsed)
+            ToolbarItem(placement: .topBarTrailing) {
+                ModulaHeaderActionGroup {
+                    Button {
+                        ModulaHeroMorph.arm(
+                            ModulaHeroMorph.sourceID(scope: "discover.\(section.rawValue)", kind: "search", key: "entry"),
+                            for: .search(.root(nil))
+                        )
+                        app.navigation.open(.search(.root(nil)))
+                        HapticEngine.shared.play(.navigation)
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .accessibilityLabel("Search people, posts, topics, modules")
+                    .accessibilityIdentifier("discover.search-entry")
+                    .accessibilityHint("Opens Search")
+
+                    Menu {
+                        if section.hasFilters {
+                            Button("Customise", systemImage: "slider.horizontal.3") {
+                                PresentationCoordinator.present(.discoverFilter, in: app.navigation)
+                                HapticEngine.shared.play(.contextOpen)
+                            }
+                            .accessibilityIdentifier("discover.customise")
+                        }
+                        Button("Refresh", systemImage: "arrow.clockwise") {
+                            Task {
+                                await app.discover.refresh(section)
+                                HapticEngine.shared.play(.confirmation)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "line.3.horizontal.decrease")
+                    }
+                    .accessibilityLabel("Options")
+                    .accessibilityIdentifier("discover.options")
+                }
             }
-        }
-        // Overlay (not safeAreaInset): the scroll views reserve the expanded header's height
-        // as fixed top padding, so collapsing never changes their insets, and the collapsed
-        // bar sits flush on top of the content instead of a tall, see-through inset.
-        .overlay(alignment: .top) {
-            header
         }
         .overlay(alignment: .bottom) {
             if let message = app.discover.actionError {
@@ -85,84 +101,11 @@ struct DiscoverScreen: View {
         .accessibilityValue(RouteSerializer.serialize(.discover(section)))
     }
 
-    private var searchEntry: some View {
-        DiscoverSearchEntry(
-            compact: collapsed,
-            action: {
-                app.navigation.open(.search(.root(nil)))
-                HapticEngine.shared.play(.navigation)
-            },
-            onCustomise: section.hasFilters ? {
-                PresentationCoordinator.present(.discoverFilter, in: app.navigation)
-                HapticEngine.shared.play(.contextOpen)
-            } : nil,
-            onRefresh: {
-                Task {
-                    await app.discover.refresh(section)
-                    HapticEngine.shared.play(.confirmation)
-                }
-            }
-        )
-    }
-
     private var chips: some View {
-        DiscoverScopePicker(selection: section, compact: collapsed) { destination in
+        DiscoverScopePicker(selection: section) { destination in
             app.discover.markVisited(destination)
             app.navigation.replaceContext(with: .discover(destination))
         }
-    }
-
-    /// Expanded: search row + chip row. Collapsed: one slim bar (chips + search icon + menu).
-    private var header: some View {
-        ModulaGlassGroup(spacing: 8) {
-            Group {
-                if collapsed {
-                    // One compact row: chips take the remaining width, search + filter hug the trailing edge.
-                    HStack(spacing: 8) {
-                        chips
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .layoutPriority(0)
-                        searchEntry
-                            .modulaGlassID("discover.search", in: glassNS)
-                            .fixedSize()
-                            .layoutPriority(1)
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Discover")
-                                .font(.largeTitle.bold())
-                                .accessibilityAddTraits(.isHeader)
-                            Text("People, posts, modules and topics.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        searchEntry.modulaGlassID("discover.search", in: glassNS)
-                        chips
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.top, 4)
-        .padding(.bottom, 10)
-        .background {
-            // Shared progressive blur (as on Profile): content shows through, strongest at the
-            // top and fading out below the bar. Only once the title has scrolled away; at rest
-            // nothing sits behind the header.
-            // Canonical contract: held solid through the status bar, nav bar and the
-            // collapsed bar (measured), reaching up behind the nav bar, then the one fade.
-            ModulaEdgeBlurBarBackdrop(edge: .top)
-            .opacity(collapsed ? 1 : 0)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: collapsed)
-            .allowsHitTesting(false)
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { height in
-            // Only the expanded layout defines the reserved height; ignore collapsed/animating sizes.
-            if !collapsed, height > expandedHeaderHeight { expandedHeaderHeight = height }
-        }
-        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 0.86), value: collapsed)
     }
 
     @ViewBuilder
@@ -172,9 +115,7 @@ struct DiscoverScreen: View {
                 content(for: scope)
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            // The header is an overlay: reserve its expanded height once (fixed, so the
-            // collapse threshold can't feed back into the inset).
-            .padding(.top, 8 + expandedHeaderHeight)
+            .padding(.top, 8)
             // The shell's own number, not a copy of it: 140 was right for
             // one chrome configuration and wrong whenever the Tools row
             // or tab bar changed height. Floored at the Settings clearance
@@ -184,15 +125,13 @@ struct DiscoverScreen: View {
             .padding(.bottom, max(shellChromeMetrics.contentBottomInset, SettingsInsets.bottom))
             .modulaScrollsToTopOnReselect(.discover)
         }
-        .onScrollGeometryChange(for: Bool.self) { [collapsed] geo in
-            DiscoverHeaderCollapse.isCollapsed(offset: geo.contentOffset.y + geo.contentInsets.top, current: collapsed)
-        } action: { _, isCollapsed in
-            guard scope == section, isCollapsed != collapsed else { return }
-            collapsed = isCollapsed
+        // Canonical progressive blur behind the pinned Liquid Glass scope strip
+        // (same contract as Activity d73af7b6 and In-Mail 4e8fb20d): hides iOS 26's
+        // system soft top edge so scrolled content dissolves cleanly under the pills.
+        .modulaCustomScrollEdge(.top)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            chips.background { ModulaEdgeBlurBarBackdrop(edge: .top) }
         }
-        .modulaSoftScrollEdge()
-        // Our own progressive blur sits behind the header; the system top edge effect would stack on it.
-        .modifier(DiscoverTopEdgeEffectHidden())
         .modulaFreezesScrollDuringReactions()
         .environment(\.modulaHeroScope, "discover.\(scope.rawValue)")
         .modulaShellPullActions(liftsAboveContent: false) {
@@ -547,11 +486,15 @@ struct DiscoverScreen: View {
     }
 
     private var featuredProducts: [CatalogueProduct] {
+        let liveCatalogue = app.catalogue.products.filter { !$0.isDiscoverPlaceholder }
         let featured = app.discover.trending.dashboard?.featuredModules ?? []
-        let resolved = featured.compactMap { GreenfieldDiscoverRepository.resolve($0, in: app.catalogue.products) }
+        let resolved = featured
+            .compactMap { GreenfieldDiscoverRepository.resolve($0, in: liveCatalogue) }
+            .filter { !$0.isDiscoverPlaceholder }
         if !resolved.isEmpty { return resolved }
-        if !app.discover.modules.featured.isEmpty { return app.discover.modules.featured }
-        return Array(app.catalogue.products.prefix(3))
+        let liveFeatured = app.discover.modules.featured.filter { !$0.isDiscoverPlaceholder }
+        if !liveFeatured.isEmpty { return liveFeatured }
+        return Array(liveCatalogue.prefix(3))
     }
 
     private func hidePerson(_ person: DiscoverPerson) {
@@ -641,13 +584,5 @@ enum DiscoverHeaderCollapse {
     }
 }
 
-private struct DiscoverTopEdgeEffectHidden: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.scrollEdgeEffectHidden(true, for: .top)
-        } else {
-            content
-        }
-    }
-}
+
 

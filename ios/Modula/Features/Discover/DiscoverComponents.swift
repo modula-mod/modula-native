@@ -279,45 +279,70 @@ struct DiscoverPersonCard: View {
 
     var body: some View {
         let accent = app.appearance.liveAccent
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             Button {
                 ModulaHeroMorph.arm(ModulaHeroMorph.sourceID(scope: heroScope, kind: "person-card", key: person.routeID), for: .profile(person.routeID, .overview))
                 onOpen()
             } label: {
                 VStack(spacing: 8) {
-                    ModulaAvatar(initials: person.initials, url: person.avatarURL, size: 56)
-                        .padding(3)
-                        .background(
-                            Circle().stroke(
-                                AngularGradient(colors: [accent, accent.modulaAdjusted(hue: 0.08), accent.opacity(0.3), accent], center: .center),
-                                lineWidth: 2
-                            )
+                    ModulaAvatar(initials: person.initials, url: person.avatarURL, size: 60)
+                        .overlay(
+                            Circle()
+                                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
                         )
-                        .shadow(color: accent.opacity(0.35), radius: 8, y: 2)
-                    Text(person.displayName)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(2)
-                    Text("@\(person.handle)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                    VStack(spacing: 2) {
+                        Text(person.displayName)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text("@\(person.handle)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
-                .frame(width: 118)
+                .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(ModulaPressStyle(scale: 0.95))
+            .buttonStyle(ModulaPressStyle(scale: 0.96))
+
             Button(action: onFollow) {
-                DiscoverFollowLabel(person: person, busy: followBusy)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                HStack(spacing: 4) {
+                    if followBusy {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: person.isFollowing ? "checkmark" : "plus")
+                            .font(.caption2.weight(.bold))
+                    }
+                    Text(person.followState.title)
+                        .font(.footnote.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(person.isFollowing ? Color.secondary : Color.primary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 34)
+                .modulaGlass(
+                    in: Capsule(),
+                    interactive: true,
+                    tint: person.isFollowing ? nil : accent,
+                    neverClear: true
+                )
+                .frame(minHeight: 40)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.modulaPress)
-            .modulaFollowCTA(isFollowing: person.isFollowing)
+            .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
             .disabled(followBusy)
             .accessibilityLabel(person.followState.title)
         }
-        .padding(12)
-        .frame(width: 142)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+        .padding(.horizontal, 12)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+        .frame(width: 148)
+        .modulaGlass(
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous),
+            interactive: false,
+            neverClear: true
+        )
         .modulaHeroSource("person-card", key: person.routeID)
         .modulaPersonContextMenu(name: person.displayName, handle: person.handle, isFollowing: person.isFollowing, onOpen: onOpen, onFollow: onFollow)
         .modulaCarouselReveal()
@@ -373,7 +398,7 @@ struct DiscoverPeopleShelf: View {
                     .accessibilityIdentifier("discover.people.see-all")
             }
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     ForEach(people) { person in
                         DiscoverPersonCard(
                             person: person,
@@ -391,6 +416,7 @@ struct DiscoverPeopleShelf: View {
             // the unused topic shelf are not claimed.
             .scrollTargetBehavior(.viewAligned)
             .modulaEdgeToEdgeRail()
+            .scrollClipDisabled()
         }
         .accessibilityElement(children: .contain)
     }

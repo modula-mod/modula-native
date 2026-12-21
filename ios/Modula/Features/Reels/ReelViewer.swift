@@ -1341,11 +1341,11 @@ struct DiscoverReelsShelf: View {
     @Environment(\.modulaHeroScope) private var heroScope
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("Reels")
-                .font(.headline)
+                .font(.title3.bold())
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: ModulaSpacing.sm) {
+                LazyHStack(spacing: 12) {
                     ForEach(reels) { reel in
                         Button {
                             ModulaHeroMorph.arm(ModulaHeroMorph.sourceID(scope: heroScope, kind: "reel", key: reel.id), for: .reels(.reel(reel.id)))
@@ -1353,37 +1353,49 @@ struct DiscoverReelsShelf: View {
                         } label: {
                             ZStack(alignment: .bottomLeading) {
                                 ModulaMediaPlaceholder(hex: reel.posterColor)
-                                    .frame(width: 132, height: 196)
-                                    .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+                                    .frame(width: 140, height: 210)
                                 if let url = reel.media?.posterURL {
                                     ModulaRemoteImage(url: url, cacheKey: "reel-poster:\(reel.id)", maximumPixelSize: 480) { phase in
                                         if case .success(let image) = phase {
                                             Image(uiImage: image).resizable().scaledToFill()
                                         }
                                     }
-                                    .frame(width: 132, height: 196).clipped()
+                                    .frame(width: 140, height: 210)
+                                    .clipped()
                                 }
-                                LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
-                                    .frame(width: 132, height: 196)
-                                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                                    Image(systemName: "play.fill")
-                                        .font(.title3)
-                                        .frame(width: 38, height: 38)
-                                        .modulaGlass(in: Circle(), interactive: false, tint: .black.opacity(0.15))
-                                        .padding(.bottom, ModulaSpacing.xs)
+                                // Bottom-only scrim keeps the upper thumbnail crisp and bright.
+                                LinearGradient(
+                                    colors: [.clear, .black.opacity(0.24), .black.opacity(0.78)],
+                                    startPoint: .center,
+                                    endPoint: .bottom
+                                )
+                                .frame(width: 140, height: 210)
+                                VStack(alignment: .leading, spacing: 2) {
                                     Text(reel.creator.displayName)
                                         .font(.caption.weight(.semibold))
-                                    if let caption = reel.caption {
-                                        Text(ModulaRichText.attributed(caption, revealSpoilers: false)).font(.caption2).lineLimit(2)
+                                        .lineLimit(1)
+                                    if let caption = reel.caption, !caption.isEmpty {
+                                        Text(ModulaRichText.attributed(caption, revealSpoilers: false))
+                                            .font(.caption2)
+                                            .foregroundStyle(.white.opacity(0.86))
+                                            .lineLimit(2)
                                     }
                                 }
                                 .foregroundStyle(.white)
                                 .padding(10)
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+                            .overlay(alignment: .topTrailing) {
+                                Image(systemName: "play.fill")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 28, height: 28)
+                                    .modulaGlass(in: Circle(), interactive: false, tint: .black.opacity(0.22))
+                                    .padding(10)
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
-                                    .stroke(LinearGradient(colors: [.white.opacity(0.3), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
                             )
                             .modulaHeroSource("reel", key: reel.id)
                         }
@@ -1392,8 +1404,10 @@ struct DiscoverReelsShelf: View {
                         .accessibilityLabel("Reel by \(reel.creator.displayName)")
                     }
                 }
+                .scrollTargetLayout()
             }
-            .modulaHorizontalRail()
+            .scrollTargetBehavior(.viewAligned)
+            .modulaEdgeToEdgeRail()
         }
         .accessibilityIdentifier("discover.reels.shelf")
     }

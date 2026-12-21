@@ -21,11 +21,15 @@ struct DiscoverDashboardView: View {
         Array(dashboard.people.sorted { $0.usefulness > $1.usefulness }.prefix(10))
     }
 
+    private var liveFeaturedProducts: [CatalogueProduct] {
+        featuredProducts.filter { !$0.isDiscoverPlaceholder }
+    }
+
     private var heroItems: [DiscoverHeroItem] {
         var items: [DiscoverHeroItem] = []
         for t in dashboard.topics.prefix(4) { items.append(.topic(t)) }
         for p in previewPosts.prefix(3) where p.media?.url != nil { items.append(.post(p)) }
-        for m in featuredProducts.prefix(2) { items.append(.module(m)) }
+        for m in liveFeaturedProducts.prefix(2) { items.append(.module(m)) }
         return Array(items.prefix(6))
     }
 
@@ -51,22 +55,13 @@ struct DiscoverDashboardView: View {
         // Round 27 speed: the people sort and the mosaic de-dupe ran twice per render; build once.
         let people = shelfPeople
         let tiles = mosaicTiles
-        let jumpSections = DiscoverDashboardSection.available(
-            topics: !dashboard.topics.isEmpty,
-            people: !people.isEmpty,
-            reels: !dashboard.reels.isEmpty && onReel != nil,
-            mosaic: tiles.count >= 3,
-            modules: !featuredProducts.isEmpty,
-            posts: !previewPosts.isEmpty
-        )
-        ScrollViewReader { proxy in
-        LazyVStack(alignment: .leading, spacing: 28) {
-            DiscoverHeroCarousel(items: [.welcome] + heroItems, onTopic: onTopic, onPost: onPost, onModule: onModule, onExplore: onSeeModules)
-                .modulaPageEntrance()
-            // No Feeds card here any more: feeds live on Home's segments,
-            // not routed through Discover.
-            // Round 27: jump straight to a shelf.
-            DiscoverJumpBar(sections: jumpSections, proxy: proxy)
+        let hero = heroItems
+        let modules = liveFeaturedProducts
+        LazyVStack(alignment: .leading, spacing: 24) {
+            if !hero.isEmpty {
+                DiscoverHeroCarousel(items: hero, onTopic: onTopic, onPost: onPost, onModule: onModule, onExplore: onSeeModules)
+                    .modulaPageEntrance()
+            }
             if !dashboard.topics.isEmpty {
                 DiscoverTopicRail(topics: Array(dashboard.topics.prefix(8)), onOpen: onTopic)
                     .id(DiscoverDashboardSection.topics.scrollID)
@@ -89,8 +84,8 @@ struct DiscoverDashboardView: View {
                 )
                 .id(DiscoverDashboardSection.mosaic.scrollID)
             }
-            if !featuredProducts.isEmpty {
-                DiscoverFeaturedModulesRail(products: Array(featuredProducts.prefix(8)), installedIDs: installedIDs, onSeeAll: onSeeModules, onOpen: onModule)
+            if !modules.isEmpty {
+                DiscoverFeaturedModulesRail(products: Array(modules.prefix(8)), installedIDs: installedIDs, onSeeAll: onSeeModules, onOpen: onModule)
                     .id(DiscoverDashboardSection.modules.scrollID)
             }
             if !previewPosts.isEmpty {
@@ -113,16 +108,13 @@ struct DiscoverDashboardView: View {
                 }
             }
         }
-        }
     }
 }
 
 enum DiscoverHeroItem: Identifiable, Hashable {
-    case welcome
     case topic(DiscoverTopic), post(DiscoverPost), module(CatalogueProduct)
     var id: String {
         switch self {
-        case .welcome: "welcome"
         case .topic(let t): "topic.\(t.id)"
         case .post(let p): "post.\(p.id)"
         case .module(let m): "module.\(m.id)"
@@ -148,14 +140,15 @@ struct DiscoverHeroCarousel: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: 220)
+            .frame(height: 210)
             .overlay(alignment: .bottomTrailing) {
-                // Find 532: only the page digit moves; the total is still.
-                HStack(spacing: 3) {
-                    Text("\(page + 1)")
-                        .contentTransition(.numericText(value: Double(page + 1)))
-                    Text("/ \(items.count)")
-                }
+                if items.count > 1 {
+                    // Find 532: only the page digit moves; the total is still.
+                    HStack(spacing: 3) {
+                        Text("\(page + 1)")
+                            .contentTransition(.numericText(value: Double(page + 1)))
+                        Text("/ \(items.count)")
+                    }
                     .animation(reduceMotion ? nil : .snappy, value: page)
                     .font(.caption2.weight(.bold).monospacedDigit())
                     .foregroundStyle(.white)
@@ -164,25 +157,26 @@ struct DiscoverHeroCarousel: View {
                     .modulaGlass(in: Capsule(), interactive: false)
                     .padding(14)
                     .accessibilityHidden(true)
-            }
-            HStack(spacing: 6) {
-                ForEach(items.indices, id: \.self) { i in
-                    Capsule()
-                        .fill(i == page ? app.appearance.liveAccent : Color.primary.opacity(0.18))
-                        .frame(width: i == page ? 18 : 6, height: 6)
-                        .animation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy, value: page)
                 }
             }
-            .frame(maxWidth: .infinity)
-            .accessibilityHidden(true)
+            if items.count > 1 {
+                HStack(spacing: 6) {
+                    ForEach(items.indices, id: \.self) { i in
+                        Capsule()
+                            .fill(i == page ? app.appearance.liveAccent : Color.primary.opacity(0.18))
+                            .frame(width: i == page ? 18 : 6, height: 6)
+                            .animation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy, value: page)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .accessibilityHidden(true)
+            }
         }
     }
 
     private func heroCard(_ item: DiscoverHeroItem) -> some View {
-        let accent = app.appearance.liveAccent
-        return Button {
+        Button {
             switch item {
-            case .welcome: onExplore()
             case .topic(let t): onTopic(t)
             case .post(let p): onPost(p)
             case .module(let m): onModule(m)
@@ -191,35 +185,28 @@ struct DiscoverHeroCarousel: View {
         } label: {
             ZStack(alignment: .bottomLeading) {
                 heroBackdrop(item)
-                LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.28), .black.opacity(0.76)],
+                    startPoint: .init(x: 0.5, y: 0.35),
+                    endPoint: .bottom
+                )
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(eyebrow(item)).font(.caption2.weight(.bold)).foregroundStyle(.white.opacity(0.7))
+                    Text(eyebrow(item)).font(.caption2.weight(.bold)).foregroundStyle(.white.opacity(0.85))
                         .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, ModulaSpacing.xxs)
                         .modulaGlass(in: Capsule(), interactive: false, tint: .white.opacity(0.12))
                     Text(title(item)).font(.title3.bold()).foregroundStyle(.white).lineLimit(2)
                     if let sub = subtitle(item) {
-                        Text(sub).font(.subheadline).foregroundStyle(.white.opacity(0.8)).lineLimit(2)
+                        Text(sub).font(.subheadline).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
                     }
                     if case .post(let post) = item { heroPostMeta(post) }
-                    if case .welcome = item {
-                        HStack(spacing: ModulaSpacing.xs) {
-                            Text("Explore now")
-                            Image(systemName: "arrow.right")
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, ModulaSpacing.md)
-                        .frame(height: 40)
-                        .modulaPrimaryCTA()
-                        .padding(.top, 6)
-                    }
                 }
                 .padding(18)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8))
-            .shadow(color: accent.opacity(0.25), radius: 16, y: 8)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(LinearGradient(colors: [.white.opacity(0.24), .white.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.75))
+            .shadow(color: .black.opacity(0.14), radius: 12, y: 6)
         }
         .buttonStyle(.modulaPressTilt)
         .accessibilityLabel(title(item))
@@ -245,11 +232,6 @@ struct DiscoverHeroCarousel: View {
 
     @ViewBuilder private func heroBackdrop(_ item: DiscoverHeroItem) -> some View {
         switch item {
-        case .welcome:
-            ZStack(alignment: .trailing) {
-                Image("SceneMountainLake").resizable().scaledToFill()
-                Image("SproutBuilder").resizable().scaledToFit().frame(width: 130).padding(.trailing, ModulaSpacing.md).offset(y: -10)
-            }
         case .topic(let topic):
             DiscoverTopicArtwork(seed: topic.id)
         case .post(let post):
@@ -269,11 +251,10 @@ struct DiscoverHeroCarousel: View {
     }
 
     private func eyebrow(_ item: DiscoverHeroItem) -> String {
-        switch item { case .welcome: "TODAY"; case .topic: "TRENDING"; case .post: "POPULAR"; case .module: "MODULE" }
+        switch item { case .topic: "TRENDING"; case .post: "POPULAR"; case .module: "MODULE" }
     }
     private func title(_ item: DiscoverHeroItem) -> String {
         switch item {
-        case .welcome: "Welcome to modula"
         case .topic(let t): t.label
         case .post(let p): p.text.map { String($0.prefix(80)) } ?? "Post"
         case .module(let m): m.name
@@ -281,10 +262,9 @@ struct DiscoverHeroCarousel: View {
     }
     private func subtitle(_ item: DiscoverHeroItem) -> String? {
         switch item {
-        case .welcome: "Your space. Your people. Your modules."
         case .topic(let t): t.summary ?? t.postCountLabel
         case .post(let p): p.author.map { "@\($0.handle)" }
-        case .module(let m): m.description
+        case .module(let m): m.displayDescription.isEmpty ? nil : m.displayDescription
         }
     }
 }
@@ -734,23 +714,41 @@ struct DiscoverFeaturedModulesRail: View {
                         Button { onOpen(product); HapticEngine.shared.play(.navigation) } label: {
                             HStack(alignment: .center, spacing: 10) {
                                 ProductArtwork(product: product, size: 48)
-                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                                    Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(2)
-                                    Text(product.description).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(product.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    if !product.displayDescription.isEmpty {
+                                        Text(product.displayDescription)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                    }
                                 }
                                 Spacer(minLength: 4)
                                 Text(installed ? "Open" : "Get")
-                                    .font(.caption.weight(.bold))
-                                    .padding(.horizontal, ModulaSpacing.sm)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(installed ? Color.secondary : Color.primary)
+                                    .padding(.horizontal, 12)
                                     .frame(height: 30)
-                                    .modulaPrimaryCTA()
+                                    .modulaGlass(
+                                        in: Capsule(),
+                                        interactive: true,
+                                        tint: installed ? nil : app.appearance.liveAccent,
+                                        neverClear: true
+                                    )
                             }
                             .padding(ModulaSpacing.sm)
                             .containerRelativeFrame(.horizontal, alignment: .leading) { length, _ in
                                 DiscoverRailSizing.featuredWidth(container: length, accessibility: dynamicTypeSize.isAccessibilitySize)
                             }
                             .frame(minHeight: 76)
-                            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
+                            .modulaGlass(
+                                in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous),
+                                interactive: false,
+                                neverClear: true
+                            )
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(product.name), \(installed ? "installed, open" : "get")")
