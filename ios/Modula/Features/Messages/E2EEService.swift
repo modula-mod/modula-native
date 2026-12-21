@@ -770,8 +770,25 @@ final class E2EEService {
             return E2EEEnvelopePage.parse(from: value)
         }
         let items = page.items
+        let tombstones = page.tombstonedEnvelopeIDs
+        let received = await Task.detached(priority: .userInitiated) {
+            Self.decryptBatchOffMain(items: items, conversationID: conversationID, remoteActorID: remoteActorID)
+        }.value
+        return ReceiveBatch(envelopes: received, tombstonedEnvelopeIDs: tombstones)
+    }
+
+    /// Runs Keychain lookup + per-envelope decryption off the main actor and persists
+    /// the ratcheted session once per batch instead of once per envelope.
+    nonisolated private static func decryptBatchOffMain(
+        items: [JSONValue],
+        conversationID: String,
+        remoteActorID: String
+    ) -> [ReceivedEnvelope] {
         let identity = E2EEKeyStore.loadOrGenerate()
+        var cachedSession = E2EESessionStore.session(conversationID: conversationID, actorID: remoteActorID)
+        var sessionDirty = false
         var received: [ReceivedEnvelope] = []
+        received.reserveCapacity(items.count)
         for item in items {
             guard let envelopeID = item["envelopeId"]?.string,
                   let sender = item["senderActorId"]?.string,
@@ -782,10 +799,7 @@ final class E2EEService {
             var keyChanged = false
             if sender != remoteActorID {
                 text = nil // our own envelope echoed back; local copy already exists
-            } else if var session = E2EESessionStore.session(conversationID: conversationID, actorID: remoteActorID) {
-                // Re-observe the identity key carried in the handshake on
-                // every message, not just the first: a changed key on an
-                // existing session must surface here too (section 5.4).
+            } else if var session = cachedSession {
                 if let handshake = Self.parseHandshake(item["ephemeralPublic"]?.string) {
                     let observed = E2EETrustStore.observe(actorID: remoteActorID, identityKey: handshake.identityKey)
                     keyChanged = E2EEKeyChangeGate.isBlocked(trustState: observed)
@@ -794,29 +808,19 @@ final class E2EEService {
                 }
                 if !keyChanged, let plain = try? session.decrypt(sealed) {
                     text = String(data: plain, encoding: .utf8)
-                    E2EESessionStore.save(session, conversationID: conversationID, actorID: remoteActorID)
+                    cachedSession = session
+                    sessionDirty = true
                 }
             } else if let handshake = Self.parseHandshake(item["ephemeralPublic"]?.string) {
-                // First message from this contact: rebuild X3DH as responder.
-                // The observe result decides: a .changed identity is never
-                // silently re-trusted — the envelope is withheld, no
-                // session is created from the new key, and the caller
-                // surfaces the blocking key-change warning.
                 let observed = E2EETrustStore.observe(actorID: remoteActorID, identityKey: handshake.identityKey)
                 if E2EEKeyChangeGate.isBlocked(trustState: observed) {
                     keyChanged = true
-                } else {
-                    // Audit R4: respond selects the SPK private key by
-                    // the handshake's usedSignedPrekeyID; if that key
-                    // has been rotated away past retention, respond
-                    // throws and the envelope is dropped (decryption
-                    // cannot succeed against the wrong key).
-                    if var session = try? E2EESession.respond(myIdentity: identity, remoteIdentityKey: handshake.identityKey, ephemeralPublic: handshake.ephemeral, usedOneTimePrekeyID: handshake.oneTimePrekeyID, usedSignedPrekeyID: handshake.signedPrekeyID) {
-                        if let opkID = handshake.oneTimePrekeyID { E2EEKeyStore.consumeOneTimePrekey(id: opkID) }
-                        if let plain = try? session.decrypt(sealed) {
-                            text = String(data: plain, encoding: .utf8)
-                            E2EESessionStore.save(session, conversationID: conversationID, actorID: remoteActorID)
-                        }
+                } else if var session = try? E2EESession.respond(myIdentity: identity, remoteIdentityKey: handshake.identityKey, ephemeralPublic: handshake.ephemeral, usedOneTimePrekeyID: handshake.oneTimePrekeyID, usedSignedPrekeyID: handshake.signedPrekeyID) {
+                    if let opkID = handshake.oneTimePrekeyID { E2EEKeyStore.consumeOneTimePrekey(id: opkID) }
+                    if let plain = try? session.decrypt(sealed) {
+                        text = String(data: plain, encoding: .utf8)
+                        cachedSession = session
+                        sessionDirty = true
                     }
                 }
             }
@@ -831,12 +835,15 @@ final class E2EEService {
                 disappearingSeconds: item["disappearingSeconds"]?.int
             ))
         }
-        return ReceiveBatch(envelopes: received, tombstonedEnvelopeIDs: page.tombstonedEnvelopeIDs)
+        if sessionDirty, let session = cachedSession {
+            E2EESessionStore.save(session, conversationID: conversationID, actorID: remoteActorID)
+        }
+        return received
     }
 
     /// Decode the handshake JSON carried in an envelope's ephemeralPublic
     /// field (see sendText). Returns nil for envelopes without one.
-    static func parseHandshake(_ value: String?) -> (ephemeral: Data, identityKey: Data, oneTimePrekeyID: Int?, signedPrekeyID: Int?)? {
+    nonisolated static func parseHandshake(_ value: String?) -> (ephemeral: Data, identityKey: Data, oneTimePrekeyID: Int?, signedPrekeyID: Int?)? {
         guard let value, let data = Data(base64Encoded: value),
               let json = try? JSONDecoder().decode(JSONValue.self, from: data),
               let ephemeral = json["e"]?.string.flatMap({ Data(base64Encoded: $0) }),

@@ -44,16 +44,26 @@ struct EdgeSwipeBackConfigurator: UIViewControllerRepresentable {
             apply()
         }
         func apply() {
-            guard let navigation = navigationController else { return }
+            guard let navigation = navigationController,
+                  navigation.transitionCoordinator == nil else { return }
             let enabled = ModulaPreferences.edgeSwipeBack
-            navigation.interactivePopGestureRecognizer?.isEnabled = enabled
-            // Screens that hide the system back button (custom close / X bars) used to lose the
-            // edge swipe: UIKit's default delegate refuses it when the back item is hidden. Our
-            // delegate allows it whenever there's something to pop and the screen hasn't opted out.
-            navigation.interactivePopGestureRecognizer?.delegate = EdgeSwipeBackDelegate.shared
+            if let pop = navigation.interactivePopGestureRecognizer {
+                if pop.isEnabled != enabled {
+                    pop.isEnabled = enabled
+                }
+                // Screens that hide the system back button (custom close / X bars) used to lose the
+                // edge swipe: UIKit's default delegate refuses it when the back item is hidden. Our
+                // delegate allows it whenever there's something to pop and the screen hasn't opted out.
+                if pop.delegate !== EdgeSwipeBackDelegate.shared {
+                    pop.delegate = EdgeSwipeBackDelegate.shared
+                }
+            }
             if #available(iOS 26.0, *) {
                 // iOS 26 full-width content swipe-back follows the same preference.
-                navigation.interactiveContentPopGestureRecognizer?.isEnabled = enabled
+                if let contentPop = navigation.interactiveContentPopGestureRecognizer,
+                   contentPop.isEnabled != enabled {
+                    contentPop.isEnabled = enabled
+                }
             }
         }
     }
@@ -69,7 +79,10 @@ final class EdgeSwipeBackDelegate: NSObject, UIGestureRecognizerDelegate {
         MainActor.assumeIsolated {
             guard ModulaPreferences.edgeSwipeBack, Self.blockers.isEmpty,
                   let navigation = Self.navigationController(for: gestureRecognizer.view) else { return false }
-            return navigation.viewControllers.count > 1 && navigation.transitionCoordinator == nil
+            return navigation.viewControllers.count > 1
+                && navigation.transitionCoordinator == nil
+                && navigation.presentedViewController == nil
+                && navigation.topViewController?.transitionCoordinator == nil
         }
     }
 

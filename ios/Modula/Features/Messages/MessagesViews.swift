@@ -584,15 +584,34 @@ struct ConversationListView: View {
                     }
                 .modulaSheetStyle()
             }
-            .navigationDestination(item: $inboxDestination) { destination in
-                switch destination {
-                case .archived:
-                    ArchivedChatsView(onOpen: open)
-                case .hidden:
-                    HiddenChatsView(onOpen: open)
-                case .folder(let name):
-                    FolderChatsView(name: name, onOpen: open)
+            .sheet(item: $inboxDestination) { destination in
+                NavigationStack {
+                    Group {
+                        switch destination {
+                        case .archived:
+                            ArchivedChatsView { convo in
+                                inboxDestination = nil
+                                open(convo)
+                            }
+                        case .hidden:
+                            HiddenChatsView { convo in
+                                inboxDestination = nil
+                                open(convo)
+                            }
+                        case .folder(let name):
+                            FolderChatsView(name: name) { convo in
+                                inboxDestination = nil
+                                open(convo)
+                            }
+                        }
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { inboxDestination = nil }
+                        }
+                    }
                 }
+                .modulaSheetStyle()
             }
             .alert("Can't hide chats", isPresented: Binding(get: { hideNotice != nil }, set: { if !$0 { hideNotice = nil } })) {
                 Button("OK", role: .cancel) { hideNotice = nil }
@@ -4426,11 +4445,7 @@ struct IdentifiedMessageID: Identifiable {
 struct BottomAnchorIfNeeded: ViewModifier {
     var pinned: Bool
     func body(content: Content) -> some View {
-        if pinned {
-            content.defaultScrollAnchor(.bottom)
-        } else {
-            content
-        }
+        content.defaultScrollAnchor(pinned ? .bottom : nil)
     }
 }
 

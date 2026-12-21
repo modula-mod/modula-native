@@ -784,11 +784,7 @@ private struct SystemTabBarHidden: ViewModifier {
     let hidden: Bool
 
     func body(content: Content) -> some View {
-        if hidden {
-            content.toolbar(.hidden, for: .tabBar)
-        } else {
-            content
-        }
+        content.toolbar(hidden ? .hidden : .automatic, for: .tabBar)
     }
 }
 
