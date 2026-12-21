@@ -188,6 +188,14 @@ struct MolibooWorldView: View {
     /// The first frame is unaffected: it reads the window fallback,
     /// which is the settled size already.
     private func settleHomeStageMetrics(_ metrics: MolibooHomeStageMetrics) {
+        // Keyboard appearance shrinks the visible container height; never
+        // adopt a keyboard-compressed height or the painted stage will zoom.
+        if composerFocused { return }
+        if let current = homeStageMetrics,
+           abs(metrics.size.width - current.size.width) < 2,
+           metrics.size.height < current.size.height * 0.85 {
+            return
+        }
         if metrics == homeStageMetrics { homeStageMetricsCandidate = nil; return }
         if metrics == homeStageMetricsCandidate {
             homeStageMetrics = metrics
@@ -591,11 +599,15 @@ struct MolibooWorldView: View {
                         endPoint: .bottom
                     )
                 } else {
-                    Color(uiColor: .systemBackground)
-                        .opacity(0.94)
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .overlay(
+                            Color(uiColor: .systemBackground)
+                                .opacity(colorScheme == .dark ? 0.24 : 0.32)
+                        )
                         .overlay(alignment: .bottom) {
                             Rectangle()
-                                .fill(Color.primary.opacity(0.08))
+                                .fill(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.35))
                                 .frame(height: 0.5)
                         }
                 }
@@ -703,15 +715,34 @@ struct MolibooWorldView: View {
                     .padding(.bottom, max(44, composerHeight + shellChromeMetrics.reservedBottomHeight + 24))
                     .frame(maxWidth: .infinity)
                     .background(
-                        Color(uiColor: .systemBackground),
-                        in: UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32,
-                                                   style: .continuous))
+                        UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32,
+                                               style: .continuous)
+                            .fill(reduceTransparency ? AnyShapeStyle(Color(uiColor: .systemBackground))
+                                                     : AnyShapeStyle(.ultraThinMaterial))
+                            .overlay(
+                                UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32,
+                                                       style: .continuous)
+                                    .fill(Color(uiColor: .systemBackground)
+                                        .opacity(reduceTransparency ? 1.0 : (colorScheme == .dark ? 0.36 : 0.44)))
+                            )
+                    )
                     .overlay(
                         UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32,
                                                style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(colorScheme == .dark ? 0.28 : 0.58),
+                                        Color.white.opacity(0.06),
+                                        Color.clear
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 1.0
+                            )
                     )
-                    .shadow(color: .black.opacity(0.16), radius: 22, y: -6)
+                    .shadow(color: .black.opacity(0.18), radius: 24, y: -6)
                 }
             }
             .scrollIndicators(.hidden)
@@ -758,17 +789,8 @@ struct MolibooWorldView: View {
                 if shows("composer"), residentState.isResident {
                     composer
                         .padding(.horizontal, ModulaSpacing.md)
-                        .padding(.top, 10)
+                        .padding(.top, 6)
                         .padding(.bottom, ModulaSpacing.sm)
-                        .background(
-                            Color(uiColor: .systemBackground)
-                                .ignoresSafeArea(edges: .bottom)
-                        )
-                        .overlay(alignment: .top) {
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.08))
-                                .frame(height: 0.5)
-                        }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                             if abs($0 - composerHeight) > 0.5 { composerHeight = $0 }
                         }
@@ -803,14 +825,16 @@ struct MolibooWorldView: View {
                         .padding(.bottom, 10)
                 }
                 .background(
-                    Color(uiColor: .systemBackground).opacity(0.96)
-                        .ignoresSafeArea(edges: .top)
+                    LinearGradient(
+                        colors: [
+                            Color(uiColor: .systemBackground).opacity(colorScheme == .dark ? 0.42 : 0.36),
+                            Color.clear
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .ignoresSafeArea(edges: .top)
                 )
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.08))
-                        .frame(height: 0.5)
-                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .transition(.opacity)
                 .allowsHitTesting(false)
@@ -827,6 +851,7 @@ struct MolibooWorldView: View {
                                      ambienceAnimating: motionAllowed && scrollSteps.ambienceNear,
                                      placement: homeStagePlacement)
             }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
         }
         .animation(reduceMotion ? nil : MolibooMotionLanguage.calm,
                    value: scrollSteps.bondStripPinned)
@@ -1317,6 +1342,9 @@ struct MolibooWorldView: View {
                         // somewhere to run to.
                         .frame(maxWidth: .infinity)
                         .frame(height: place.figureCanvas.height)
+                        .scaleEffect(composerFocused ? 0.76 : 1.0, anchor: .center)
+                        .offset(y: composerFocused ? -min(place.windowHeight * 0.14, 48) : 0)
+                        .animation(reduceMotion ? nil : .spring(response: 0.40, dampingFraction: 0.84), value: composerFocused)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.9), value: stageGaze)
                         // Room for the tap ripple / joy wave: the effects only draw inside the view's
                         // bounds, so they ran into the 248pt square's edges. Pad, apply, un-pad.
@@ -1350,7 +1378,6 @@ struct MolibooWorldView: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
                             .padding(.horizontal, 15).padding(.vertical, 9)
-                            .background(Color(uiColor: .systemBackground).opacity(0.86), in: Capsule())
                             .modulaGlass(in: Capsule(), interactive: false, specular: true)
                             .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
                             .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
@@ -1417,9 +1444,8 @@ struct MolibooWorldView: View {
                         }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 5)
-                        .background(Color(uiColor: .systemBackground).opacity(0.80), in: Capsule())
                         .modulaGlass(in: Capsule(), interactive: true, specular: true)
-                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.75))
 
                         Spacer(minLength: 8)
 
@@ -1436,8 +1462,7 @@ struct MolibooWorldView: View {
                                     .foregroundStyle(.primary)
                             }
                             .padding(.horizontal, 14).padding(.vertical, 10)
-                            .background(Color(uiColor: .systemBackground).opacity(0.80), in: Capsule())
-                            .modulaGlass(in: Capsule(), interactive: true, specular: true)
+                            .modulaGlass(in: Capsule(), interactive: true, tint: stageAccent.opacity(0.14), specular: true)
                             .overlay(Capsule().strokeBorder(stageAccent.opacity(0.32), lineWidth: 0.85))
                             .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
                         }
@@ -1471,33 +1496,55 @@ struct MolibooWorldView: View {
     /// Native Liquid Glass segmented switcher: icon + short label, one glass capsule track the same 44 pt height as
     /// the header buttons, and a selection capsule that glides between segments (no motion under Reduce Motion).
     private var navBar: AnyView {
-        AnyView(Group {
-        // The shell owns the selection animation
-        // (withoutSelectionAnimation): the thumb glides on the
-        // shell's morph spring — the same spring that crossfades
-        // the tab hierarchies — so the two can never disagree
-        // mid-flight.
-        ModulaSegmentedControl("World sections", selection: Binding(get: { selectedTab }, set: { selectTab($0) }),
-                               options: Section.allCases, symbol: { $0.symbol },
-                               identifier: { "world.nav.\($0.rawValue)" }) { $0.title }
-            .withoutSelectionAnimation()
+        AnyView(
+            ModulaGlassGroup(spacing: 4) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(Section.allCases) { section in
+                            let active = selectedTab == section
+                            Button {
+                                HapticEngine.shared.play(.selection)
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.82)) {
+                                    selectTab(section)
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: section.symbol)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .symbolEffect(.bounce, value: active)
+                                    Text(section.title)
+                                        .font(.system(size: 13, weight: active ? .bold : .semibold, design: .rounded))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(active ? .primary : .secondary)
+                                .padding(.horizontal, 12)
+                                .frame(height: 36)
+                                .background {
+                                    if active {
+                                        Capsule()
+                                            .fill(stageAccent.opacity(colorScheme == .dark ? 0.28 : 0.20))
+                                            .modulaGlass(in: Capsule(), interactive: false, tint: stageAccent.opacity(0.22), specular: true)
+                                            .matchedGeometryEffect(id: "moliboo.nav.active", in: navNS)
+                                    }
+                                }
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
+                            .modulaGlassID("nav.\(section.rawValue)", in: navNS)
+                            .accessibilityIdentifier("world.nav.\(section.rawValue)")
+                            .accessibilityAddTraits(active ? .isSelected : [])
+                        }
+                    }
+                    .padding(4)
+                }
+                .modulaGlass(in: Capsule(), interactive: true, specular: true)
+            }
             .frame(height: 44)
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0.0),
-                        .init(color: .black, location: 0.90),
-                        .init(color: .clear, location: 1.0),
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            )
-        .frame(maxWidth: 400)
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Moliboo sections")
-        })
+            .frame(maxWidth: 420)
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Moliboo sections")
+        )
     }
 
     /// A segment tap, answered at once (Overhaul §3 rule 3). The old
@@ -1687,8 +1734,11 @@ struct MolibooWorldView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(ModulaSpacing.md)
-        .background(Color(uiColor: .secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+        .modulaGlass(
+            in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous),
+            interactive: false,
+            specular: true
+        )
         .overlay {
             RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
                 .strokeBorder(stageAccent.opacity(0.16), lineWidth: 0.75)
@@ -1813,14 +1863,20 @@ struct MolibooWorldView: View {
                         // Presence S3 (§2.3): the chat surface's mode
                         // control — the current mode's mark; tap cycles.
                         // Changing mode here is a user choice, like the reel.
-                        Button { userSelectedMode(currentMode.next) } label: {
+                        Button {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.80)) {
+                                userSelectedMode(currentMode.next)
+                            }
+                        } label: {
                             Image(systemName: currentMode.symbol)
                                 .font(.body.weight(.semibold))
                                 .foregroundStyle(modeAccent)
-                                .frame(width: 38, height: 38)
+                                .frame(width: 40, height: 40)
+                                .modulaGlass(in: Circle(), interactive: true, tint: modeAccent.opacity(0.16), specular: true)
                                 .contentShape(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
+                        .modulaGlassID("composer.mode", in: glassNS)
                         .accessibilityLabel("Mode: \(currentMode.title)")
                         .accessibilityHint("Tap to change mode")
                         .accessibilityIdentifier("world.composer.mode")
@@ -1864,15 +1920,15 @@ struct MolibooWorldView: View {
                         // scrolling facts must never read through the
                         // field a person is typing in. No blur strip —
                         // the home still shows around the capsule.
-                        .background(Color(uiColor: .systemBackground)
-                            .opacity(reduceTransparency ? 1 : 0.92), in: Capsule())
-                        .modulaGlass(in: Capsule(), interactive: false, specular: true)
+                        .modulaGlass(in: Capsule(), interactive: true, specular: true)
+                        .modulaGlassID("composer.field", in: glassNS)
                         ModulaGlassSendButton(
                             ready: chat.canSend,
                             busy: chat.phase == .submitting || chat.phase == .awaiting,
                             size: 40,
                             tint: teal
                         ) { send() }
+                        .modulaGlassID("composer.send", in: glassNS)
                         .accessibilityIdentifier("world.composer.send")
                     }
                     .foregroundStyle(.primary)
@@ -2043,13 +2099,18 @@ struct MolibooWorldView: View {
         .font(.footnote)
         .padding(.horizontal, 12).padding(.vertical, chat.phase == .composing ? 0 : 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemBackground).opacity(0.95),
-                    in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
-                .strokeBorder(teal.opacity(chat.phase == .awaiting ? 0.35 : 0.14), lineWidth: 0.85)
+        .modulaGlass(
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous),
+            interactive: false,
+            tint: chat.phase == .awaiting ? teal.opacity(0.14) : nil,
+            specular: true
         )
-        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(teal.opacity(chat.phase == .awaiting ? 0.42 : 0.16), lineWidth: 0.85)
+        )
+        .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
+        .transition(.scale(scale: 0.94, anchor: .bottom).combined(with: .opacity))
         .opacity(chat.phase == .composing ? 0 : 1)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("world.chat.status")

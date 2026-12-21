@@ -337,6 +337,21 @@ enum ResidentWearablePainter {
                      style: AliveMolibooFigureStyle, family: String, motion: WearableMotion) {
         let detail = f >= 56
         let accent = style.palette.accent.color
+        // Soft ambient contact shadow beneath worn headpieces/neckpieces so
+        // crowns, hats, and scarves wrap naturally onto the 3D-shaded figure.
+        if detail, ref != "aura", !ref.hasPrefix("aura") {
+            let shadowW = max(w * 0.92, f * 0.28)
+            let shadowH = max(h * 0.26, f * 0.065)
+            ctx.fill(
+                Path(ellipseIn: rect(shadowW, shadowH, dy: h * 0.34)),
+                with: .radialGradient(
+                    Gradient(colors: [Color.black.opacity(0.24), Color.black.opacity(0.08), .clear]),
+                    center: CGPoint(x: 0, y: h * 0.34),
+                    startRadius: 0,
+                    endRadius: CGFloat(shadowW * 0.56)
+                )
+            )
+        }
         switch ref {
         case "crown":
             var vine = Path()

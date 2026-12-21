@@ -214,7 +214,8 @@ struct MolibooHomeStageMetricsReader: View {
                     onMetrics(metrics)
                 }
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(.all)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -283,7 +284,8 @@ struct MolibooHomeStageView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .clipped()
-        .ignoresSafeArea()
+        .ignoresSafeArea(.all)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -321,7 +323,6 @@ struct MolibooBondStrip: View {
         .padding(.horizontal, 14)
         .frame(height: 40)
         .frame(maxWidth: 420)
-        .background(Color(uiColor: .systemBackground).opacity(0.84), in: Capsule())
         .modulaGlass(in: Capsule(), interactive: false, specular: true)
         .overlay(
             Capsule()

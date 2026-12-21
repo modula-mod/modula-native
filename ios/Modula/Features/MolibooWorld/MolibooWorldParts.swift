@@ -1370,14 +1370,20 @@ struct MolibooBagView: View {
         let ink = Color(red: 0.10, green: 0.16, blue: 0.28)
         let ownedCount = owned?.count ?? 0
         return HStack(spacing: ModulaSpacing.sm) {
-            Group {
+            ZStack {
+                Circle()
+                    .fill(Color.white.opacity(0.45))
+                    .modulaGlass(in: Circle(), interactive: false, specular: true)
                 if let dna = resident.dna {
-                    MolibooGenesisDNAFigure(dna: dna, size: 78, outfit: outfit)
-                } else {
-                    Color.clear
+                    MolibooGenesisDNAFigure(dna: dna, size: 62, outfit: outfit)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 78, height: 78)
+                        .offset(y: 2)
                 }
             }
-            .frame(width: 84, height: 84)
+            .frame(width: 86, height: 86)
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.55), lineWidth: 1))
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(resident.displayName)'s bag")
                     .font(.system(.title3, design: .rounded).weight(.bold))
@@ -1397,13 +1403,14 @@ struct MolibooBagView: View {
         .frame(minHeight: 100)
         .background(
             LinearGradient(
-                colors: [Color(red: 0.97, green: 0.89, blue: 0.74), Color(red: 0.76, green: 0.88, blue: 0.74)],
+                colors: [Color(red: 0.97, green: 0.89, blue: 0.74).opacity(0.86), Color(red: 0.76, green: 0.88, blue: 0.74).opacity(0.86)],
                 startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+            in: RoundedRectangle(cornerRadius: 26, style: .continuous)
         )
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), interactive: false, specular: true)
         .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.42), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.52), lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
     }

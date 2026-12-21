@@ -58,6 +58,7 @@ struct MolibooRoomView: View {
     @State private var now = Date()
     @State private var speech: String?
     @State private var speechToken = UUID()
+    @Namespace private var roomTabNS
     @State private var burst = 0
     @State private var totalTaps = 0
     @State private var lastTap = Date.distantPast
@@ -356,9 +357,7 @@ struct MolibooRoomView: View {
         .foregroundStyle(.primary)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(reduceTransparency ? AnyShapeStyle(Color(uiColor: .systemBackground))
-                                       : AnyShapeStyle(.ultraThinMaterial),
-                    in: Capsule())
+        .modulaGlass(in: Capsule(), interactive: false, specular: true)
         .accessibilityLabel("The light here now: \(MolibooRoomLight.line(period: period, lamp: selection.item(.lamp))), \(now.formatted(date: .omitted, time: .shortened))")
         .accessibilityIdentifier("world.room.light")
     }
@@ -426,6 +425,22 @@ struct MolibooRoomView: View {
                 }
                 .frame(height: 52)
                 ZStack {
+                    ZStack {
+                        Ellipse()
+                            .fill(Color.black.opacity(period.isDark ? 0.34 : 0.22))
+                            .frame(width: figureSize * 0.78, height: figureSize * 0.19)
+                            .blur(radius: 9)
+                        Ellipse()
+                            .fill(Color.black.opacity(period.isDark ? 0.42 : 0.28))
+                            .frame(width: figureSize * 0.50, height: figureSize * 0.11)
+                            .blur(radius: 3)
+                    }
+                    .scaleEffect(hopping && !reduceMotion ? 0.76 : 1.0)
+                    .opacity(hopping && !reduceMotion ? 0.58 : 1.0)
+                    .offset(y: figureSize * 0.42)
+                    .allowsHitTesting(false)
+                    .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.58), value: hopping)
+
                     Button {
                         tapBeing()
                     } label: {
@@ -436,12 +451,13 @@ struct MolibooRoomView: View {
                     .accessibilityLabel(name)
                     .accessibilityHint("Tap \(name)")
                     .accessibilityIdentifier("world.room.being")
+                    .offset(y: hopping && !reduceMotion ? -16 : 0)
+                    .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.55),
+                               value: hopping)
+
                     MolibooPetHearts(trigger: hearts)
                         .offset(y: -figureSize * 0.42)
                 }
-                .offset(y: hopping && !reduceMotion ? -16 : 0)
-                .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.55),
-                           value: hopping)
             }
             // Placed by the feet, not by a fraction of the frame:
             // the bubble's room above the figure is a fixed height,
@@ -507,56 +523,51 @@ struct MolibooRoomView: View {
     // MARK: Editor
 
     private var categoryRail: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(MolibooRoomCategory.allCases) { kind in
-                    let active = category == kind
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                            point(at: kind)
+        ModulaGlassGroup(spacing: 6) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(MolibooRoomCategory.allCases) { kind in
+                        let active = category == kind
+                        Button {
+                            HapticEngine.shared.play(.selection)
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.80)) {
+                                category = kind
+                                focused = kind
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: kind.symbol)
+                                    .font(.caption.weight(.bold))
+                                Text(kind.title)
+                                    .font(.caption.weight(active ? .bold : .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(active ? .primary : .secondary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background {
+                                if active {
+                                    Capsule()
+                                        .fill(Color.accentColor.opacity(0.24))
+                                        .modulaGlass(in: Capsule(), interactive: false, tint: Color.accentColor.opacity(0.22), specular: true)
+                                        .matchedGeometryEffect(id: "room.category.active", in: roomTabNS)
+                                } else {
+                                    Capsule()
+                                        .fill(Color.primary.opacity(0.05))
+                                }
+                            }
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: kind.symbol)
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(active ? Color(uiColor: .systemBackground) : .secondary)
-                            Text(kind.title)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(active ? Color(uiColor: .systemBackground) : .primary)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .frame(minHeight: 36)
-                        .background(
-                            active
-                                ? AnyShapeStyle(LinearGradient(
-                                    colors: [Color.accentColor, Color.accentColor.opacity(0.80)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ))
-                                : AnyShapeStyle(Color(uiColor: .tertiarySystemGroupedBackground)),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(
-                                active ? Color.white.opacity(0.24) : Color.primary.opacity(0.08),
-                                lineWidth: 0.85
-                            )
-                        )
-                        .shadow(color: active ? Color.accentColor.opacity(0.28) : .clear, radius: 6, y: 2)
+                        .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
+                        .modulaGlassID("room.cat.\(kind.rawValue)", in: roomTabNS)
+                        .accessibilityIdentifier("world.room.category.\(kind.rawValue)")
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     }
-                    .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                    .accessibilityAddTraits(active ? [.isSelected] : [])
-                    .accessibilityIdentifier("world.room.category.\(kind.rawValue)")
                 }
+                .padding(.horizontal, ModulaSpacing.lg)
+                .padding(.vertical, 4)
             }
-            .padding(.horizontal, ModulaSpacing.lg)
-            .padding(.vertical, 4)
+            .scrollIndicators(.hidden)
         }
-        .scrollIndicators(.hidden)
         .accessibilityLabel("Kinds of piece")
     }
 

@@ -358,6 +358,43 @@ enum MolibooRoomPaint {
         let back = CGRect(x: w * 0.14, y: h * 0.05, width: w * 0.72, height: h * 0.55)
         wallSurface(&ctx, in: Path(back), bounds: back, item: wall)
 
+        // Storybook interior depth: soft ambient occlusion in wall corners,
+        // warm upper bounce from the ceiling, and delicate lower wainscoting shadow.
+        ctx.fill(Path(back), with: .linearGradient(
+            Gradient(stops: [
+                .init(color: Color.black.opacity(0.18), location: 0.0),
+                .init(color: .clear, location: 0.14),
+                .init(color: .clear, location: 0.86),
+                .init(color: Color.black.opacity(0.20), location: 1.0),
+            ]),
+            startPoint: p(0.14, 0.30), endPoint: p(0.86, 0.30)))
+        ctx.fill(Path(back), with: .linearGradient(
+            Gradient(stops: [
+                .init(color: Color.black.opacity(0.14), location: 0.0),
+                .init(color: Color(red: 1.0, green: 0.96, blue: 0.88).opacity(period.isDark ? 0.04 : 0.14), location: 0.35),
+                .init(color: .clear, location: 0.72),
+                .init(color: Color.black.opacity(0.16), location: 1.0),
+            ]),
+            startPoint: p(0.50, 0.05), endPoint: p(0.50, 0.60)))
+        // Subtle chair-rail / wainscoting trim across the back wall
+        let railY = h * 0.44
+        ctx.fill(Path(CGRect(x: w * 0.14, y: railY, width: w * 0.72, height: h * 0.010)),
+                 with: .linearGradient(
+                    Gradient(colors: [Color.white.opacity(0.32), Color.black.opacity(0.08)]),
+                    startPoint: CGPoint(x: w * 0.5, y: railY),
+                    endPoint: CGPoint(x: w * 0.5, y: railY + h * 0.010)))
+        ctx.fill(Path(CGRect(x: w * 0.14, y: railY + h * 0.010, width: w * 0.72, height: h * 0.15)),
+                 with: .linearGradient(
+                    Gradient(colors: [Color.black.opacity(0.07), Color.black.opacity(0.14)]),
+                    startPoint: CGPoint(x: w * 0.5, y: railY + h * 0.010),
+                    endPoint: CGPoint(x: w * 0.5, y: h * 0.60)))
+        for creaseX in [0.14, 0.86] {
+            var crease = Path()
+            crease.move(to: p(creaseX, 0.05))
+            crease.addLine(to: p(creaseX, 0.60))
+            ctx.stroke(crease, with: .color(Color.black.opacity(0.22)), lineWidth: 2.2)
+        }
+
         // Architectural crown molding along the ceiling-to-wall joint
         let crown = CGRect(x: back.minX, y: back.minY, width: back.width, height: h * 0.014)
         ctx.fill(Path(crown), with: .linearGradient(
@@ -449,6 +486,8 @@ enum MolibooRoomPaint {
                     center: p(0.50, 0.27), startRadius: 0, endRadius: w * 0.22))
         window(&ctx, in: CGRect(x: w * 0.395, y: h * 0.095, width: w * 0.21, height: h * 0.36),
                period: period, now: now, wall: wall)
+        drawCozyCurtains(&ctx, windowRect: CGRect(x: w * 0.395, y: h * 0.095, width: w * 0.21, height: h * 0.36),
+                         period: period, wall: wall)
         clock(&ctx, centre: p(0.695, 0.165), radius: w * 0.042, now: now)
         // One small framed hill beside the clock, the room's own art.
         framedHill(&ctx, in: CGRect(x: w * 0.755, y: h * 0.115, width: w * 0.075, height: h * 0.10))
@@ -509,14 +548,31 @@ enum MolibooRoomPaint {
                             center: centre, startRadius: 0, endRadius: w * 0.44))
             }
         }
+        if lit {
+            ctx.fill(ellipse(cx: w * 0.72, cy: h * 0.80, w: w * 0.62, h: h * 0.30),
+                     with: .radialGradient(
+                        Gradient(stops: [
+                            .init(color: Color(red: 1.0, green: 0.85, blue: 0.52).opacity(period.isDark ? 0.28 : 0.12), location: 0.0),
+                            .init(color: Color(red: 1.0, green: 0.78, blue: 0.42).opacity(0.0), location: 1.0),
+                        ]),
+                        center: p(0.72, 0.80), startRadius: 0, endRadius: w * 0.32))
+        }
+        ctx.fill(ellipse(cx: w * 0.50, cy: h * 0.76, w: w * 0.46, h: h * 0.18),
+                 with: .radialGradient(
+                    Gradient(colors: [
+                        (period.isDark ? Color(red: 0.72, green: 0.84, blue: 1.0) : Color(red: 1.0, green: 0.96, blue: 0.84))
+                            .opacity(period.isDark ? 0.12 : 0.22),
+                        .clear
+                    ]),
+                    center: p(0.50, 0.76), startRadius: 0, endRadius: w * 0.24))
         // Subtle framing vignette to add depth & focus onto the Moliboo on the rug
         ctx.fill(Path(CGRect(origin: .zero, size: size)),
                  with: .radialGradient(
                     Gradient(stops: [
-                        .init(color: .clear, location: 0.55),
-                        .init(color: Color.black.opacity(0.16), location: 1.0),
+                        .init(color: .clear, location: 0.52),
+                        .init(color: Color.black.opacity(0.22), location: 1.0),
                     ]),
-                    center: p(0.50, 0.55), startRadius: w * 0.20, endRadius: max(w, h) * 0.78))
+                    center: p(0.50, 0.56), startRadius: w * 0.20, endRadius: max(w, h) * 0.76))
     }
 
     // MARK: Surfaces
@@ -878,6 +934,68 @@ enum MolibooRoomPaint {
     }
 
     // MARK: Window, clock, picture
+
+    private static func drawCozyCurtains(_ ctx: inout GraphicsContext,
+                                         windowRect wr: CGRect,
+                                         period: MolibooTimeOfDay,
+                                         wall: MolibooRoomItem) {
+        let rodY = wr.minY - wr.height * 0.045
+        let rodX0 = wr.minX - wr.width * 0.22
+        let rodX1 = wr.maxX + wr.width * 0.22
+        var rod = Path()
+        rod.move(to: CGPoint(x: rodX0, y: rodY))
+        rod.addLine(to: CGPoint(x: rodX1, y: rodY))
+        ctx.stroke(rod, with: .color(Color(red: 0.45, green: 0.34, blue: 0.22).opacity(0.85)), lineWidth: 2.6)
+        for fx in [rodX0, rodX1] {
+            ctx.fill(ellipse(cx: fx, cy: rodY, w: 7, h: 7),
+                     with: .color(Color(red: 0.78, green: 0.62, blue: 0.36)))
+        }
+        let fabricLight = period.isDark
+            ? Color(red: 0.44, green: 0.42, blue: 0.56)
+            : Color(red: 0.96, green: 0.91, blue: 0.84)
+        let fabricMid = period.isDark
+            ? Color(red: 0.30, green: 0.28, blue: 0.42)
+            : Color(red: 0.84, green: 0.76, blue: 0.67)
+        let fabricShadow = period.isDark
+            ? Color(red: 0.18, green: 0.17, blue: 0.28)
+            : Color(red: 0.64, green: 0.55, blue: 0.48)
+
+        for side in [-1.0, 1.0] {
+            let isLeft = side < 0
+            let outerX = isLeft ? rodX0 + 4 : rodX1 - 4
+            let innerTopX = isLeft ? wr.minX + wr.width * 0.14 : wr.maxX - wr.width * 0.14
+            let tieX = isLeft ? wr.minX - wr.width * 0.06 : wr.maxX + wr.width * 0.06
+            let innerBotX = isLeft ? wr.minX + wr.width * 0.04 : wr.maxX - wr.width * 0.04
+            let topY = rodY + 2
+            let tieY = wr.minY + wr.height * 0.62
+            let botY = wr.maxY + wr.height * 0.12
+
+            var drape = Path()
+            drape.move(to: CGPoint(x: outerX, y: topY))
+            drape.addLine(to: CGPoint(x: innerTopX, y: topY))
+            drape.addQuadCurve(to: CGPoint(x: tieX, y: tieY),
+                               control: CGPoint(x: innerTopX + (isLeft ? 3 : -3), y: (topY + tieY) * 0.52))
+            drape.addQuadCurve(to: CGPoint(x: innerBotX, y: botY),
+                               control: CGPoint(x: tieX + (isLeft ? -2 : 2), y: (tieY + botY) * 0.55))
+            drape.addLine(to: CGPoint(x: outerX, y: botY))
+            drape.closeSubpath()
+
+            ctx.drawLayer { layer in
+                layer.translateBy(x: isLeft ? 3 : -3, y: 2)
+                layer.fill(drape, with: .color(Color.black.opacity(0.16)))
+            }
+            ctx.fill(drape, with: .linearGradient(
+                Gradient(colors: isLeft ? [fabricShadow, fabricMid, fabricLight] : [fabricLight, fabricMid, fabricShadow]),
+                startPoint: CGPoint(x: min(outerX, innerTopX), y: topY),
+                endPoint: CGPoint(x: max(outerX, innerTopX), y: topY)))
+            var fold = Path()
+            let midX = (outerX + innerTopX) * 0.52
+            fold.move(to: CGPoint(x: midX, y: topY + 6))
+            fold.addQuadCurve(to: CGPoint(x: (outerX + innerBotX) * 0.5, y: botY - 4),
+                              control: CGPoint(x: (outerX + tieX) * 0.5, y: tieY))
+            ctx.stroke(fold, with: .color(Color.white.opacity(period.isDark ? 0.14 : 0.34)), lineWidth: 1.5)
+        }
+    }
 
     private static func window(_ ctx: inout GraphicsContext, in rect: CGRect,
                                period: MolibooTimeOfDay, now: Date, wall: MolibooRoomItem) {

@@ -280,6 +280,7 @@ struct MolibooResidentWardrobeContent: View {
     @State private var studioReaction: AliveMolibooCareReaction?
     @State private var localBounceToken = 0
     @State private var outfitHistory: [ResidentOutfit] = []
+    @Namespace private var studioCatNS
     @State private var shuffleIndex = 0
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -409,15 +410,29 @@ struct MolibooResidentWardrobeContent: View {
             GeometryReader { geo in
                 Image(scene.assetName)
                     .resizable().interpolation(.high).scaledToFill()
-                    .frame(width: geo.size.width, height: geo.size.height + 160)
-                    .offset(y: -105)
+                    .frame(width: geo.size.width, height: geo.size.height + 64)
+                    .offset(y: -28)
                     .clipped()
             }
             LinearGradient(
-                colors: [.clear, .clear, Color.black.opacity(0.32)],
+                colors: [.clear, .clear, Color.black.opacity(0.36)],
                 startPoint: .top,
                 endPoint: .bottom
             )
+            .allowsHitTesting(false)
+
+            // Grounded multi-layer floor shadow so Matei stands naturally inside the scene
+            ZStack {
+                Ellipse()
+                    .fill(Color.black.opacity(0.30))
+                    .frame(width: 128, height: 26)
+                    .blur(radius: 10)
+                Ellipse()
+                    .fill(Color.black.opacity(0.38))
+                    .frame(width: 82, height: 14)
+                    .blur(radius: 3)
+            }
+            .padding(.bottom, 54)
             .allowsHitTesting(false)
 
             AliveMolibooResidentView(companion: companion, focusOrDND: focusOrDND,
@@ -426,7 +441,7 @@ struct MolibooResidentWardrobeContent: View {
                                      bounceToken: bounceToken + localBounceToken,
                                      careReaction: studioReaction,
                                      outfit: outfit, ambientLife: false)
-                .frame(maxWidth: .infinity).frame(height: 266).padding(.bottom, 40)
+                .frame(maxWidth: .infinity).frame(height: 196).padding(.bottom, 52)
                 .contentShape(Rectangle())
                 .onTapGesture { triggerEmote(.wave) }
 
@@ -448,8 +463,8 @@ struct MolibooResidentWardrobeContent: View {
                         .accessibilityIdentifier("world.wardrobe.move")
                     }
                     .padding(4)
-                    .background(chipFill, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
+                    .modulaGlass(in: Capsule(), interactive: true, specular: true)
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.75))
                 }
 
                 Spacer(minLength: 6)
@@ -471,8 +486,8 @@ struct MolibooResidentWardrobeContent: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(chipFill, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
+                .modulaGlass(in: Capsule(), interactive: false, specular: true)
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.75))
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
@@ -542,8 +557,8 @@ struct MolibooResidentWardrobeContent: View {
             .foregroundStyle(active ? .primary : .tertiary)
             .frame(maxWidth: .infinity)
             .frame(minHeight: 38)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(active ? 0.10 : 0.04), lineWidth: 0.8))
+            .modulaGlass(in: Capsule(), interactive: active, specular: true)
+            .overlay(Capsule().strokeBorder(Color.white.opacity(active ? 0.22 : 0.08), lineWidth: 0.8))
         }
         .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
     }
@@ -590,27 +605,33 @@ struct MolibooResidentWardrobeContent: View {
     private func categoryTab(title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button {
             HapticEngine.shared.play(.selection)
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.80)) { action() }
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
+                action()
+            }
         } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 HStack(spacing: 5) {
                     Image(systemName: symbol)
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 13, weight: .semibold))
                     Text(title)
-                        .font(.subheadline.weight(selected ? .bold : .medium))
+                        .font(.system(size: 13, weight: selected ? .bold : .semibold, design: .rounded))
                         .lineLimit(1)
                 }
                 .foregroundStyle(selected ? .primary : .secondary)
-
-                Capsule()
-                    .fill(selected ? Color.accentColor : Color.clear)
-                    .frame(height: 2.5)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background {
+                    if selected {
+                        Capsule()
+                            .fill(Color.accentColor.opacity(0.20))
+                            .modulaGlass(in: Capsule(), interactive: false, tint: Color.accentColor.opacity(0.20), specular: true)
+                            .matchedGeometryEffect(id: "studio.cat.active", in: studioCatNS)
+                    }
+                }
             }
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     /// Tactile 3-column wardrobe piece grid immediately visible above the fold!
@@ -641,6 +662,7 @@ struct MolibooResidentWardrobeContent: View {
             }
         }
     }
+
 
     private func compactPieceCard(_ item: MolibooWardrobePiece, section: ResidentWardrobeCategory,
                                   dna: MolibooGenesisDNA, clean: ResidentOutfit) -> some View {

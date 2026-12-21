@@ -3706,7 +3706,7 @@ struct BoardView: View {
     var body: some View {
         let layout = store.layout
         GeometryReader { outer in
-            let topClearance = outer.safeAreaInsets.top
+            let topClearance: CGFloat = isEmbedded ? 0 : outer.safeAreaInsets.top
             // The shell floats its accessory strip and tab capsule
             // over the Board in both of its homes — embedded in Home's
             // Board tab and pushed as its own page — so the last
@@ -3786,7 +3786,7 @@ struct BoardView: View {
                 }
             }
         }
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarBackground(isEmbedded ? .automatic : .hidden, for: .navigationBar)
         // No forced scheme: wallpapers resolve luminous colours for the
         // scheme and canvas actually chosen (BoardWallpaperPaletteResolver).
         .navigationTitle(layout.pages.indices.contains(page) ? layout.pages[page].name : "Board")
@@ -4055,7 +4055,7 @@ struct BoardView: View {
                     }
                 }
                 .padding(.horizontal, inset)
-                .padding(.top, topClearance + 14)
+                .padding(.top, isEmbedded ? ModulaSpacing.sm : topClearance + 14)
                 .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.8), value: widgets)
                 if widgets.isEmpty {
                     // Centred in the page, not pinned under the bar.

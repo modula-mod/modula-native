@@ -337,9 +337,10 @@ struct HomeView: View {
                 homeFeedSwitcher
                 BoardView(isEmbedded: true)
             }
-            // Same top padding as the feed content, so the tab row rests
-            // at the identical Y on the Board as on a feed.
+            // Same top padding and full-bleed bottom edge as the feed content,
+            // so the tab row and content start rest at the identical Y with zero jump.
             .padding(.top, ModulaSpacing.xxs)
+            .ignoresSafeArea(.container, edges: .bottom)
             .transition(boardBranchTransition)
           } else {
             ScrollView {
@@ -438,7 +439,7 @@ struct HomeView: View {
         // on the house navigation timing, so the two pages travel
         // together as one pager. Clipped, so a page mid-slide can
         // never paint past Home's own frame.
-        .animation(ModulaMotion.animation(.navigation, personality: app.appearance.motion, reduceMotion: reduceMotion), value: showsBoard)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: showsBoard)
         // Home itself runs to the physical bottom edge (behind the home
         // indicator), so the feed below is not clipped at the bottom safe
         // area. Applied before .clipped(), which otherwise cuts at the
