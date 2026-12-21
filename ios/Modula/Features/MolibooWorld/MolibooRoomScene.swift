@@ -58,6 +58,12 @@ enum MolibooRoomSceneLayout {
     /// construction and nothing in the room can stretch.
     static func fittedRect(in bounds: CGRect) -> CGRect {
         guard bounds.width > 0, bounds.height > 0 else { return bounds }
+        let aspect = bounds.width / bounds.height
+        // Fill full-bleed room canvases cleanly edge-to-edge without an
+        // awkward empty band above the ceiling; clamp only extreme aspects.
+        if aspect >= 0.80 && aspect <= 1.75 {
+            return bounds
+        }
         let width = min(bounds.width, bounds.height * designAspect)
         let height = width / designAspect
         return CGRect(x: bounds.minX + (bounds.width - width) / 2,
@@ -351,6 +357,39 @@ enum MolibooRoomPaint {
 
         let back = CGRect(x: w * 0.14, y: h * 0.05, width: w * 0.72, height: h * 0.55)
         wallSurface(&ctx, in: Path(back), bounds: back, item: wall)
+
+        // Architectural crown molding along the ceiling-to-wall joint
+        let crown = CGRect(x: back.minX, y: back.minY, width: back.width, height: h * 0.014)
+        ctx.fill(Path(crown), with: .linearGradient(
+            Gradient(colors: [Color.white.opacity(0.65), wall.secondary.opacity(0.35)]),
+            startPoint: CGPoint(x: back.midX, y: crown.minY),
+            endPoint: CGPoint(x: back.midX, y: crown.maxY)))
+        ctx.fill(Path(CGRect(x: back.minX, y: crown.maxY, width: back.width, height: h * 0.006)),
+                 with: .color(Color.black.opacity(0.09)))
+
+        // Subtle dado rail / wainscoting molding across the lower wall
+        let dadoY = back.minY + back.height * 0.68
+        ctx.fill(Path(CGRect(x: back.minX, y: dadoY, width: back.width, height: back.maxY - dadoY)),
+                 with: .color(Color.black.opacity(0.045)))
+        ctx.fill(Path(CGRect(x: back.minX, y: dadoY - h * 0.005, width: back.width, height: h * 0.008)),
+                 with: .linearGradient(
+                    Gradient(colors: [Color.white.opacity(0.55), wall.secondary.opacity(0.45)]),
+                    startPoint: CGPoint(x: back.midX, y: dadoY - h * 0.005),
+                    endPoint: CGPoint(x: back.midX, y: dadoY + h * 0.003)))
+        ctx.fill(Path(CGRect(x: back.minX, y: dadoY + h * 0.003, width: back.width, height: h * 0.005)),
+                 with: .color(Color.black.opacity(0.07)))
+
+        // Corner ambient occlusion gradients where side walls meet the back wall
+        ctx.fill(Path(CGRect(x: back.minX, y: back.minY, width: w * 0.06, height: back.height)),
+                 with: .linearGradient(
+                    Gradient(colors: [Color.black.opacity(0.14), .clear]),
+                    startPoint: CGPoint(x: back.minX, y: back.midY),
+                    endPoint: CGPoint(x: back.minX + w * 0.06, y: back.midY)))
+        ctx.fill(Path(CGRect(x: back.maxX - w * 0.06, y: back.minY, width: w * 0.06, height: back.height)),
+                 with: .linearGradient(
+                    Gradient(colors: [.clear, Color.black.opacity(0.14)]),
+                    startPoint: CGPoint(x: back.maxX - w * 0.06, y: back.midY),
+                    endPoint: CGPoint(x: back.maxX, y: back.midY)))
         // Skirting where wall meets floor: a shadow line where the
         // wall's foot falls back, then the board itself, lit at its
         // top edge and quiet at its foot -- a strip of joinery, not
@@ -387,14 +426,17 @@ enum MolibooRoomPaint {
             // of light from the sill to the pool, brightest where it
             // leaves the glass. Day only -- at night the lamp answers
             // instead, further down.
-            if !period.isDark {
-                let shaft = polygon([p(0.425, 0.60), p(0.575, 0.60),
-                                     p(0.72, 0.97), p(0.28, 0.97)])
-                layer.fill(shaft, with: .linearGradient(
-                    Gradient(colors: [Color(red: 1, green: 0.96, blue: 0.82).opacity(0.10),
-                                      Color(red: 1, green: 0.96, blue: 0.82).opacity(0.0)]),
-                    startPoint: p(0.5, 0.60), endPoint: p(0.5, 0.97)))
-            }
+            // Volumetric window light shaft onto the wood floor — golden
+            // sunlight by day, soft silvery-blue moonlight at night.
+            let shaft = polygon([p(0.405, 0.60), p(0.595, 0.60),
+                                 p(0.76, 0.98), p(0.24, 0.98)])
+            let beamColor = period.isDark
+                ? Color(red: 0.70, green: 0.82, blue: 1.0)
+                : Color(red: 1.0, green: 0.95, blue: 0.78)
+            layer.fill(shaft, with: .linearGradient(
+                Gradient(colors: [beamColor.opacity(period.isDark ? 0.14 : 0.18),
+                                  beamColor.opacity(0.0)]),
+                startPoint: p(0.5, 0.60), endPoint: p(0.5, 0.98)))
         }
 
         // The window's light on the wall around it, laid down before
@@ -440,18 +482,41 @@ enum MolibooRoomPaint {
         // The hour, over everything: evening and night dim the room
         // the way the window already says they should, and a lit lamp
         // answers with its own warm pool. Day adds nothing.
+        // Soft floor contact shadows under bed & sofa so they feel grounded
+        softShadow(&ctx, cx: w * 0.195, cy: h * 0.89, w: w * 0.34, h: h * 0.06, strength: 0.18)
+        softShadow(&ctx, cx: w * 0.815, cy: h * 0.895, w: w * 0.32, h: h * 0.055, strength: 0.20)
+
         if period.isDark {
             ctx.fill(Path(CGRect(origin: .zero, size: size)),
                      with: .color(nightDim(period)))
+            // Soft moonlight spill around the arched window
+            let winCentre = p(0.50, 0.28)
+            ctx.fill(ellipse(cx: winCentre.x, cy: winCentre.y, w: w * 0.50, h: h * 0.48),
+                     with: .radialGradient(
+                        Gradient(colors: [Color(red: 0.68, green: 0.80, blue: 1.0).opacity(0.14),
+                                          Color(red: 0.68, green: 0.80, blue: 1.0).opacity(0)]),
+                        center: winCentre, startRadius: 0, endRadius: w * 0.26))
             if lit {
+                // Multi-layered warm tungsten lamp halo illuminating wall, sofa & floor
                 let centre = p(0.82, 0.38)
-                ctx.fill(ellipse(cx: centre.x, cy: centre.y, w: w * 0.62, h: h * 0.62),
+                ctx.fill(ellipse(cx: centre.x, cy: centre.y, w: w * 0.86, h: h * 0.86),
                          with: .radialGradient(
-                            Gradient(colors: [Color(red: 1, green: 0.82, blue: 0.48).opacity(0.42),
-                                              Color(red: 1, green: 0.82, blue: 0.48).opacity(0)]),
-                            center: centre, startRadius: 0, endRadius: w * 0.31))
+                            Gradient(stops: [
+                                .init(color: Color(red: 1.0, green: 0.86, blue: 0.54).opacity(0.52), location: 0.0),
+                                .init(color: Color(red: 1.0, green: 0.76, blue: 0.38).opacity(0.24), location: 0.42),
+                                .init(color: Color(red: 1.0, green: 0.72, blue: 0.34).opacity(0.0), location: 1.0),
+                            ]),
+                            center: centre, startRadius: 0, endRadius: w * 0.44))
             }
         }
+        // Subtle framing vignette to add depth & focus onto the Moliboo on the rug
+        ctx.fill(Path(CGRect(origin: .zero, size: size)),
+                 with: .radialGradient(
+                    Gradient(stops: [
+                        .init(color: .clear, location: 0.55),
+                        .init(color: Color.black.opacity(0.16), location: 1.0),
+                    ]),
+                    center: p(0.50, 0.55), startRadius: w * 0.20, endRadius: max(w, h) * 0.78))
     }
 
     // MARK: Surfaces

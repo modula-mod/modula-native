@@ -625,13 +625,15 @@ struct MolibooRoomView: View {
                 Text(item.name)
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .frame(height: 36, alignment: .topLeading)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.88)
                 Text(item.line)
                     .font(.caption)
                     .foregroundStyle(palette.secondary)
                     .lineLimit(2)
-                    .frame(height: 30, alignment: .topLeading)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 34, alignment: .topLeading)
                 HStack(spacing: 4) {
                     Image(systemName: chosen ? "sparkles" : "gift.fill")
                         .font(.caption2.weight(.bold))
@@ -643,7 +645,7 @@ struct MolibooRoomView: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .frame(height: dynamicTypeSize.isAccessibilitySize ? nil : 210)
+            .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? nil : 202)
             .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
         }
         .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))

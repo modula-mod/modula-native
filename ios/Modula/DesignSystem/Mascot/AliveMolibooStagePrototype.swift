@@ -80,6 +80,142 @@ struct AliveMolibooPalette: Equatable, Sendable {
 
 /// How one figure is coloured and proportioned. The prototype keeps its
 /// teal; a resident wears exactly its DNA palette, derived with bounds.
+/// Deterministic, DNA-derived anatomical & visual traits so every born Moliboo
+/// has a distinct, collectible silhouette, articulated hands, crest, eyes,
+/// cheeks, and coat markings — shared by both the live rig renderer and the
+/// DNA Trait Inspector so the character on stage and its traits always agree.
+struct MolibooCharacterTraits: Equatable, Sendable {
+    var bodySilhouette: String = "plushPear"
+    var handStyle: String = "pawBeans"
+    var crestStyle: String = "luminousBud"
+    var eyeStyle: String = "sparkleDeep"
+    var cheekStyle: String = "warmRose"
+    var markingStyle: String = "bellyCrescent"
+    var hasFeet: Bool = true
+
+    var bodySilhouetteLabel: String {
+        switch bodySilhouette {
+        case "plushPear": return "Plush Pear"
+        case "mochiCloud": return "Mochi Cloud"
+        case "acornDrop": return "Acorn Drop"
+        case "roundPebble": return "Round Pebble"
+        case "spiritBell": return "Spirit Bell"
+        case "sproutOrb": return "Sprout Orb"
+        default: return "Plush Pear"
+        }
+    }
+
+    var handStyleLabel: String {
+        switch handStyle {
+        case "pawBeans": return "Paw Beans"
+        case "cozyMittens": return "Cozy Mittens"
+        case "leafyCuffs": return "Leafy Cuffs"
+        case "starBracelets": return "Star Bracelets"
+        case "spiritHands": return "Spirit Hands"
+        case "plushSleeves": return "Plush Sleeves"
+        default: return "Paw Beans"
+        }
+    }
+
+    var crestStyleLabel: String {
+        switch crestStyle {
+        case "luminousBud": return "Luminous Bud"
+        case "twinSprout": return "Twin Sprout"
+        case "starAntenna": return "Star Antenna"
+        case "petalCrown": return "Petal Crown"
+        case "tuftPlume": return "Tuft Plume"
+        default: return "Luminous Bud"
+        }
+    }
+
+    var eyeStyleLabel: String {
+        switch eyeStyle {
+        case "sparkleDeep": return "Sparkle Deep"
+        case "starryWide": return "Starry Wide"
+        case "gentleAlmond": return "Gentle Almond"
+        case "catCurious": return "Cat Curious"
+        case "buttonBright": return "Button Bright"
+        default: return "Sparkle Deep"
+        }
+    }
+
+    var cheekStyleLabel: String {
+        switch cheekStyle {
+        case "warmRose": return "Warm Rose"
+        case "peachFreckles": return "Peach Freckles"
+        case "starDust": return "Star Dust"
+        case "softWhiskers": return "Soft Whiskers"
+        default: return "Warm Rose"
+        }
+    }
+
+    var markingStyleLabel: String {
+        switch markingStyle {
+        case "bellyCrescent": return "Belly Crescent"
+        case "foreheadStar": return "Forehead Star"
+        case "ombreCrown": return "Ombré Crown"
+        case "constellation": return "Constellation"
+        case "creamBelly": return "Cream Belly"
+        default: return "Belly Crescent"
+        }
+    }
+
+    static func derive(from dna: MolibooGenesisDNA) -> MolibooCharacterTraits {
+        let body = (dna.body ?? "orb").lowercased()
+        let key = [
+            body,
+            dna.silhouette ?? "",
+            dna.eyes ?? "",
+            dna.humour ?? dna.patience ?? "",
+            dna.palettePrimary ?? "",
+            dna.paletteSecondary ?? "",
+            dna.paletteAccent ?? "",
+            dna.curiosity.map(String.init) ?? "",
+            dna.energy.map(String.init) ?? "",
+            dna.sociability.map(String.init) ?? "",
+        ].joined(separator: "|")
+
+        // FNV-1a 64-bit deterministic hash (pure, cross-run stable)
+        var hash: UInt64 = 14695981039346656037
+        for byte in key.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+
+        let silhouettes: [String] = switch body {
+        case "wisp": ["spiritBell", "acornDrop"]
+        case "puff": ["mochiCloud", "plushPear", "sproutOrb"]
+        case "orb": ["plushPear", "sproutOrb", "roundPebble", "mochiCloud"]
+        case "sprite": ["acornDrop", "plushPear", "sproutOrb"]
+        default: ["plushPear", "acornDrop", "roundPebble", "mochiCloud"]
+        }
+        let hands: [String] = switch body {
+        case "wisp": ["spiritHands", "starBracelets", "leafyCuffs"]
+        case "orb": ["pawBeans", "starBracelets", "cozyMittens", "leafyCuffs"]
+        case "sprite": ["leafyCuffs", "starBracelets", "spiritHands", "cozyMittens"]
+        default: ["pawBeans", "cozyMittens", "plushSleeves", "starBracelets"]
+        }
+        let crests = ["luminousBud", "twinSprout", "starAntenna", "petalCrown", "tuftPlume"]
+        let eyes: [String] = switch (dna.eyes ?? "round").lowercased() {
+        case "bright", "sparkle": ["sparkleDeep", "starryWide", "buttonBright"]
+        case "sleepy": ["gentleAlmond", "catCurious"]
+        default: ["sparkleDeep", "starryWide", "gentleAlmond", "catCurious", "buttonBright"]
+        }
+        let cheeks = ["warmRose", "peachFreckles", "starDust", "softWhiskers"]
+        let markings = ["bellyCrescent", "foreheadStar", "ombreCrown", "constellation", "creamBelly"]
+
+        return MolibooCharacterTraits(
+            bodySilhouette: silhouettes[Int(hash % UInt64(silhouettes.count))],
+            handStyle: hands[Int((hash >> 6) % UInt64(hands.count))],
+            crestStyle: crests[Int((hash >> 12) % UInt64(crests.count))],
+            eyeStyle: eyes[Int((hash >> 18) % UInt64(eyes.count))],
+            cheekStyle: cheeks[Int((hash >> 24) % UInt64(cheeks.count))],
+            markingStyle: markings[Int((hash >> 30) % UInt64(markings.count))],
+            hasFeet: body != "wisp"
+        )
+    }
+}
+
 struct AliveMolibooFigureStyle: Equatable {
     var palette = AliveMolibooPalette(
         primary: MolibooRGB(red: 0.30, green: 0.80, blue: 0.72),
@@ -90,6 +226,7 @@ struct AliveMolibooFigureStyle: Equatable {
     var eyeSet = "round"
     /// Nil is the exact legacy v1 path.
     var identity: MolibooDNAV2Identity? = nil
+    var characterTraits = MolibooCharacterTraits()
 }
 
 /// One journey across the stage, as a value. Keeping it out of the view
@@ -783,20 +920,104 @@ enum AliveMolibooRigRenderer {
                         center: centre, startRadius: 0, endRadius: CGFloat(radius))
     }
 
-    /// A mochi body, not an egg: gentle top, fuller low cheeks, settled base.
-    private static func mochiPath(w: Double, h: Double) -> Path {
+    /// Sculpted, organic plush character silhouettes per DNA variant —
+    /// never a flat-bottomed dome blob: each contour has a rounded crown,
+    /// gentle cheek/belly taper, and a soft curved base.
+    private static func sculptedBodyPath(variant: String, w: Double, h: Double) -> Path {
         var p = Path()
-        p.move(to: CGPoint(x: 0, y: -h / 2))
-        p.addCurve(to: CGPoint(x: w / 2, y: h * 0.04),
-                   control1: CGPoint(x: w * 0.30, y: -h * 0.50), control2: CGPoint(x: w * 0.50, y: -h * 0.30))
-        p.addCurve(to: CGPoint(x: w * 0.33, y: h * 0.45),
-                   control1: CGPoint(x: w * 0.50, y: h * 0.30), control2: CGPoint(x: w * 0.45, y: h * 0.42))
-        p.addCurve(to: CGPoint(x: -w * 0.33, y: h * 0.45),
-                   control1: CGPoint(x: w * 0.15, y: h * 0.52), control2: CGPoint(x: -w * 0.15, y: h * 0.52))
-        p.addCurve(to: CGPoint(x: -w / 2, y: h * 0.04),
-                   control1: CGPoint(x: -w * 0.45, y: h * 0.42), control2: CGPoint(x: -w * 0.50, y: h * 0.30))
-        p.addCurve(to: CGPoint(x: 0, y: -h / 2),
-                   control1: CGPoint(x: -w * 0.50, y: -h * 0.30), control2: CGPoint(x: -w * 0.30, y: -h * 0.50))
+        switch variant {
+        case "mochiCloud":
+            // Pillowy cloud-plush with soft upper cheek lobes and rounded base
+            p.move(to: CGPoint(x: 0, y: -h * 0.50))
+            p.addCurve(to: CGPoint(x: w * 0.44, y: -h * 0.14),
+                       control1: CGPoint(x: w * 0.24, y: -h * 0.51),
+                       control2: CGPoint(x: w * 0.43, y: -h * 0.36))
+            p.addCurve(to: CGPoint(x: w * 0.50, y: h * 0.18),
+                       control1: CGPoint(x: w * 0.52, y: -h * 0.02),
+                       control2: CGPoint(x: w * 0.54, y: h * 0.08))
+            p.addCurve(to: CGPoint(x: w * 0.24, y: h * 0.48),
+                       control1: CGPoint(x: w * 0.46, y: h * 0.36),
+                       control2: CGPoint(x: w * 0.36, y: h * 0.46))
+            p.addCurve(to: CGPoint(x: -w * 0.24, y: h * 0.48),
+                       control1: CGPoint(x: w * 0.10, y: h * 0.53),
+                       control2: CGPoint(x: -w * 0.10, y: h * 0.53))
+            p.addCurve(to: CGPoint(x: -w * 0.50, y: h * 0.18),
+                       control1: CGPoint(x: -w * 0.36, y: h * 0.46),
+                       control2: CGPoint(x: -w * 0.46, y: h * 0.36))
+            p.addCurve(to: CGPoint(x: -w * 0.44, y: -h * 0.14),
+                       control1: CGPoint(x: -w * 0.54, y: h * 0.08),
+                       control2: CGPoint(x: -w * 0.52, y: -h * 0.02))
+            p.addCurve(to: CGPoint(x: 0, y: -h * 0.50),
+                       control1: CGPoint(x: -w * 0.43, y: -h * 0.36),
+                       control2: CGPoint(x: -w * 0.24, y: -h * 0.51))
+        case "acornDrop":
+            // Cozy sculpted pear-acorn with rounded crown and cuddly rounded bottom
+            p.move(to: CGPoint(x: 0, y: -h * 0.52))
+            p.addCurve(to: CGPoint(x: w * 0.45, y: -h * 0.08),
+                       control1: CGPoint(x: w * 0.28, y: -h * 0.52),
+                       control2: CGPoint(x: w * 0.46, y: -h * 0.32))
+            p.addCurve(to: CGPoint(x: w * 0.36, y: h * 0.38),
+                       control1: CGPoint(x: w * 0.48, y: h * 0.14),
+                       control2: CGPoint(x: w * 0.46, y: h * 0.28))
+            p.addCurve(to: CGPoint(x: 0, y: h * 0.52),
+                       control1: CGPoint(x: w * 0.26, y: h * 0.49),
+                       control2: CGPoint(x: w * 0.12, y: h * 0.52))
+            p.addCurve(to: CGPoint(x: -w * 0.36, y: h * 0.38),
+                       control1: CGPoint(x: -w * 0.12, y: h * 0.52),
+                       control2: CGPoint(x: -w * 0.26, y: h * 0.49))
+            p.addCurve(to: CGPoint(x: -w * 0.45, y: -h * 0.08),
+                       control1: CGPoint(x: -w * 0.46, y: h * 0.28),
+                       control2: CGPoint(x: -w * 0.48, y: h * 0.14))
+            p.addCurve(to: CGPoint(x: 0, y: -h * 0.52),
+                       control1: CGPoint(x: -w * 0.46, y: -h * 0.32),
+                       control2: CGPoint(x: -w * 0.28, y: -h * 0.52))
+        case "roundPebble", "sproutOrb":
+            // Collectible vinyl-plush rounded silhouette with subtle cheek fullness
+            p.move(to: CGPoint(x: 0, y: -h * 0.51))
+            p.addCurve(to: CGPoint(x: w * 0.49, y: h * 0.04),
+                       control1: CGPoint(x: w * 0.30, y: -h * 0.51),
+                       control2: CGPoint(x: w * 0.49, y: -h * 0.28))
+            p.addCurve(to: CGPoint(x: w * 0.28, y: h * 0.46),
+                       control1: CGPoint(x: w * 0.49, y: h * 0.28),
+                       control2: CGPoint(x: w * 0.41, y: h * 0.41))
+            p.addCurve(to: CGPoint(x: -w * 0.28, y: h * 0.46),
+                       control1: CGPoint(x: w * 0.12, y: h * 0.53),
+                       control2: CGPoint(x: -w * 0.12, y: h * 0.53))
+            p.addCurve(to: CGPoint(x: -w * 0.49, y: h * 0.04),
+                       control1: CGPoint(x: -w * 0.41, y: h * 0.41),
+                       control2: CGPoint(x: -w * 0.49, y: h * 0.28))
+            p.addCurve(to: CGPoint(x: 0, y: -h * 0.51),
+                       control1: CGPoint(x: -w * 0.49, y: -h * 0.28),
+                       control2: CGPoint(x: -w * 0.30, y: -h * 0.51))
+        case "spiritBell":
+            return dropPath(w: w, h: h)
+        default:
+            // "plushPear": iconic sculpted plush silhouette — gently tapered
+            // head curving into fuller cozy cheeks & a soft rounded belly base
+            p.move(to: CGPoint(x: 0, y: -h * 0.52))
+            p.addCurve(to: CGPoint(x: w * 0.43, y: -h * 0.12),
+                       control1: CGPoint(x: w * 0.24, y: -h * 0.52),
+                       control2: CGPoint(x: w * 0.40, y: -h * 0.36))
+            p.addCurve(to: CGPoint(x: w * 0.49, y: h * 0.18),
+                       control1: CGPoint(x: w * 0.47, y: h * 0.01),
+                       control2: CGPoint(x: w * 0.51, y: h * 0.09))
+            p.addCurve(to: CGPoint(x: w * 0.25, y: h * 0.48),
+                       control1: CGPoint(x: w * 0.47, y: h * 0.35),
+                       control2: CGPoint(x: w * 0.37, y: h * 0.45))
+            p.addCurve(to: CGPoint(x: -w * 0.25, y: h * 0.48),
+                       control1: CGPoint(x: w * 0.11, y: h * 0.53),
+                       control2: CGPoint(x: -w * 0.11, y: h * 0.53))
+            p.addCurve(to: CGPoint(x: -w * 0.49, y: h * 0.18),
+                       control1: CGPoint(x: -w * 0.37, y: h * 0.45),
+                       control2: CGPoint(x: -w * 0.47, y: h * 0.35))
+            p.addCurve(to: CGPoint(x: -w * 0.43, y: -h * 0.12),
+                       control1: CGPoint(x: -w * 0.51, y: h * 0.09),
+                       control2: CGPoint(x: -w * 0.47, y: h * 0.01))
+            p.addCurve(to: CGPoint(x: 0, y: -h * 0.52),
+                       control1: CGPoint(x: -w * 0.40, y: -h * 0.36),
+                       control2: CGPoint(x: -w * 0.24, y: -h * 0.52))
+        }
+        p.closeSubpath()
         return p
     }
 
@@ -815,70 +1036,160 @@ enum AliveMolibooRigRenderer {
         return p
     }
 
-    /// The catalogue volumetric recipe (ModulaMascotFigure), in Canvas and
-    /// without per-frame blur: radial shading, AO, subsurface, rim and top
-    /// glow as clipped gradient strokes, outline, specular, soft belly/blush.
+    /// Plush grounded feet peeking out below non-wisp bodies so floating-blob
+    /// beings have real collectible anatomy instead of a flat bottom shelf.
+    private static func drawPlushFeet(w: Double, h: Double, pal: AliveMolibooPalette,
+                                      in ctx: GraphicsContext) {
+        let footW = w * 0.21
+        let footH = h * 0.14
+        let footY = h * 0.46
+        for side in [-1.0, 1.0] {
+            var fctx = ctx
+            fctx.translateBy(x: CGFloat(side * w * 0.20), y: CGFloat(footY))
+            fctx.rotate(by: .degrees(side * 10))
+            let foot = Path(ellipseIn: rect(footW, footH))
+            fctx.fill(foot, with: radial(
+                [(pal.light.blended(toward: pal.mid, amount: 0.35).color, 0),
+                 (pal.mid.color, 0.58),
+                 (pal.dark.color, 1)],
+                centre: CGPoint(x: -footW * 0.12, y: -footH * 0.22),
+                radius: footW * 0.85))
+            // Soft pink/warm paw pad peek
+            fctx.fill(Path(ellipseIn: rect(footW * 0.42, footH * 0.38, dy: footH * 0.12)),
+                      with: .color(pal.blush.blended(toward: pal.belly, amount: 0.35).color.opacity(0.65)))
+            fctx.stroke(foot, with: .color(pal.outline.color.opacity(0.62)),
+                        lineWidth: max(1.2, w * 0.014))
+        }
+    }
+
+    /// Rich volumetric plush body shader with subsurface bounce, rim light,
+    /// deterministic DNA coat markings, and layered DNA blush cheeks.
     private static func shadedBody(_ path: Path, w: Double, h: Double,
-                                   pal: AliveMolibooPalette, belly: Bool, in ctx: GraphicsContext) {
-        ctx.fill(path, with: radial([(pal.light.color, 0),
-                                     (pal.light.blended(toward: pal.mid, amount: 0.65).color, 0.38),
-                                     (pal.mid.color, 0.72), (pal.dark.color, 1)],
-                                    centre: CGPoint(x: -w * 0.15, y: -h * 0.28), radius: w * 0.92))
+                                   pal: AliveMolibooPalette, belly: Bool,
+                                   traits: MolibooCharacterTraits, in ctx: GraphicsContext) {
+        if traits.hasFeet {
+            drawPlushFeet(w: w, h: h, pal: pal, in: ctx)
+        }
+        // Main volumetric radial fill
+        ctx.fill(path, with: radial(
+            [(pal.light.blended(toward: MolibooRGB(red: 1, green: 0.99, blue: 0.96), amount: 0.22).color, 0),
+             (pal.light.color, 0.28),
+             (pal.mid.color, 0.68),
+             (pal.dark.color, 1)],
+            centre: CGPoint(x: -w * 0.16, y: -h * 0.30), radius: w * 0.96))
+
         var clipped = ctx
         clipped.clip(to: path)
-        clipped.fill(Path(rect(w, h)), with: .linearGradient(
-            Gradient(stops: [.init(color: .clear, location: 0.62),
-                             .init(color: pal.dark.color.opacity(0.42), location: 1)]),
-            startPoint: CGPoint(x: 0, y: -h / 2), endPoint: CGPoint(x: 0, y: h / 2)))
-        clipped.fill(Path(rect(w, h)), with: radial(
-            [(pal.accent.color.opacity(0.16), 0), (.clear, 1)],
-            centre: CGPoint(x: 0, y: h * 0.48), radius: w * 0.42))
+
+        // Subtle lower-body ambient occlusion + warm subsurface bounce
+        clipped.fill(Path(rect(w, h * 1.1)), with: .linearGradient(
+            Gradient(stops: [.init(color: .clear, location: 0.58),
+                             .init(color: pal.dark.color.opacity(0.40), location: 1)]),
+            startPoint: CGPoint(x: 0, y: -h / 2), endPoint: CGPoint(x: 0, y: h * 0.54)))
+        clipped.fill(Path(rect(w, h * 1.1)), with: radial(
+            [(pal.accent.color.opacity(0.18), 0), (.clear, 1)],
+            centre: CGPoint(x: 0, y: h * 0.44), radius: w * 0.44))
+
+        // DNA coat markings (soft, iconic, never wallpaper)
+        switch traits.markingStyle {
+        case "ombreCrown":
+            clipped.fill(Path(rect(w, h * 0.48, dy: -h * 0.30)), with: .linearGradient(
+                Gradient(colors: [pal.accent.color.opacity(0.22), .clear]),
+                startPoint: CGPoint(x: 0, y: -h * 0.52), endPoint: CGPoint(x: 0, y: -h * 0.04)))
+        case "foreheadStar":
+            let sy = -h * 0.30
+            var star = Path()
+            let rOut = w * 0.048, rIn = w * 0.020
+            for i in 0..<8 {
+                let angle = Double(i) * .pi / 4.0 - .pi / 2.0
+                let r = i % 2 == 0 ? rOut : rIn
+                let pt = CGPoint(x: cos(angle) * r, y: sy + sin(angle) * r)
+                if i == 0 { star.move(to: pt) } else { star.addLine(to: pt) }
+            }
+            star.closeSubpath()
+            clipped.fill(star, with: .color(pal.belly.color.opacity(0.85)))
+            clipped.stroke(star, with: .color(pal.accent.color.opacity(0.35)), lineWidth: 1)
+        case "constellation":
+            for (dx, dy, r) in [(-0.18, -0.34, 0.016), (-0.06, -0.39, 0.022), (0.08, -0.35, 0.015), (0.19, -0.30, 0.018)] {
+                clipped.fill(Path(ellipseIn: rect(w * r * 2, w * r * 2, dx: w * dx, dy: h * dy)),
+                             with: .color(pal.belly.color.opacity(0.75)))
+            }
+        default:
+            break
+        }
+
         if belly {
-            // Small, low and soft-edged — never a white circle in the face.
-            clipped.fill(Path(ellipseIn: rect(w * 0.46, h * 0.34, dy: h * 0.36)), with: radial(
-                [(pal.belly.color.opacity(0.78), 0), (pal.belly.color.opacity(0.55), 0.7), (.clear, 1)],
-                centre: CGPoint(x: 0, y: h * 0.32), radius: w * 0.25))
-        }
-        // Rim light lower-right + inner top glow (gradient strokes, no blur).
-        clipped.stroke(path, with: .linearGradient(
-            Gradient(stops: [.init(color: .clear, location: 0.45),
-                             .init(color: pal.light.color.opacity(0.8), location: 1)]),
-            startPoint: CGPoint(x: -w / 2, y: -h / 2), endPoint: CGPoint(x: w / 2, y: h / 2)),
-            lineWidth: max(2, w * 0.045))
-        clipped.stroke(path, with: .linearGradient(
-            Gradient(colors: [Color(red: 1, green: 0.94, blue: 0.82).opacity(0.34), .clear]),
-            startPoint: CGPoint(x: 0, y: -h / 2), endPoint: CGPoint(x: 0, y: 0)),
-            lineWidth: max(1.5, w * 0.028))
-        // Matte pigment, not vinyl (2026-12-13): a few fixed soft blotches
-        // and edge darkening, no hard specular dot, sheen kept faint and
-        // warm. This is still Canvas vector, plainer than watercolour.
-        for (x, y, r, dark) in [(-0.30, 0.26, 0.20, true), (0.34, -0.18, 0.16, false),
-                                (0.12, 0.38, 0.18, true), (-0.38, -0.08, 0.13, false),
-                                (0.40, 0.30, 0.12, true)] {
-            clipped.fill(Path(ellipseIn: rect(w * r * 2, h * r * 1.4, dx: w * x, dy: h * y)),
-                         with: radial([((dark ? pal.dark : pal.light).color.opacity(0.13), 0), (.clear, 1)],
-                                      centre: CGPoint(x: w * x, y: h * y), radius: w * r))
-        }
-        // Blush: two warm lobes, low on the cheeks.
-        for side in [-1.0, 1.0] {
-            for (dx, dy, r, a) in [(0.30, 0.15, 0.105, 0.58), (0.24, 0.08, 0.065, 0.38)] {
-                clipped.fill(Path(ellipseIn: rect(w * r * 2, h * r * 1.25, dx: side * w * dx, dy: h * dy)),
-                             with: radial([(pal.blush.color.opacity(a), 0),
-                                           (pal.blush.color.opacity(a * 0.5), 0.65), (.clear, 1)],
-                                          centre: CGPoint(x: side * w * dx, y: h * dy), radius: w * r))
+            // Soft sculpted cream belly patch
+            clipped.fill(Path(ellipseIn: rect(w * 0.50, h * 0.36, dy: h * 0.35)), with: radial(
+                [(pal.belly.color.opacity(0.86), 0),
+                 (pal.belly.color.opacity(0.62), 0.68),
+                 (.clear, 1)],
+                centre: CGPoint(x: 0, y: h * 0.32), radius: w * 0.28))
+            if traits.markingStyle == "bellyCrescent" {
+                var arc = Path()
+                arc.addArc(center: CGPoint(x: 0, y: h * 0.25), radius: CGFloat(w * 0.10),
+                           startAngle: .degrees(20), endAngle: .degrees(160), clockwise: false)
+                clipped.stroke(arc, with: .color(pal.accent.color.opacity(0.28)),
+                               style: StrokeStyle(lineWidth: max(1.5, w * 0.016), lineCap: .round))
             }
         }
-        clipped.fill(Path(ellipseIn: rect(w * 0.34, h * 0.18, dx: -w * 0.18, dy: -h * 0.32)),
-                     with: radial([(Color(red: 1, green: 0.96, blue: 0.88).opacity(0.17), 0), (.clear, 1)],
-                                  centre: CGPoint(x: -w * 0.18, y: -h * 0.32), radius: w * 0.18))
-        // Variable warm line: a soft full outline, stronger on the shade side.
-        ctx.stroke(path, with: .color(pal.outline.color.opacity(0.42)),
-                   lineWidth: max(1.2, w * 0.013))
-        ctx.stroke(path, with: .linearGradient(
-            Gradient(stops: [.init(color: .clear, location: 0.30),
-                             .init(color: pal.outline.color.opacity(0.72), location: 1)]),
+
+        // Crisp inner rim light (lower-right + soft crown glow)
+        clipped.stroke(path, with: .linearGradient(
+            Gradient(stops: [.init(color: .clear, location: 0.42),
+                             .init(color: pal.light.color.opacity(0.85), location: 1)]),
             startPoint: CGPoint(x: -w / 2, y: -h / 2), endPoint: CGPoint(x: w / 2, y: h / 2)),
-            lineWidth: max(1.6, w * 0.018))
+            lineWidth: max(2.2, w * 0.048))
+        clipped.stroke(path, with: .linearGradient(
+            Gradient(colors: [Color(red: 1, green: 0.96, blue: 0.88).opacity(0.45), .clear]),
+            startPoint: CGPoint(x: 0, y: -h / 2), endPoint: CGPoint(x: 0, y: 0)),
+            lineWidth: max(1.8, w * 0.032))
+
+        // Plush forehead specular sheen
+        clipped.fill(Path(ellipseIn: rect(w * 0.36, h * 0.16, dx: -w * 0.16, dy: -h * 0.34)),
+                     with: radial([(Color.white.opacity(0.26), 0), (.clear, 1)],
+                                  centre: CGPoint(x: -w * 0.16, y: -h * 0.34), radius: w * 0.19))
+
+        // Layered DNA blush cheeks
+        for side in [-1.0, 1.0] {
+            for (dx, dy, r, a) in [(0.29, 0.14, 0.11, 0.62), (0.23, 0.09, 0.068, 0.40)] {
+                clipped.fill(Path(ellipseIn: rect(w * r * 2, h * r * 1.25, dx: side * w * dx, dy: h * dy)),
+                             with: radial([(pal.blush.color.opacity(a), 0),
+                                           (pal.blush.color.opacity(a * 0.45), 0.65), (.clear, 1)],
+                                          centre: CGPoint(x: side * w * dx, y: h * dy), radius: w * r))
+            }
+            switch traits.cheekStyle {
+            case "peachFreckles":
+                for (fx, fy) in [(0.25, 0.13), (0.29, 0.16), (0.33, 0.12)] {
+                    clipped.fill(Path(ellipseIn: rect(w * 0.018, w * 0.018, dx: side * w * fx, dy: h * fy)),
+                                 with: .color(pal.dark.color.opacity(0.45)))
+                }
+            case "starDust":
+                for (fx, fy, r) in [(0.26, 0.12, 0.015), (0.31, 0.16, 0.012)] {
+                    clipped.fill(Path(ellipseIn: rect(w * r * 2, w * r * 2, dx: side * w * fx, dy: h * fy)),
+                                 with: .color(Color.white.opacity(0.75)))
+                }
+            case "softWhiskers":
+                for dy in [0.11, 0.16] {
+                    var whisker = Path()
+                    whisker.move(to: CGPoint(x: side * w * 0.25, y: h * dy))
+                    whisker.addLine(to: CGPoint(x: side * w * 0.34, y: h * (dy - 0.01)))
+                    clipped.stroke(whisker, with: .color(pal.outline.color.opacity(0.32)),
+                                   style: StrokeStyle(lineWidth: max(1, w * 0.010), lineCap: .round))
+                }
+            default:
+                break
+            }
+        }
+
+        // Clean warm variable outline
+        ctx.stroke(path, with: .color(pal.outline.color.opacity(0.48)),
+                   lineWidth: max(1.4, w * 0.015))
+        ctx.stroke(path, with: .linearGradient(
+            Gradient(stops: [.init(color: .clear, location: 0.28),
+                             .init(color: pal.outline.color.opacity(0.76), location: 1)]),
+            startPoint: CGPoint(x: -w / 2, y: -h / 2), endPoint: CGPoint(x: w / 2, y: h / 2)),
+            lineWidth: max(1.8, w * 0.020))
     }
 
     private static func shadedEllipse(w: Double, h: Double, pal: AliveMolibooPalette,
@@ -890,10 +1201,105 @@ enum AliveMolibooRigRenderer {
         ctx.stroke(path, with: .color(pal.outline.color.opacity(0.7)), lineWidth: max(1, w * 0.05))
     }
 
+    /// Sculpted articulated arms & hands per DNA handStyle — angling
+    /// naturally outward and expressing wave, dance, celebrate, and pet.
+    private static func drawArticulatedHand(side: Double, w: Double, h: Double,
+                                            pal: AliveMolibooPalette,
+                                            handStyle: String, in ctx: GraphicsContext) {
+        let aw = w * 1.32
+        let ah = h * 1.24
+        var hctx = ctx
+        hctx.rotate(by: .degrees(side * -18))
+
+        // Sculpted tapered arm-to-paw silhouette
+        var arm = Path()
+        arm.move(to: CGPoint(x: 0, y: -ah * 0.48))
+        arm.addCurve(to: CGPoint(x: aw * 0.46, y: ah * 0.08),
+                     control1: CGPoint(x: aw * 0.34, y: -ah * 0.46),
+                     control2: CGPoint(x: aw * 0.48, y: -ah * 0.18))
+        arm.addCurve(to: CGPoint(x: 0, y: ah * 0.50),
+                     control1: CGPoint(x: aw * 0.45, y: ah * 0.36),
+                     control2: CGPoint(x: aw * 0.24, y: ah * 0.50))
+        arm.addCurve(to: CGPoint(x: -aw * 0.46, y: ah * 0.08),
+                     control1: CGPoint(x: -aw * 0.24, y: ah * 0.50),
+                     control2: CGPoint(x: -aw * 0.45, y: ah * 0.36))
+        arm.addCurve(to: CGPoint(x: 0, y: -ah * 0.48),
+                     control1: CGPoint(x: -aw * 0.48, y: -ah * 0.18),
+                     control2: CGPoint(x: -aw * 0.34, y: -ah * 0.46))
+        arm.closeSubpath()
+
+        if handStyle == "spiritHands" {
+            hctx.fill(arm, with: radial(
+                [(Color.white.opacity(0.92), 0),
+                 (pal.accentLight.color.opacity(0.88), 0.45),
+                 (pal.accent.color.opacity(0.65), 1)],
+                centre: CGPoint(x: -aw * 0.1, y: -ah * 0.15), radius: max(aw, ah) * 0.72))
+            hctx.stroke(arm, with: .color(pal.accent.color.opacity(0.75)), lineWidth: max(1.2, aw * 0.045))
+            return
+        }
+
+        hctx.fill(arm, with: radial(
+            [(pal.light.color, 0),
+             (pal.mid.color, 0.62),
+             (pal.dark.color, 1)],
+            centre: CGPoint(x: -aw * 0.16, y: -ah * 0.26), radius: max(aw, ah) * 0.90))
+
+        // Style-specific hand character details
+        switch handStyle {
+        case "pawBeans":
+            // Cute warm pink paw pad + 3 tiny toe beans
+            let padColor = pal.blush.blended(toward: pal.belly, amount: 0.25).color.opacity(0.78)
+            hctx.fill(Path(ellipseIn: rect(aw * 0.34, ah * 0.24, dy: ah * 0.14)), with: .color(padColor))
+            for (tx, ty) in [(-0.18, -0.04), (0.0, -0.09), (0.18, -0.04)] {
+                hctx.fill(Path(ellipseIn: rect(aw * 0.13, ah * 0.11, dx: aw * tx, dy: ah * ty)), with: .color(padColor))
+            }
+        case "cozyMittens":
+            // Little thumb bump + cream stitched cuff
+            let thumb = Path(ellipseIn: rect(aw * 0.32, ah * 0.24, dx: -side * aw * 0.34, dy: -ah * 0.02))
+            hctx.fill(thumb, with: .color(pal.mid.color))
+            hctx.stroke(thumb, with: .color(pal.outline.color.opacity(0.55)), lineWidth: max(1, aw * 0.04))
+            var cuff = Path()
+            cuff.move(to: CGPoint(x: -aw * 0.34, y: -ah * 0.26))
+            cuff.addQuadCurve(to: CGPoint(x: aw * 0.34, y: -ah * 0.26), control: CGPoint(x: 0, y: -ah * 0.16))
+            hctx.stroke(cuff, with: .color(pal.belly.color.opacity(0.92)),
+                        style: StrokeStyle(lineWidth: max(2.2, aw * 0.11), lineCap: .round))
+        case "starBracelets":
+            var band = Path()
+            band.move(to: CGPoint(x: -aw * 0.34, y: -ah * 0.22))
+            band.addQuadCurve(to: CGPoint(x: aw * 0.34, y: -ah * 0.22), control: CGPoint(x: 0, y: -ah * 0.12))
+            hctx.stroke(band, with: .color(pal.accent.color.opacity(0.92)),
+                        style: StrokeStyle(lineWidth: max(2, aw * 0.08), lineCap: .round))
+            hctx.fill(Path(ellipseIn: rect(aw * 0.18, aw * 0.18, dy: -ah * 0.16)),
+                      with: .color(Color.white.opacity(0.92)))
+        case "leafyCuffs":
+            for lside in [-1.0, 1.0] {
+                var lf = hctx
+                lf.translateBy(x: CGFloat(lside * aw * 0.24), y: CGFloat(-ah * 0.28))
+                lf.rotate(by: .degrees(lside * 32))
+                lf.fill(Path(ellipseIn: rect(aw * 0.34, ah * 0.16)),
+                        with: .color(pal.accent.color.opacity(0.85)))
+            }
+        case "plushSleeves":
+            var cuff = Path()
+            cuff.move(to: CGPoint(x: -aw * 0.38, y: -ah * 0.20))
+            cuff.addQuadCurve(to: CGPoint(x: aw * 0.38, y: -ah * 0.20), control: CGPoint(x: 0, y: -ah * 0.08))
+            hctx.stroke(cuff, with: .color(pal.accentLight.color.opacity(0.90)),
+                        style: StrokeStyle(lineWidth: max(2.4, aw * 0.12), lineCap: .round))
+        default:
+            break
+        }
+
+        // Specular & crisp outline
+        hctx.fill(Path(ellipseIn: rect(aw * 0.26, ah * 0.16, dx: -aw * 0.12, dy: -ah * 0.20)),
+                  with: .color(Color.white.opacity(0.28)))
+        hctx.stroke(arm, with: .color(pal.outline.color.opacity(0.68)), lineWidth: max(1.2, aw * 0.045))
+    }
+
     private static func draw(part: MolibooRig.Part, slot: String, in ctx: GraphicsContext,
                              style: AliveMolibooFigureStyle,
                              width w: Double, height h: Double, unit: Double = 0) {
         let pal = style.palette
+        let traits = style.characterTraits
         if let identity = style.identity {
             switch (slot, part.ref) {
             case ("body", _):
@@ -917,11 +1323,15 @@ enum AliveMolibooRigRenderer {
         }
         switch (slot, part.ref) {
         case ("body", "native:drop"):
-            shadedBody(dropPath(w: w, h: h), w: w, h: h, pal: pal, belly: false, in: ctx)
+            var dropTraits = traits
+            dropTraits.hasFeet = false
+            shadedBody(dropPath(w: w, h: h), w: w, h: h, pal: pal, belly: false, traits: dropTraits, in: ctx)
         case ("body", _):
-            shadedBody(mochiPath(w: w, h: h), w: w, h: h, pal: pal, belly: true, in: ctx)
+            shadedBody(sculptedBodyPath(variant: traits.bodySilhouette, w: w, h: h),
+                       w: w, h: h, pal: pal, belly: true, traits: traits, in: ctx)
         case ("armL", _), ("armR", _):
-            shadedEllipse(w: w, h: h, pal: pal, in: ctx)   // stubby paw/fin
+            drawArticulatedHand(side: slot == "armR" ? 1.0 : -1.0, w: w, h: h,
+                                pal: pal, handStyle: traits.handStyle, in: ctx)
         case ("footL", _), ("footR", _):
             shadedEllipse(w: w, h: h, pal: pal, in: ctx)
             for offset in [-0.20, 0.0, 0.20] {
@@ -932,30 +1342,47 @@ enum AliveMolibooRigRenderer {
                            style: StrokeStyle(lineWidth: max(1.2, w * 0.04), lineCap: .round))
             }
         case (_, "native:eye/bead"):
-            // Glossy bead: radial ink, iris glow from below, pupil, two
-            // catchlights. Sleepy DNA lowers the lid (a shorter eye) —
-            // never an arc struck through it, never lashes.
-            let w = w * 1.14, h = h * 1.10
-            let eh = style.eyeSet == "sleepy" ? h * 0.76 : h
-            let eye = Path(ellipseIn: rect(w, eh, dy: (h - eh) * 0.25))
-            ctx.fill(eye, with: radial([(Color(red: 0.14, green: 0.19, blue: 0.26), 0),
-                                        (ink, 0.6), (Color(red: 0.03, green: 0.05, blue: 0.09), 1)],
-                                       centre: CGPoint(x: -w * 0.1, y: -eh * 0.2), radius: eh * 0.8))
+            // Expressive next-level eye: rich dark-to-colored vertical iris
+            // gradient, luminous lower-iris crescent bounce, crisp multi-catchlights,
+            // and subtle upper lid rim arc.
+            let ew = w * 1.18
+            let baseH = h * 1.14
+            let eh = style.eyeSet == "sleepy" ? baseH * 0.78 : (traits.eyeStyle == "gentleAlmond" ? baseH * 0.92 : baseH)
+            let eye = Path(ellipseIn: rect(ew, eh, dy: (baseH - eh) * 0.25))
+            ctx.fill(eye, with: .linearGradient(
+                Gradient(stops: [
+                    .init(color: Color(red: 0.04, green: 0.06, blue: 0.11), location: 0),
+                    .init(color: Color(red: 0.09, green: 0.14, blue: 0.22), location: 0.55),
+                    .init(color: pal.iris.blended(toward: MolibooRGB(red: 0.22, green: 0.64, blue: 0.74), amount: 0.45).color, location: 1)
+                ]),
+                startPoint: CGPoint(x: 0, y: -eh * 0.5),
+                endPoint: CGPoint(x: 0, y: eh * 0.5)))
             var clipped = ctx
             clipped.clip(to: eye)
-            clipped.fill(Path(rect(w, eh)), with: radial(
-                [(pal.iris.blended(toward: MolibooRGB(red: 0.35, green: 0.78, blue: 0.82), amount: 0.55).color.opacity(0.95), 0),
-                 (.clear, 1)], centre: CGPoint(x: 0, y: eh * 0.42), radius: w * 0.55))
-            clipped.fill(Path(ellipseIn: rect(w * 0.46, eh * 0.58)),
-                         with: .color(Color(red: 0.03, green: 0.05, blue: 0.08)))
-            ctx.fill(Path(ellipseIn: rect(w * 0.34, eh * 0.30, dx: -w * 0.13, dy: -eh * 0.22)),
+            // Luminous lower-iris crescent bounce
+            clipped.fill(Path(ellipseIn: rect(ew * 0.82, eh * 0.52, dy: eh * 0.34)), with: radial(
+                [(pal.iris.blended(toward: MolibooRGB(red: 0.45, green: 0.86, blue: 0.90), amount: 0.60).color.opacity(0.95), 0),
+                 (pal.accentLight.color.opacity(0.35), 0.55),
+                 (.clear, 1)],
+                centre: CGPoint(x: 0, y: eh * 0.36), radius: ew * 0.48))
+            // Deep glossy central pupil
+            clipped.fill(Path(ellipseIn: rect(ew * 0.48, eh * 0.56, dy: -eh * 0.04)),
+                         with: .color(Color(red: 0.03, green: 0.05, blue: 0.09)))
+            // Crisp dual/triple catchlights
+            ctx.fill(Path(ellipseIn: rect(ew * 0.34, eh * 0.30, dx: -ew * 0.14, dy: -eh * 0.22)),
                      with: .color(.white))
-            ctx.fill(Path(ellipseIn: rect(w * 0.15, eh * 0.13, dx: w * 0.18, dy: eh * 0.20)),
-                     with: .color(.white.opacity(0.9)))
-            if style.eyeSet == "sparkle" || style.eyeSet == "bright" {
-                ctx.fill(Path(ellipseIn: rect(w * 0.12, eh * 0.10, dx: w * 0.22, dy: -eh * 0.34)),
-                         with: .color(.white))
+            ctx.fill(Path(ellipseIn: rect(ew * 0.15, eh * 0.13, dx: ew * 0.18, dy: eh * 0.20)),
+                     with: .color(.white.opacity(0.92)))
+            if style.eyeSet == "sparkle" || style.eyeSet == "bright" || traits.eyeStyle == "starryWide" || traits.eyeStyle == "sparkleDeep" {
+                ctx.fill(Path(ellipseIn: rect(ew * 0.13, eh * 0.11, dx: ew * 0.21, dy: -eh * 0.30)),
+                         with: .color(.white.opacity(0.95)))
             }
+            // Subtle upper lid accent arc
+            var lid = Path()
+            lid.move(to: CGPoint(x: -ew * 0.46, y: -eh * 0.16))
+            lid.addQuadCurve(to: CGPoint(x: ew * 0.46, y: -eh * 0.16), control: CGPoint(x: 0, y: -eh * 0.66))
+            ctx.stroke(lid, with: .color(ink.opacity(0.72)),
+                       style: StrokeStyle(lineWidth: max(1.6, ew * 0.075), lineCap: .round))
         case (_, "native:eye/happy"):
             var p = Path()
             p.move(to: CGPoint(x: -w * 0.46, y: h * 0.30))
@@ -963,53 +1390,47 @@ enum AliveMolibooRigRenderer {
             ctx.stroke(p, with: .color(ink),
                        style: StrokeStyle(lineWidth: max(2.5, w * 0.13), lineCap: .round))
         case (_, "native:eye/narrow"):
-            // A gently closed lid: the tease wink and sleepy rest.
             var p = Path()
             p.move(to: CGPoint(x: -w * 0.44, y: -h * 0.10))
             p.addQuadCurve(to: CGPoint(x: w * 0.44, y: -h * 0.10), control: CGPoint(x: 0, y: h * 1.15))
             ctx.stroke(p, with: .color(ink),
                        style: StrokeStyle(lineWidth: max(2.5, w * 0.12), lineCap: .round))
         case (_, "native:eye/proud"):
-            // The proud eye (Slice 2, D1): a happy arc raised higher,
-            // worn with the brow slots the proud clip lifts — pride
-            // reads in the brows, the eyes just shine.
             var p = Path()
             p.move(to: CGPoint(x: -w * 0.46, y: h * 0.30))
             p.addQuadCurve(to: CGPoint(x: w * 0.46, y: h * 0.30), control: CGPoint(x: 0, y: -h * 1.05))
             ctx.stroke(p, with: .color(ink),
                        style: StrokeStyle(lineWidth: max(2.5, w * 0.13), lineCap: .round))
         case (_, "native:brow"):
-            // Tease only (see showsBrows): one small, soft, raised brow.
             var p = Path()
             p.move(to: CGPoint(x: -w * 0.42, y: h * 0.4))
             p.addQuadCurve(to: CGPoint(x: w * 0.42, y: h * 0.4), control: CGPoint(x: 0, y: -h * 1.2))
             ctx.stroke(p, with: .color(pal.outline.color.opacity(0.75)),
                        style: StrokeStyle(lineWidth: max(2, h * 0.42), lineCap: .round))
         case (_, "native:mouth/open-smile"), (_, "native:mouth/smile"):
-            // Small open smile with a tongue — the resting face is glad
-            // to see you, not a thin line. Grin/laugh parts are larger.
             var mouth = Path()
-            mouth.move(to: CGPoint(x: -w / 2, y: -h * 0.38))
-            mouth.addQuadCurve(to: CGPoint(x: w / 2, y: -h * 0.38), control: CGPoint(x: 0, y: -h * 0.18))
-            mouth.addQuadCurve(to: CGPoint(x: -w / 2, y: -h * 0.38), control: CGPoint(x: 0, y: h * 1.25))
-            ctx.fill(mouth, with: .color(Color(red: 0.29, green: 0.13, blue: 0.16)))
+            mouth.move(to: CGPoint(x: -w * 0.52, y: -h * 0.36))
+            mouth.addQuadCurve(to: CGPoint(x: w * 0.52, y: -h * 0.36), control: CGPoint(x: 0, y: -h * 0.14))
+            mouth.addQuadCurve(to: CGPoint(x: -w * 0.52, y: -h * 0.36), control: CGPoint(x: 0, y: h * 1.30))
+            ctx.fill(mouth, with: .color(Color(red: 0.27, green: 0.11, blue: 0.15)))
             var clipped = ctx
             clipped.clip(to: mouth)
-            clipped.fill(Path(ellipseIn: rect(w * 0.58, h * 0.62, dy: h * 0.34)),
-                         with: .color(Color(red: 1, green: 0.50, blue: 0.57)))
+            clipped.fill(Path(ellipseIn: rect(w * 0.62, h * 0.66, dy: h * 0.36)),
+                         with: radial([(Color(red: 1, green: 0.58, blue: 0.64), 0),
+                                       (Color(red: 0.92, green: 0.38, blue: 0.48), 1)],
+                                      centre: CGPoint(x: 0, y: h * 0.28), radius: w * 0.36))
+            ctx.stroke(mouth, with: .color(ink.opacity(0.45)), lineWidth: max(1, w * 0.05))
         case (_, "native:mouth/small"):
             ctx.fill(Path(ellipseIn: rect(w * 0.55, h * 1.5, dy: h * 0.2)),
                      with: .color(Color(red: 0.29, green: 0.13, blue: 0.16)))
         case (_, "native:mouth/proud"):
-            // The proud mouth (Slice 2, D1): a settled, satisfied
-            // smile — one level stroked arc, corners even, no grin.
             var p = Path()
             p.move(to: CGPoint(x: -w * 0.48, y: -h * 0.05))
             p.addQuadCurve(to: CGPoint(x: w * 0.48, y: -h * 0.05), control: CGPoint(x: 0, y: h * 0.95))
             ctx.stroke(p, with: .color(ink),
                        style: StrokeStyle(lineWidth: max(2.5, w * 0.14), lineCap: .round))
         case (_, "native:wing"):
-            for (dy, scale, alpha) in [(-0.10, 1.0, 0.82), (0.42, 0.78, 0.62)] {
+            for (dy, scale, alpha) in [(-0.10, 1.0, 0.85), (0.42, 0.78, 0.65)] {
                 let wing = Path(ellipseIn: rect(w * scale, h * scale, dy: h * dy))
                 ctx.fill(wing, with: radial(
                     [(pal.accent.blended(toward: MolibooRGB(red: 1, green: 1, blue: 1), amount: 0.75).color.opacity(alpha), 0),
@@ -1027,39 +1448,64 @@ enum AliveMolibooRigRenderer {
                 [(pal.accentLight.color, 0), (pal.accent.color, 1)],
                 centre: CGPoint(x: w * 0.36, y: 0), radius: w * 0.2))
         case (_, "native:crest"):
-            // A glossy bud on a curved stem with two small leaves, in the
-            // being's own accent — not a flat circle on a stick.
+            // Soft contact shadow where the stem anchors into the crown
+            ctx.fill(Path(ellipseIn: rect(w * 0.65, h * 0.16, dy: h * 1.48)),
+                     with: .color(pal.dark.color.opacity(0.28)))
+            // Curved organic stem
             var stem = Path()
-            stem.move(to: CGPoint(x: 0, y: h * 1.55))
-            stem.addQuadCurve(to: CGPoint(x: 0, y: h * 0.42), control: CGPoint(x: w * 0.22, y: h * 1.0))
-            ctx.stroke(stem, with: .color(pal.outline.color.opacity(0.9)),
-                       style: StrokeStyle(lineWidth: max(2, w * 0.09), lineCap: .round))
+            stem.move(to: CGPoint(x: 0, y: h * 1.52))
+            stem.addQuadCurve(to: CGPoint(x: 0, y: h * 0.40), control: CGPoint(x: w * 0.24, y: h * 0.96))
+            ctx.stroke(stem, with: .color(pal.outline.color.opacity(0.88)),
+                       style: StrokeStyle(lineWidth: max(2.2, w * 0.095), lineCap: .round))
+            // Layered leaves with subtle highlight veins
             for side in [-1.0, 1.0] {
                 var leaf = ctx
-                leaf.translateBy(x: CGFloat(side * w * 0.52), y: CGFloat(h * 0.78))
-                leaf.rotate(by: .degrees(side * -28))
-                leaf.fill(Path(ellipseIn: rect(w * 0.95, h * 0.36)), with: radial(
-                    [(pal.dark.blended(toward: MolibooRGB(red: 1, green: 1, blue: 1), amount: 0.25).color, 0),
-                     (pal.dark.color, 1)], centre: .zero, radius: w * 0.55))
+                leaf.translateBy(x: CGFloat(side * w * 0.54), y: CGFloat(h * 0.78))
+                leaf.rotate(by: .degrees(side * -26))
+                let lf = Path(ellipseIn: rect(w * 1.02, h * 0.38))
+                leaf.fill(lf, with: radial(
+                    [(pal.dark.blended(toward: MolibooRGB(red: 1, green: 1, blue: 1), amount: 0.32).color, 0),
+                     (pal.dark.color, 1)], centre: CGPoint(x: -w * 0.15, y: -h * 0.08), radius: w * 0.60))
+                leaf.stroke(lf, with: .color(pal.outline.color.opacity(0.45)), lineWidth: max(1, w * 0.035))
             }
-            var bud = Path()
-            bud.move(to: CGPoint(x: 0, y: -h / 2))
-            bud.addCurve(to: CGPoint(x: w * 0.30, y: h * 0.42),
-                         control1: CGPoint(x: w * 0.42, y: -h * 0.28), control2: CGPoint(x: w * 0.50, y: h * 0.12))
-            bud.addQuadCurve(to: CGPoint(x: -w * 0.30, y: h * 0.42), control: CGPoint(x: 0, y: h * 0.56))
-            bud.addCurve(to: CGPoint(x: 0, y: -h / 2),
-                         control1: CGPoint(x: -w * 0.50, y: h * 0.12), control2: CGPoint(x: -w * 0.42, y: -h * 0.28))
-            ctx.fill(bud, with: radial([(pal.accentLight.color, 0), (pal.accent.color, 0.55),
-                                        (pal.accentDark.color, 1)],
-                                       centre: CGPoint(x: -w * 0.15, y: -h * 0.25), radius: h * 0.85))
-            ctx.stroke(bud, with: .color(pal.accentDark.color.opacity(0.65)), lineWidth: max(1, w * 0.05))
-            var petal = Path()
-            petal.move(to: CGPoint(x: w * 0.05, y: -h * 0.42))
-            petal.addQuadCurve(to: CGPoint(x: w * 0.10, y: h * 0.40), control: CGPoint(x: w * 0.34, y: 0))
-            ctx.stroke(petal, with: .color(pal.accentDark.color.opacity(0.45)),
-                       style: StrokeStyle(lineWidth: max(1, w * 0.045), lineCap: .round))
-            ctx.fill(Path(ellipseIn: rect(w * 0.20, h * 0.26, dx: -w * 0.16, dy: -h * 0.18)),
-                     with: .color(.white.opacity(0.75)))
+            // Translucent luminous halo behind bud/star
+            ctx.fill(Path(ellipseIn: rect(w * 1.35, h * 1.15, dy: -h * 0.02)),
+                     with: radial([(pal.accentLight.color.opacity(0.32), 0), (.clear, 1)],
+                                  centre: CGPoint(x: 0, y: -h * 0.02), radius: w * 0.68))
+            if traits.crestStyle == "starAntenna" {
+                var star = Path()
+                let rOut = w * 0.52, rIn = w * 0.22
+                for i in 0..<8 {
+                    let angle = Double(i) * .pi / 4.0 - .pi / 2.0
+                    let r = i % 2 == 0 ? rOut : rIn
+                    let pt = CGPoint(x: cos(angle) * r, y: -h * 0.04 + sin(angle) * r)
+                    if i == 0 { star.move(to: pt) } else { star.addLine(to: pt) }
+                }
+                star.closeSubpath()
+                ctx.fill(star, with: radial([(Color.white, 0), (pal.accentLight.color, 0.45), (pal.accent.color, 1)],
+                                            centre: CGPoint(x: 0, y: -h * 0.04), radius: rOut))
+                ctx.stroke(star, with: .color(pal.accentDark.color.opacity(0.65)), lineWidth: max(1, w * 0.04))
+            } else {
+                // Sculpted glossy bud with inner petal seam & specular highlight
+                var bud = Path()
+                bud.move(to: CGPoint(x: 0, y: -h * 0.52))
+                bud.addCurve(to: CGPoint(x: w * 0.34, y: h * 0.42),
+                             control1: CGPoint(x: w * 0.46, y: -h * 0.28), control2: CGPoint(x: w * 0.54, y: h * 0.14))
+                bud.addQuadCurve(to: CGPoint(x: -w * 0.34, y: h * 0.42), control: CGPoint(x: 0, y: h * 0.58))
+                bud.addCurve(to: CGPoint(x: 0, y: -h * 0.52),
+                             control1: CGPoint(x: -w * 0.54, y: h * 0.14), control2: CGPoint(x: -w * 0.46, y: -h * 0.28))
+                ctx.fill(bud, with: radial([(pal.accentLight.color, 0), (pal.accent.color, 0.52),
+                                            (pal.accentDark.color, 1)],
+                                           centre: CGPoint(x: -w * 0.16, y: -h * 0.26), radius: h * 0.88))
+                ctx.stroke(bud, with: .color(pal.accentDark.color.opacity(0.70)), lineWidth: max(1.1, w * 0.05))
+                var petal = Path()
+                petal.move(to: CGPoint(x: w * 0.04, y: -h * 0.42))
+                petal.addQuadCurve(to: CGPoint(x: w * 0.10, y: h * 0.40), control: CGPoint(x: w * 0.36, y: 0))
+                ctx.stroke(petal, with: .color(pal.accentDark.color.opacity(0.42)),
+                           style: StrokeStyle(lineWidth: max(1, w * 0.045), lineCap: .round))
+                ctx.fill(Path(ellipseIn: rect(w * 0.22, h * 0.28, dx: -w * 0.16, dy: -h * 0.18)),
+                         with: .color(.white.opacity(0.82)))
+            }
         default:
             break
         }
@@ -1156,7 +1602,8 @@ struct AliveMolibooResidentFigure {
                 return AliveMolibooFigureStyle(
                     palette: palette, scaleX: scaleX, scaleY: scaleY,
                     eyeSet: ["round", "sparkle", "sleepy", "bright"].contains(dna.eyes ?? "")
-                        ? (dna.eyes ?? "round") : "round", identity: identity)
+                        ? (dna.eyes ?? "round") : "round", identity: identity,
+                    characterTraits: MolibooCharacterTraits.derive(from: dna))
             }(),
             personality: MolibooRigEvaluator.personalityFromDNA(
                 curiosity: dna.curiosity.map(Double.init), energy: dna.energy.map(Double.init),

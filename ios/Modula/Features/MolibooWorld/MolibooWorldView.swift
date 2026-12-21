@@ -27,8 +27,8 @@ struct MolibooHomeScrollSteps: Equatable, Sendable {
     /// The identity strip is the first ~184pt of the facts sheet; once
     /// it has scrolled away, the pinned bond strip takes its place
     /// under the section bar (proposal S3.3, the Finch rule).
-    static let bondStripOn: CGFloat = 184
-    static let bondStripOff: CGFloat = 164
+    static let bondStripOn: CGFloat = 260
+    static let bondStripOff: CGFloat = 235
 
     /// The raw content offset, exactly as this scroller always read it
     /// (no inset added), so the lines stay where they were.
@@ -761,7 +761,7 @@ struct MolibooWorldView: View {
                         .padding(.top, 10)
                         .padding(.bottom, ModulaSpacing.sm)
                         .background(
-                            Color(uiColor: .systemBackground).opacity(0.96)
+                            Color(uiColor: .systemBackground)
                                 .ignoresSafeArea(edges: .bottom)
                         )
                         .overlay(alignment: .top) {
@@ -793,14 +793,27 @@ struct MolibooWorldView: View {
             // connection is never scrolled off. Read-only glass; the
             // facts themselves stay in the sheet below.
             if scrollSteps.bondStripPinned, residentState.isResident, !composerFocused {
-                MolibooBondStrip(name: displayName, mood: careState.mood,
-                                 energy: careState.energy)
-                    .padding(.horizontal, ModulaSpacing.lg)
-                    .padding(.top, MolibooHomeStageGeometry.headerInsetHeight
-                           + MolibooHomeStageGeometry.sectionBarHeight + 6)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
+                VStack(spacing: 0) {
+                    Color.clear
+                        .frame(height: MolibooHomeStageGeometry.headerInsetHeight
+                               + MolibooHomeStageGeometry.sectionBarHeight + 6)
+                    MolibooBondStrip(name: displayName, mood: careState.mood,
+                                     energy: careState.energy)
+                        .padding(.horizontal, ModulaSpacing.lg)
+                        .padding(.bottom, 10)
+                }
+                .background(
+                    Color(uiColor: .systemBackground).opacity(0.96)
+                        .ignoresSafeArea(edges: .top)
+                )
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.08))
+                        .frame(height: 0.5)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .transition(.opacity)
+                .allowsHitTesting(false)
             }
         }
         .background {
@@ -1469,6 +1482,17 @@ struct MolibooWorldView: View {
                                identifier: { "world.nav.\($0.rawValue)" }) { $0.title }
             .withoutSelectionAnimation()
             .frame(height: 44)
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0.0),
+                        .init(color: .black, location: 0.90),
+                        .init(color: .clear, location: 1.0),
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
         .frame(maxWidth: 400)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
@@ -2647,8 +2671,40 @@ struct MolibooDNATraitInspectorView: View {
     let resident: MolibooGenesisCompanion
     let accent: Color
 
-    private var traits: [MolibooSpriteAdapter.DNATraitItem] {
-        MolibooSpriteAdapter.traitItems(for: resident.dna)
+    @State private var tapReaction: AliveMolibooCareReaction?
+    @State private var tapBounce = 0
+    @State private var gestureIndex = 0
+
+    private let reactions: [AliveMolibooCareReaction.Kind] = [.wave, .dance, .celebrate, .cuddle, .feed]
+
+    private struct TraitRow: Identifiable {
+        let id = UUID()
+        let category: String
+        let value: String
+        let symbol: String
+    }
+
+    private var traits: [TraitRow] {
+        guard let dna = resident.dna else { return [] }
+        let charTraits = AliveMolibooResidentFigure.resolve(dna: dna)?.style.characterTraits
+            ?? MolibooCharacterTraits.derive(from: dna)
+        var out: [TraitRow] = [
+            TraitRow(category: "Body Silhouette", value: charTraits.bodySilhouetteLabel, symbol: "figure.stand"),
+            TraitRow(category: "Hands & Arms", value: charTraits.handStyleLabel, symbol: "hand.raised.fill"),
+            TraitRow(category: "Head Crest", value: charTraits.crestStyleLabel, symbol: "leaf.fill"),
+            TraitRow(category: "Eyes", value: charTraits.eyeStyleLabel, symbol: "eye.fill"),
+            TraitRow(category: "Cheeks", value: charTraits.cheekStyleLabel, symbol: "sun.max.fill"),
+            TraitRow(category: "Coat Markings", value: charTraits.markingStyleLabel, symbol: "sparkles"),
+        ]
+        let familyForm = [dna.body?.capitalized, dna.silhouette?.capitalized]
+            .compactMap { $0 }.joined(separator: " · ")
+        if !familyForm.isEmpty {
+            out.append(TraitRow(category: "Family & Form", value: familyForm, symbol: "circle.hexagongrid.fill"))
+        }
+        if let temp = dna.humour ?? dna.patience ?? dna.communication, !temp.isEmpty {
+            out.append(TraitRow(category: "Temperament", value: temp.capitalized, symbol: "heart.fill"))
+        }
+        return out
     }
 
     private var swatches: [(String, String)] {
@@ -2656,7 +2712,7 @@ struct MolibooDNATraitInspectorView: View {
         return [
             ("Primary", dna.palettePrimary),
             ("Secondary", dna.paletteSecondary),
-            ("Accent", dna.paletteAccent),
+            ("Accent", dna.paletteAccent)
         ].compactMap { label, hex in
             guard let hex, !hex.isEmpty else { return nil }
             return (label, hex)
@@ -2666,20 +2722,54 @@ struct MolibooDNATraitInspectorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             HStack(spacing: 14) {
-                if let dna = resident.dna {
-                    MolibooGenesisDNAFigure(dna: dna, size: 78)
-                        .frame(width: 88, height: 88)
-                        .background(
-                            RadialGradient(colors: [accent.opacity(0.24), accent.opacity(0.05)],
-                                           center: .center, startRadius: 6, endRadius: 46),
-                            in: Circle()
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    let kind = reactions[gestureIndex % reactions.count]
+                    gestureIndex += 1
+                    tapBounce += 1
+                    let next = AliveMolibooCareReaction(kind: kind, token: tapBounce)
+                    tapReaction = next
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        if tapReaction == next { tapReaction = nil }
+                    }
+                } label: {
+                    ZStack(alignment: .bottom) {
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [accent.opacity(0.26), accent.opacity(0.06)],
+                                    center: .center, startRadius: 6, endRadius: 48
+                                )
+                            )
+                        AliveMolibooResidentView(
+                            companion: resident,
+                            compact: true,
+                            bounceToken: tapBounce,
+                            careReaction: tapReaction,
+                            ambientLife: false
                         )
-                        .overlay(Circle().strokeBorder(accent.opacity(0.35), lineWidth: 1))
+                        .frame(width: 86, height: 86)
+                        .clipShape(Circle())
+
+                        Text("Tap")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.black.opacity(0.62), in: Capsule())
+                            .padding(.bottom, 4)
+                    }
+                    .frame(width: 92, height: 92)
+                    .overlay(Circle().strokeBorder(accent.opacity(0.42), lineWidth: 1.4))
                 }
+                .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                .accessibilityLabel("Tap \(resident.displayName) to animate")
+
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(resident.displayName)'s unique DNA")
                         .font(.system(.title3, design: .rounded).weight(.bold))
-                    Text("Every born Moliboo has a deterministic combination of body silhouette, hands, eyes, cheeks, and markings.")
+                    Text("Deterministic anatomy, hands, crest, eyes, cheeks, and markings derived from \(resident.displayName)'s birth lineage. Tap portrait to animate.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2701,12 +2791,14 @@ struct MolibooDNATraitInspectorView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.category.uppercased())
                                 .font(.system(size: 9, weight: .bold))
-                                .tracking(0.6)
+                                .tracking(0.5)
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
                             Text(item.value)
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(.primary)
-                                .lineLimit(2)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                         }
                     }
                     .padding(10)
@@ -2726,7 +2818,7 @@ struct MolibooDNATraitInspectorView: View {
                         .font(.caption2.weight(.bold))
                         .tracking(1.0)
                         .foregroundStyle(.secondary)
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         ForEach(swatches, id: \.0) { label, hex in
                             HStack(spacing: 6) {
                                 Circle()

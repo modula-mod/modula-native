@@ -76,7 +76,7 @@ enum MolibooHomeStageGeometry {
     static let figureHeightFraction: CGFloat = 0.36
     /// Where the facts sheet's top edge rests, as a fraction of the
     /// screen height: the collapsed detent.
-    static let sheetRestTopFraction: CGFloat = 0.67
+    static let sheetRestTopFraction: CGFloat = 0.635
     /// The contact shadow rests this far above the sheet's resting
     /// edge, as a fraction of the screen height.
     static let groundClearanceFraction: CGFloat = 0.045
