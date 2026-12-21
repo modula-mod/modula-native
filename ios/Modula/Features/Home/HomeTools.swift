@@ -3746,11 +3746,10 @@ struct BoardView: View {
                 ModulaEdgeBlur(
                     edge: .top,
                     base: .canvas,
-                    solid: 0.45,
+                    chrome: outer.safeAreaInsets.top + 44,
                     reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
                 )
                 .frame(height: outer.safeAreaInsets.top + 44 + ModulaEdgeBlur.restingFade)
-                .ignoresSafeArea(edges: .top)
                 .opacity(topBlurOpacity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: topBlurOpacity)
                 .allowsHitTesting(false)
@@ -3776,8 +3775,13 @@ struct BoardView: View {
                     // already floats there, and a blur under its glass
                     // was bars piling on bars. Dots sit above the chrome.
                     if !isEmbedded {
-                        ModulaEdgeBlur(edge: .bottom, base: .canvas)
-                            .frame(height: BoardEdges.bottomBlurHeight)
+                        // Same contract as the top edge: held solid behind the
+                        // floating tab bar and home indicator, then the one
+                        // canonical fade above them.
+                        ModulaEdgeBlur(edge: .bottom, base: .canvas,
+                                       chrome: max(outer.safeAreaInsets.bottom, shellChromeMetrics.reservedBottomHeight))
+                            .frame(height: max(outer.safeAreaInsets.bottom, shellChromeMetrics.reservedBottomHeight)
+                                   + ModulaEdgeBlur.restingFade)
                     }
                     if layout.pages.count > 1 {
                         BoardPageDots(count: layout.pages.count, page: $page)

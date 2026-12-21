@@ -223,6 +223,11 @@ struct SettingsScrollCanvas<Content: View>: View {
     /// page is an empty or recovery state with nothing to read from
     /// the top. Rows, forms and skeletons keep the top.
     var centresShortContent = false
+    /// Settings root only: the scroll starts at the physical top edge, so the
+    /// root's identity cover can bleed edge to edge behind the status bar, nav
+    /// bar and pinned search. Every Settings subpage leaves this false and
+    /// keeps its existing insets.
+    var bleedsTopHeader = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -231,10 +236,11 @@ struct SettingsScrollCanvas<Content: View>: View {
                 content
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.top, 14)
+            .padding(.top, bleedsTopHeader ? 0 : 14)
             .padding(.bottom, 32)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .ignoresSafeArea(.container, edges: bleedsTopHeader ? .top : [])
         .modulaCentresShortContent(centresShortContent)
         .settingsAnchorScrolling()
         .modulaSoftScrollEdge()

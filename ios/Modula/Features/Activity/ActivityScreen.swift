@@ -340,7 +340,9 @@ private extension View {
             let content = bar()
             // iOS 18: the shared edge blur behind the bar, ramping out below it (was a hard `.bar` slab).
             self.safeAreaInset(edge: .top, spacing: 0) {
-                content.background { ModulaEdgeBlur(edge: .top, solid: 0.6).padding(.bottom, -ModulaEdgeBlur.restingFade) }
+                // Canonical contract: held solid through the nav bar and the pinned bar
+                // (measured), then the one fade below it, reaching up behind the nav bar.
+                content.background { ModulaEdgeBlurBarBackdrop(edge: .top) }
             }
         }
     }

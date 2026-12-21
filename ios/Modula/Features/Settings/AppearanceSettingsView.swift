@@ -921,8 +921,10 @@ struct AppearanceLivePreview: View {
         .overlay(alignment: .top) {
             // The real component, settling into this canvas, over the
             // content and under the header — the order the app draws.
-            ModulaEdgeBlur(edge: .top, base: .custom(p.canvas), extendsIntoSafeArea: false, solid: 0.45)
-                .frame(height: 64)
+            // Canonical contract: held solid through the preview's pinned
+            // header (30 pt), then the one fade below it.
+            ModulaEdgeBlur(edge: .top, base: .custom(p.canvas), extendsIntoSafeArea: false, chrome: 30)
+                .frame(height: 30 + ModulaEdgeBlur.restingFade)
                 .allowsHitTesting(false)
         }
         .overlay(alignment: .top) {

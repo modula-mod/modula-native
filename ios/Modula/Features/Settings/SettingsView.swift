@@ -231,6 +231,10 @@ enum SettingsCompanionCard {
 struct SettingsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotionRoot
+    @ModulaLivePalette private var settingsRootPalette
+    /// Settings root scroll offset (0 at rest), for the top blur's fade-in.
+    @State private var rootScrollOffset: CGFloat = 0
     @State private var query = ""
     /// What the results list actually searches for: `query` debounced by
     /// ~150 ms so a fast typist doesn't re-scan the registry per keystroke.
@@ -286,20 +290,32 @@ struct SettingsView: View {
         // changes, the same bar every leaf page has, a pinned search
         // capsule the scroll is inset for, and a blur measured to stay
         // solid behind the whole chrome and fade only below it.
-        SettingsScrollCanvas {
+        SettingsScrollCanvas(bleedsTopHeader: true) {
             settingsCanvasContent
         }
         .modifier(SettingsTopEdgeEffectHidden())
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top
+        } action: { _, newOffset in
+            // Quantised and saturated, so a long scroll stops re-running this body.
+            let clamped = min(max(0, (newOffset / 2).rounded() * 2), SettingsRootCover.blurRampEnd + 2)
+            if clamped != rootScrollOffset { rootScrollOffset = clamped }
+        }
         .overlay(alignment: .top) {
             let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
+            // Raised: held solid only through the status bar and navigation
+            // bar, then the one canonical fade, which plays out behind the
+            // pinned glass search. Fades in only as the cover scrolls up
+            // under the nav bar (as on Profile and Discover), so at rest it
+            // never washes over the full-bleed cover.
             ModulaEdgeBlur(
                 edge: .top,
-                extendsIntoSafeArea: false,
-                solid: SettingsTopBlur.solidFraction(safeTop: safeTop),
+                chrome: SettingsTopBlur.chromeHeight(safeTop: safeTop),
                 reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
             )
             .frame(height: SettingsTopBlur.totalHeight(safeTop: safeTop))
-            .ignoresSafeArea(edges: .top)
+            .opacity(settingsRootBlurOpacity)
+            .animation(reduceMotionRoot ? nil : .easeOut(duration: 0.2), value: settingsRootBlurOpacity == 0)
         }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationTitle("Settings")
@@ -408,12 +424,20 @@ struct SettingsView: View {
     // stages because the compiler could not type-check the whole body
     // expression in reasonable time. Same views, same order; ViewBuilder
     // stages keep the LazyVStack children flat.
+    /// 0 at rest (full-bleed cover clean) → 1 once the cover's bottom has
+    /// scrolled up past the bottom of the navigation bar.
+    private var settingsRootBlurOpacity: CGFloat {
+        let start = SettingsTopBlur.searchBarHeight + SettingsRootCover.coverArtHeight
+        return min(max((rootScrollOffset - start) / 24, 0), 1)
+    }
+
     @ViewBuilder
     private var settingsCanvasContent: some View {
         if isSearching {
-            settingsSearchResults
+            // No cover while searching: keep the old 14 pt of air under the search bar.
+            settingsSearchResults.padding(.top, 14)
         } else if searchPresented {
-            suggestedSearches
+            suggestedSearches.padding(.top, 14)
         } else {
             settingsHomeTop
             settingsHomeMiddle
@@ -671,13 +695,19 @@ struct SettingsView: View {
     /// Centred identity header: cover banner across the top of a glass card, the avatar centred on
     /// its lower edge (fully inside the card, never clipped), name and handle centred below, then
     /// Edit identity and tidy stats. Counts come from the profile store; signed out shows a hint.
+    /// Full-bleed identity cover + header: edge to edge from the physical top,
+    /// behind the status bar, navigation bar and pinned search. The cover grows
+    /// by that whole top chrome, so the avatar, name, handle, Edit identity and
+    /// stats sit below the search bar exactly as they did inside the old card.
     private var settingsHeader: some View {
         let profile = app.profile.ownProfile
         let avatarSize: CGFloat = 88
-        let card = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        let card = UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28, style: .continuous)
+        let bleed = !isSearching
+        let topChrome = bleed ? SettingsRootCover.topChrome(safeTop: ProfileFullBleedMetrics.windowSafeAreaTop) : 0
         return VStack(spacing: 0) {
             settingsCoverArt
-                .frame(height: 132)
+                .frame(height: 132 + topChrome)
                 .frame(maxWidth: .infinity)
                 .clipped()
                 .overlay(LinearGradient(colors: [.clear, .black.opacity(0.28)], startPoint: .top, endPoint: .bottom))
@@ -739,8 +769,10 @@ struct SettingsView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
         }
+        .background(settingsRootPalette.surface)
         .clipShape(card)
-        .settingsThemeSurface(radius: 28)
+        .padding(.horizontal, bleed ? -ModulaLayout.contentInset : 0)
+        .padding(.top, bleed ? 0 : 14)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("settings.cover")
     }
@@ -2795,30 +2827,41 @@ enum SettingsTopBlur {
     /// Pinned glass search bar: 44pt field + 4pt top + 8pt bottom padding.
     static let searchBarHeight: CGFloat = 56
     static let navigationBarHeight: CGFloat = 44
-    /// The fade below the chrome, and only below it.
-    static let fade: CGFloat = 28
+    /// The one canonical fade, shared with every other edge blur.
+    static let fade: CGFloat = 34 // == ModulaEdgeBlur.restingFade (a View static is main-actor isolated)
 
-    /// Everything the blur must stay solid behind: status area,
-    /// navigation bar and the pinned search capsule.
+    /// Everything the blur stays solid behind: the status area and the
+    /// navigation bar. Raised (2026-12-21) from the old hold that ran on
+    /// through the pinned search capsule: the hold now ends at the bottom
+    /// of the nav bar and the canonical fade plays out behind the glass
+    /// search.
     static func chromeHeight(safeTop: CGFloat) -> CGFloat {
-        safeTop + navigationBarHeight + searchBarHeight
+        safeTop + navigationBarHeight
     }
 
     static func totalHeight(safeTop: CGFloat) -> CGFloat {
         chromeHeight(safeTop: safeTop) + fade
     }
 
-    /// `ModulaEdgeBlur.solid` is a fraction of the blur's whole height.
-    /// It was a hand-picked 0.45, which on a Dynamic Island phone held
-    /// full strength for about 87 of the 159 pt of chrome — the ramp
-    /// was already half gone through the title and the search field,
-    /// so rows and the cover ghosted through both. Measured, the ramp
-    /// starts exactly where the chrome ends.
+    /// `ModulaEdgeBlur.solid` as a fraction of the blur's whole height,
+    /// measured from the chrome rather than hand-picked.
     static func solidFraction(safeTop: CGFloat) -> CGFloat {
-        let total = totalHeight(safeTop: safeTop)
-        guard total > 0 else { return 0 }
-        return chromeHeight(safeTop: safeTop) / total
+        ModulaEdgeBlur.solidFraction(chrome: chromeHeight(safeTop: safeTop),
+                                     total: totalHeight(safeTop: safeTop))
     }
+}
+
+/// Settings root full-bleed cover metrics.
+enum SettingsRootCover {
+    /// Status bar + navigation bar + pinned search: what the cover bleeds behind.
+    static func topChrome(safeTop: CGFloat) -> CGFloat {
+        safeTop + SettingsTopBlur.navigationBarHeight + SettingsTopBlur.searchBarHeight
+    }
+    /// The cover art below the search bar (the old card's 132 pt banner).
+    static let coverArtHeight: CGFloat = 132
+    /// Scroll offset at which the blur is fully in: the cover's bottom edge
+    /// reaches the bottom of the navigation bar, plus a short 24 pt ramp.
+    static let blurRampEnd: CGFloat = SettingsTopBlur.searchBarHeight + coverArtHeight + 24
 }
 
 

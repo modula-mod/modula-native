@@ -898,24 +898,17 @@ struct ProfileView: View {
         // scrolling under it instead of cutting them on a line.
         // It is a backdrop behind the row, never a filter over
         // it, so View and Edit stay outside any filtered layer.
-        let totalHeight = header + (shelfPinned ? shelfBarHeight + 56
-                                                : ModulaEdgeBlur.restingFade)
+        // One canonical fade below the header (and below the pinned
+        // shelf): ModulaEdgeBlur.restingFade, the same on every screen.
+        let totalHeight = header + (shelfPinned ? shelfBarHeight : 0) + ModulaEdgeBlur.restingFade
         let solid = ProfileScrollMath.headerSolidFraction(protectedHeight: protectedHeight,
                                                           totalHeight: totalHeight)
         let reduceTransparency = navReduceTransparency
             || app.appearance.contrastTransparency == .reduceTransparency
         return Group {
             if isIdentityPanelRoot {
-                let stops = ModulaEdgeBlurRamp.held(ModulaEdgeBlurRamp.materialStops(), solid: solid)
-                FullBodyPanelBackdrop(reduceTransparency: reduceTransparency)
-                    .mask {
-                        LinearGradient(
-                            stops: stops.map { Gradient.Stop(color: .black.opacity($0.opacity),
-                                                             location: $0.location) },
-                            startPoint: .top, endPoint: .bottom)
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                // The shared frosted panel fade, sized and held for this header.
+                FullBodyPanelEdgeFade(edge: .top, height: totalHeight, solid: solid)
             } else {
                 ModulaEdgeBlur(edge: .top, extendsIntoSafeArea: false, solid: solid,
                                reduceTransparency: reduceTransparency)

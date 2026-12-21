@@ -58,9 +58,14 @@ struct ModulaEdgeBlur: View {
     var base: ModulaEdgeBlurBase = .canvas
     /// Extend into the safe area on this edge (status bar / home indicator), the usual case.
     var extendsIntoSafeArea = true
-    /// Fraction of the height (from the outer edge) held at full strength before the ramp starts,
-    /// e.g. ~0.45 when the blur sits behind a whole header (nav bar + search field) and then fades below it.
+    /// Fraction of the height (from the outer edge) held at full strength before the ramp starts.
+    /// Prefer `chrome`: a measured hold in points, which this view turns into the fraction from
+    /// its own laid-out height, so no caller hand-picks a ratio.
     var solid: CGFloat = 0
+    /// Points from the outer edge held at full strength: everything the chrome on this edge
+    /// occupies (status bar + nav bar, a pinned bar, a composer). The one canonical fade
+    /// (`restingFade`) then plays out below it. Wins over `solid` when set.
+    var chrome: CGFloat? = nil
     /// An explicit caller override, which still wins outright. Nil (the default)
     /// follows Reduce Transparency from either source — the system setting or
     /// Modula's own Appearance choice — through the shared glass resolver, so a
@@ -79,13 +84,36 @@ struct ModulaEdgeBlur: View {
 
     /// Fade below a 44 pt bar while nothing is pinned under it (Profile, Settings, Discover).
     static let restingFade: CGFloat = 34
-    /// Pinned tabs (8 + 38 + 8) plus a fade below them (Profile).
+    /// Pinned tabs (8 + 38 + 8) plus the one canonical fade below them (Profile).
     static let pinnedShelfExtent: CGFloat = 54 + 30
 
+    /// The measured hold as a fraction of `total`, capped where the ramp caps its hold
+    /// so a fade below always remains.
+    static func solidFraction(chrome: CGFloat, total: CGFloat) -> CGFloat {
+        guard total > 0 else { return 0 }
+        return min(max(chrome / total, 0), 0.95)
+    }
+
     var body: some View {
+        if let chrome {
+            GeometryReader { proxy in
+                layers(solid: Self.solidFraction(chrome: chrome, total: proxy.size.height))
+            }
+            .modifier(ModulaEdgeBlurSafeArea(edge: edge, extends: extendsIntoSafeArea))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        } else {
+            layers(solid: solid)
+                .modifier(ModulaEdgeBlurSafeArea(edge: edge, extends: extendsIntoSafeArea))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func layers(solid: CGFloat) -> some View {
         let tone = base.color(in: palette)
         let increased = accessibility.increasedContrast
-        ZStack {
+        return ZStack {
             if reduceTransparency ?? accessibility.opaque {
                 Rectangle().fill(tone).mask(ramp(ModulaEdgeBlurRamp.held(ModulaEdgeBlurRamp.solidStops, solid: solid)))
             } else {
@@ -95,9 +123,6 @@ struct ModulaEdgeBlur: View {
                     .mask(ramp(ModulaEdgeBlurRamp.held(ModulaEdgeBlurRamp.baseStops(increasedContrast: increased), solid: solid)))
             }
         }
-        .ignoresSafeArea(edges: extendsIntoSafeArea ? (edge == .top ? Edge.Set.top : Edge.Set.bottom) : [])
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     /// Opacity ramp from the outer edge (location 0) inwards.
@@ -163,15 +188,76 @@ enum ModulaEdgeBlurRamp {
     }
 }
 
+/// The one safe-area rule for every edge blur: the blur itself reaches the
+/// physical edge (behind the status bar / home indicator). Call sites never
+/// add their own `.ignoresSafeArea` to a blur.
+private struct ModulaEdgeBlurSafeArea: ViewModifier {
+    let edge: VerticalEdge
+    let extends: Bool
+    func body(content: Content) -> some View {
+        content.ignoresSafeArea(.container, edges: extends ? (edge == .top ? Edge.Set.top : Edge.Set.bottom) : [])
+    }
+}
+
+/// A `ModulaEdgeBlur` pinned to an edge and grown outward through that edge's
+/// safe area by reading the safe area itself, so a blur asked for on a scroll
+/// view laid out *below* the navigation bar starts at the physical top, behind
+/// the bar, instead of below it. Held solid through the safe area (the chrome),
+/// then the canonical `restingFade` inside it.
+private struct ModulaSafeAreaReachingEdgeBlur: View {
+    let edge: VerticalEdge
+    let base: ModulaEdgeBlurBase
+    let height: CGFloat
+
+    var body: some View {
+        GeometryReader { proxy in
+            let safe = edge == .top ? proxy.safeAreaInsets.top : proxy.safeAreaInsets.bottom
+            ModulaEdgeBlur(edge: edge, base: base, chrome: safe)
+                .frame(height: safe + height)
+                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                       alignment: edge == .top ? .top : .bottom)
+        }
+        .ignoresSafeArea(.container, edges: edge == .top ? .top : .bottom)
+        .allowsHitTesting(false)
+    }
+}
+
+/// The canonical backdrop behind a pinned bar (search field, chip strip,
+/// confirm bar): held solid through the whole bar, then the one canonical
+/// fade past its inner edge. The bar is measured, never a guessed ratio.
+struct ModulaEdgeBlurBarBackdrop: View {
+    var edge: VerticalEdge = .top
+    var base: ModulaEdgeBlurBase = .canvas
+    /// Also reach through the opposite outer safe area (a top bar under the nav bar: up behind it).
+    var reachesOuterSafeArea = true
+
+    var body: some View {
+        GeometryReader { proxy in
+            let bar = proxy.size.height
+            let outer = reachesOuterSafeArea ? (edge == .top ? proxy.safeAreaInsets.top : proxy.safeAreaInsets.bottom) : 0
+            ModulaEdgeBlur(edge: edge, base: base, chrome: outer + bar)
+                .frame(height: outer + bar + ModulaEdgeBlur.restingFade)
+                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                       alignment: edge == .top ? .top : .bottom)
+        }
+        .ignoresSafeArea(.container, edges: reachesOuterSafeArea ? (edge == .top ? Edge.Set.top : Edge.Set.bottom) : [])
+        .allowsHitTesting(false)
+    }
+}
+
 extension View {
-    /// Pins a `ModulaEdgeBlur` of `height` (points inside the safe area) to `edge`, above this view.
-    func modulaEdgeBlur(_ edge: VerticalEdge, height: CGFloat, base: ModulaEdgeBlurBase = .canvas) -> some View {
+    /// Pins the canonical progressive edge blur to `edge`: it reaches the physical
+    /// edge of the screen, holds solid behind the chrome there, and fades over
+    /// `height` (the canonical `ModulaEdgeBlur.restingFade` unless told otherwise).
+    func modulaEdgeBlur(_ edge: VerticalEdge, height: CGFloat = ModulaEdgeBlur.restingFade,
+                        base: ModulaEdgeBlurBase = .canvas) -> some View {
         overlay(alignment: edge == .top ? .top : .bottom) {
-            ModulaEdgeBlur(edge: edge, base: base)
-                .frame(height: height)
+            ModulaSafeAreaReachingEdgeBlur(edge: edge, base: base, height: height)
         }
     }
+}
 
+extension View {
     /// This scroll view draws its own `ModulaEdgeBlur` on `edges`, so the
     /// iOS 26 system soft edge is hidden there rather than blurring the
     /// same content a second time underneath it. Other edges keep
@@ -231,6 +317,11 @@ enum FullBodyPanelEdgeFadeMetrics {
 /// panel is a visible slab, worst on OLED and Paper.
 struct FullBodyPanelEdgeFade: View {
     let edge: VerticalEdge
+    /// Taller than the little panel fade when a panel header needs the blur to
+    /// hold through it (the identity panel root's header + pinned shelf).
+    var height: CGFloat = FullBodyPanelEdgeFadeMetrics.height
+    /// Fraction of `height` held at full strength before the ramp starts.
+    var solid: CGFloat = 0
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
@@ -240,9 +331,9 @@ struct FullBodyPanelEdgeFade: View {
             systemReduceTransparency: systemReduceTransparency,
             systemContrast: systemContrast,
             inApp: inAppContrastTransparency)
-        let stops = ModulaEdgeBlurRamp.materialStops()
+        let stops = ModulaEdgeBlurRamp.held(ModulaEdgeBlurRamp.materialStops(), solid: solid)
         FullBodyPanelBackdrop(reduceTransparency: accessibility.opaque)
-            .frame(height: FullBodyPanelEdgeFadeMetrics.height)
+            .frame(height: height)
             .mask {
                 LinearGradient(
                     stops: stops.map { Gradient.Stop(color: .black.opacity($0.opacity), location: $0.location) },
