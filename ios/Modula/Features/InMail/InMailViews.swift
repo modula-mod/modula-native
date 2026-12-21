@@ -160,7 +160,13 @@ struct InMailInboxView: View {
             triageMenu
                 .padding(.trailing, ModulaLayout.contentInset)
         }
-        .padding(.bottom, ModulaSpacing.xxs)
+        .padding(.bottom, ModulaSpacing.xs)
+        // Canonical progressive blur: held solid through the nav bar, search row and
+        // this strip (measured), then the one 34 pt fade below, so scrolled rows and
+        // the `Pinned` header dissolve under the strip instead of meeting the iOS 26
+        // system soft edge's grey slab right under it.
+        .background { ModulaEdgeBlurBarBackdrop(edge: .top) }
+        .zIndex(1)
     }
 
     private var triageMenu: some View {
@@ -518,7 +524,9 @@ struct InMailInboxView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .modulaSoftScrollEdge()
+            // The strip above draws the canonical `ModulaEdgeBlur`; the system soft
+            // top edge would stack a second, grey blur under it.
+            .modulaCustomScrollEdge(.top)
             // Pull-to-refresh lives on the List itself (not the outer
             // VStack), so the system spinner renders in the refresh area
             // above the list. The top edge blur overlay is dropped here:

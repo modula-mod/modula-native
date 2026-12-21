@@ -45,7 +45,7 @@ struct CallsFrequentStrip: View {
     var body: some View {
         let entries = CallsFrequent.top(records)
         if entries.count >= 2 {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
                 ModulaSectionHeader(title: "Frequent", symbol: "star.circle.fill", style: .caption)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {

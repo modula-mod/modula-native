@@ -1484,7 +1484,11 @@ struct CallsRecentsList: View {
         let items = app.calls.recents.filter { (!missedOnly || CallCopy.isMissed($0)) && (kindFilter == nil || $0.mediaKind == kindFilter) }
         let groups = CallsRecentGrouping.groups(items)
         let missedCount = CallCopy.recentMissedCount(app.calls.recents)
-        VStack(spacing: 6) {
+        // Only the All / Missed filter row stays pinned; the stats card and the
+        // Frequent strip scroll away with the list (as its first rows), which
+        // frees their whole height for call rows once you scroll. The pinned row
+        // carries the canonical progressive blur, so rows dissolve under it.
+        VStack(spacing: 2) {
             HStack(spacing: 10) {
                 ModulaSegmentedControl("Recents filter", selection: $missedOnly,
                                        segments: [(false, "All"), (true, CallCopy.missedSegmentTitle(count: missedCount))], identifier: { $0 ? "calls.recents.missed" : "calls.recents.all" })
@@ -1514,6 +1518,9 @@ struct CallsRecentsList: View {
                 }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.bottom, 4)
+            .background { ModulaEdgeBlurBarBackdrop(edge: .top) }
+            .zIndex(1)
             if editing {
                 Button("Clear All Recents") { confirmClear = true }
                     .font(.subheadline.weight(.semibold))
@@ -1522,14 +1529,6 @@ struct CallsRecentsList: View {
                     .modulaGlass(in: Capsule(), interactive: true)
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .transition(.opacity)
-            }
-            if !editing, !app.calls.recents.isEmpty {
-                CallsStatsCard(records: app.calls.recents)
-                    .padding(.horizontal, ModulaLayout.contentInset)
-                    .modulaAppear()
-                // Round 24: the people you call most, one tap to call again.
-                CallsFrequentStrip(records: app.calls.recents)
-                    .padding(.horizontal, ModulaLayout.contentInset)
             }
             if let recentsError = app.calls.recentsError, !app.calls.recents.isEmpty {
                 HStack(spacing: 10) {
@@ -1561,6 +1560,14 @@ struct CallsRecentsList: View {
                 .frame(maxHeight: .infinity)
             } else {
                 List {
+                    if !editing, !app.calls.recents.isEmpty {
+                        CallsStatsCard(records: app.calls.recents)
+                            .modulaAppear()
+                            .recentsSummaryRow()
+                        // Round 24: the people you call most, one tap to call again.
+                        CallsFrequentStrip(records: app.calls.recents)
+                            .recentsSummaryRow()
+                    }
                     ForEach(CallsRecentGrouping.sections(groups)) { section in
                     Section {
                     ForEach(section.groups) { group in
@@ -1596,12 +1603,15 @@ struct CallsRecentsList: View {
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .textCase(nil)
+                            .listRowInsets(EdgeInsets(top: 4, leading: ModulaLayout.contentInset, bottom: 2, trailing: ModulaLayout.contentInset))
                             .accessibilityAddTraits(.isHeader)
                     }
                     }
                 }
                 .listStyle(.plain)
+                .listSectionSpacing(2)
                 .scrollContentBackground(.hidden)
+                .modulaCustomScrollEdge(.top)
                 // Pull-to-refresh lives on the List: on the outer VStack it
                 // leaked into the Frequent strip's horizontal ScrollView
                 // and made the strip vertically pullable.
@@ -1748,8 +1758,58 @@ struct CallsFavouritesList: View {
     var body: some View {
         let contacts = CallsActions.contacts(app)
         let favourites = app.calls.favourites.compactMap { id in contacts.first { $0.conversationID == id } }
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
+        // The `Edit` / `+ Add` bar floats over the grid / edit list (top safe-area
+        // inset), with the canonical progressive blur behind it, so scrolled
+        // favourite avatars dissolve under the bar instead of hard-cutting at it.
+        Group {
+            if favourites.isEmpty {
+                VStack(spacing: 8) {
+                    favouritesBar
+                    ModulaEmptyState(title: "No favourites", message: "Add people you call often for one-tap calling.", symbol: "star")
+                        .frame(maxHeight: .infinity)
+                }
+            } else if editing {
+                // Reorder / remove, and choose voice or video per favourite.
+                List {
+                    ForEach(favourites, id: \.conversationID) { item in
+                        editRow(item.conversationID, person: item.person).listRowBackground(Color.clear)
+                    }
+                    .onMove { app.calls.moveFavourites(fromOffsets: $0, toOffset: $1) }
+                    .onDelete { offsets in for i in offsets { app.calls.toggleFavourite(favourites[i].conversationID) } }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .environment(\.editMode, .constant(.active))
+                .modulaCustomScrollEdge(.top)
+                .safeAreaInset(edge: .top, spacing: 0) { favouritesBar }
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 14)], spacing: 18) {
+                        ForEach(favourites, id: \.conversationID) { item in tile(item.conversationID, person: item.person) }
+                    }
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.top, 6)
+                }
+                .modulaCustomScrollEdge(.top)
+                .safeAreaInset(edge: .top, spacing: 0) { favouritesBar }
+            }
+        }
+        .sheet(isPresented: $picking) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    picker(contacts)
+                }
+            }
+            .modulaSheetStyle()
+        }
+    }
+
+    /// `Edit` (left) and `+ Add` (right), over the canonical bar backdrop blur.
+    private var favouritesBar: some View {
+        let contacts = CallsActions.contacts(app)
+        let favourites = app.calls.favourites.compactMap { id in contacts.first { $0.conversationID == id } }
+        return HStack(spacing: 10) {
                 if !favourites.isEmpty {
                     Button(editing ? "Done" : "Edit") { withAnimation(reduceMotion ? nil : .snappy) { editing.toggle() } }
                         .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
@@ -1767,40 +1827,9 @@ struct CallsFavouritesList: View {
                 .accessibilityIdentifier("calls.favourites.add")
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            if favourites.isEmpty {
-                ModulaEmptyState(title: "No favourites", message: "Add people you call often for one-tap calling.", symbol: "star")
-                    .frame(maxHeight: .infinity)
-            } else if editing {
-                // Reorder / remove, and choose voice or video per favourite.
-                List {
-                    ForEach(favourites, id: \.conversationID) { item in
-                        editRow(item.conversationID, person: item.person).listRowBackground(Color.clear)
-                    }
-                    .onMove { app.calls.moveFavourites(fromOffsets: $0, toOffset: $1) }
-                    .onDelete { offsets in for i in offsets { app.calls.toggleFavourite(favourites[i].conversationID) } }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .environment(\.editMode, .constant(.active))
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 14)], spacing: 18) {
-                        ForEach(favourites, id: \.conversationID) { item in tile(item.conversationID, person: item.person) }
-                    }
-                    .padding(.horizontal, ModulaLayout.contentInset)
-                    .padding(.top, 6)
-                }
-            }
-        }
-        .sheet(isPresented: $picking) {
-            Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .form) {
-                    picker(contacts)
-                }
-            }
-            .modulaSheetStyle()
-        }
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+        .background { ModulaEdgeBlurBarBackdrop(edge: .top) }
     }
 
     private func editRow(_ conversationID: String, person: ConversationParticipant) -> some View {
@@ -2793,8 +2822,6 @@ struct CallsGreenCallButton: View {
     var ready = false
     let place: (CallMediaKind) -> Void
     static let green = Color(red: 0.2, green: 0.78, blue: 0.35)
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         Button { place(.audio) } label: {
             Group {
@@ -2803,10 +2830,9 @@ struct CallsGreenCallButton: View {
             .foregroundStyle(.white)
             .frame(width: 80, height: 80)
             .background(Circle().fill(Self.green))
-            .shadow(color: ready && !reduceMotion ? Color.modulaPrimaryFill.opacity(0.55) : .clear,
-                    radius: ready && !reduceMotion ? 12 : 0)
+            // No glow: `modulaPrimaryFill` is `.label`, so the old "teal" ready glow
+            // was a black halo in Light Mode bleeding down onto the floating dock.
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: ready)
         .buttonStyle(CallPressStyle())
         .contextMenu {
             Button("Voice Call", systemImage: "phone") { place(.audio) }
@@ -2875,7 +2901,7 @@ struct CallsKeypad: View {
             }
         }
         .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.bottom, handleMode ? 0 : CallsHomeView.barClearance + 8)
+        .padding(.bottom, handleMode ? 0 : CallsHomeView.barClearance + 16)
         // ⋯ and Add-to-Favourites sit in the navigation bar, level with Back.
         // In the hub the shared header group takes this slot and the
         // keypad's items ride in its overflow menu (keypadExtras), so the
@@ -3120,9 +3146,14 @@ struct CallsKeypad: View {
                 note = nil
                 HapticEngine.shared.play(.selection)
             } label: {
-                Image(systemName: "delete.left.fill").font(.system(size: 26)).foregroundStyle(.primary).frame(width: 80, height: 80)
+                // Same light glass circle as `@` opposite it, with the outline glyph:
+                // the filled `delete.left.fill` on its own read as a heavy black blob.
+                Image(systemName: "delete.left").font(.system(size: 28, weight: .regular)).foregroundStyle(.primary)
+                    .frame(width: 80, height: 80)
+                    .modulaGlass(in: Circle(), interactive: true)
+                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(CallPressStyle())
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
                 entry = ""
                 HapticEngine.shared.play(.selection)
@@ -3188,7 +3219,6 @@ struct CallsKeypad: View {
             .overlay(alignment: .bottom) {
                 // Floats on its own shadow, no backdrop band; the list scrolls underneath.
                 CallsGreenCallButton(working: working, ready: !entry.isEmpty) { place($0) }
-                    .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
                     .padding(.bottom, CallsHomeView.barClearance + 12)
                     .frame(maxWidth: .infinity)
             }
@@ -3817,6 +3847,18 @@ private struct CallsScrollEdges: ViewModifier {
     }
 }
 
+private extension View {
+    /// Stats card / Frequent strip as plain, separator-free rows at the top of the Recents list.
+    func recentsSummaryRow() -> some View {
+        self
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.vertical, 3)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+}
+
 /// Recents › stats: calls this week, talk time, missed, most called (from history on this iPhone).
 struct CallsStatsCard: View {
     let records: [CallRecord]
@@ -3838,7 +3880,7 @@ struct CallsStatsCard: View {
                 stat(top.key, "most called")
             }
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, 8)
         .padding(.horizontal, 6)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
         .accessibilityElement(children: .combine)
