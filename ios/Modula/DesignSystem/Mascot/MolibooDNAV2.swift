@@ -357,32 +357,71 @@ enum MolibooDNAV2Painter {
         let marking = MolibooRGB(hex: id.ramp.marking) ?? pal.dark
         if id.family == "wisp" { wispTrail(id, pal: pal, h: h, u: u, in: ctx) }
         let path = bodyPath(id, w: w, h: h, u: u)
-        ctx.fill(path, with: radial([(pal.light.color, 0), (pal.mid.color, 0.62), (pal.dark.color, 1)],
-                                    CGPoint(x: -w * 0.16, y: -h * 0.30), w * 0.95))
+        // Volumetric multi-stop base fill: directional upper-left key light into rich mid-tone and deep core shadow
+        ctx.fill(path, with: radial([
+            (pal.light.blended(toward: MolibooRGB(red: 1, green: 0.99, blue: 0.96), amount: 0.28).color, 0),
+            (pal.light.color, 0.22),
+            (pal.mid.color, 0.58),
+            (pal.dark.color, 0.92),
+            (pal.outline.color.opacity(0.92), 1.0)
+        ], CGPoint(x: -w * 0.20, y: -h * 0.32), w * 0.96))
+
         var c = ctx; c.clip(to: path)
+        // Lower-right ambient shadow + subtle warm ground bounce at the very bottom
         c.fill(Path(rect(w * 1.2, h * 1.2)), with: .linearGradient(
-            Gradient(stops: [.init(color: .clear, location: 0.6),
-                             .init(color: pal.dark.color.opacity(0.38), location: 1)]),
-            startPoint: CGPoint(x: 0, y: -h / 2), endPoint: CGPoint(x: 0, y: h / 2)))
+            Gradient(stops: [
+                .init(color: .clear, location: 0.48),
+                .init(color: pal.dark.color.opacity(0.42), location: 0.88),
+                .init(color: pal.belly.color.opacity(0.18), location: 1.0)
+            ]),
+            startPoint: CGPoint(x: -w * 0.15, y: -h / 2), endPoint: CGPoint(x: w * 0.15, y: h / 2)))
+
+        // Warm subsurface belly & lower-face glow so the figure feels plush and dimensional
+        c.fill(ellipse(w * 0.72, h * 0.50, dy: h * 0.20),
+               with: radial([
+                   (pal.belly.color.opacity(0.32), 0),
+                   (pal.light.color.opacity(0.12), 0.55),
+                   (.clear, 1)
+               ], CGPoint(x: 0, y: h * 0.18), w * 0.42))
+
         drawPattern(id, pal: pal, marking: marking, w: w, h: h, u: u, in: c)
         drawTexture(id, pal: pal, marking: marking, w: w, h: h, u: u, in: c)
-        // Chin shadow implies head over body; one continuous silhouette.
-        c.fill(ellipse(w * 0.62, h * 0.16, dy: (0.24 + id.faceDY) * u),
-               with: radial([(pal.dark.color.opacity(0.20), 0), (.clear, 1)],
-                            CGPoint(x: 0, y: (0.24 + id.faceDY) * u), w * 0.34))
+
+        // Soft chin ambient occlusion implies sculptural head volume over torso
+        c.fill(ellipse(w * 0.64, h * 0.18, dy: (0.24 + id.faceDY) * u),
+               with: radial([(pal.dark.color.opacity(0.24), 0), (.clear, 1)],
+                            CGPoint(x: 0, y: (0.24 + id.faceDY) * u), w * 0.36))
         drawFaceMarking(id, pal: pal, marking: marking, u: u, in: c)
         drawCheeks(id, pal: pal, marking: marking, u: u, in: c)
-        // Matte sheen only where the finish earns it.
-        let sheen = ["jelly", "bubble_glass", "nacre", "ceramic"].contains(id.texture) ? 0.18 : 0.07
-        c.fill(ellipse(w * 0.36, h * 0.18, dx: -w * 0.18, dy: -h * 0.33),
-               with: radial([(Color(red: 1, green: 0.96, blue: 0.88).opacity(sheen), 0), (.clear, 1)],
-                            CGPoint(x: -w * 0.18, y: -h * 0.33), w * 0.2))
-        ctx.stroke(path, with: .color(pal.outline.color.opacity(0.42)), lineWidth: max(1.2, w * 0.013))
+
+        // Soft key specular crown bloom + crisp warm ambient rim light along upper contour
+        let sheen = ["jelly", "bubble_glass", "nacre", "ceramic"].contains(id.texture) ? 0.32 : 0.16
+        c.fill(ellipse(w * 0.44, h * 0.22, dx: -w * 0.18, dy: -h * 0.34),
+               with: radial([
+                   (Color(red: 1, green: 0.98, blue: 0.93).opacity(sheen), 0),
+                   (Color(red: 1, green: 0.97, blue: 0.90).opacity(sheen * 0.35), 0.55),
+                   (.clear, 1)
+               ], CGPoint(x: -w * 0.18, y: -h * 0.34), w * 0.26))
+
+        // Inner rim highlight (top-left & top-right edge catch) for true 3D separation from backdrop
+        c.stroke(path, with: .linearGradient(
+            Gradient(stops: [
+                .init(color: Color(red: 1, green: 0.98, blue: 0.94).opacity(0.55), location: 0.0),
+                .init(color: Color.white.opacity(0.18), location: 0.35),
+                .init(color: .clear, location: 0.65)
+            ]),
+            startPoint: CGPoint(x: -w * 0.45, y: -h * 0.5),
+            endPoint: CGPoint(x: w * 0.35, y: h * 0.4)),
+            lineWidth: max(2.2, w * 0.024))
+
+        // Soft painterly contour (never a harsh flat cartoon outline)
         ctx.stroke(path, with: .linearGradient(
-            Gradient(stops: [.init(color: .clear, location: 0.3),
-                             .init(color: pal.outline.color.opacity(0.75), location: 1)]),
+            Gradient(stops: [
+                .init(color: pal.outline.color.opacity(0.22), location: 0.0),
+                .init(color: pal.outline.color.opacity(0.52), location: 1.0)
+            ]),
             startPoint: CGPoint(x: -w / 2, y: -h / 2), endPoint: CGPoint(x: w / 2, y: h / 2)),
-            lineWidth: max(1.6, w * 0.018))
+            lineWidth: max(1.1, w * 0.012))
     }
 
     private static func wispTrail(_ id: MolibooDNAV2Identity, pal: AliveMolibooPalette,
@@ -796,9 +835,23 @@ enum MolibooDNAV2Painter {
         let irisD = e.iris * w, irisH = min(h * 0.96, irisD * 1.18)
         let irisCol = pal.iris.blended(toward: MolibooRGB(red: 0.10, green: 0.42, blue: 0.48), amount: 0.35)
         c.fill(ellipse(irisD, irisH, dy: e.irisY * u),
-               with: radial([(irisCol.blended(toward: MolibooRGB(red: 0.45, green: 0.85, blue: 0.85), amount: 0.55).color, 0),
-                             (irisCol.color, 0.55), (ink, 1)],
-                            CGPoint(x: 0, y: h * 0.30), irisD * 0.75))
+               with: radial([
+                   (irisCol.blended(toward: MolibooRGB(red: 0.55, green: 0.92, blue: 0.92), amount: 0.65).color, 0),
+                   (irisCol.color, 0.48),
+                   (ink, 0.96)
+               ], CGPoint(x: 0, y: h * 0.30), irisD * 0.78))
+        // Luminous lower-iris crescent reflection for soulful depth
+        c.fill(ellipse(irisD * 0.72, irisH * 0.40, dy: e.irisY * u + irisH * 0.24),
+               with: radial([
+                   (pal.accentLight.color.opacity(0.50), 0),
+                   (.clear, 1)
+               ], CGPoint(x: 0, y: e.irisY * u + irisH * 0.24), irisD * 0.40))
+        // Soft upper-lid ambient shadow across top of eye
+        c.fill(Path(rect(w * 1.2, h * 0.42, dy: -h * 0.36)),
+               with: .linearGradient(
+                   Gradient(colors: [Color.black.opacity(0.28), .clear]),
+                   startPoint: CGPoint(x: 0, y: -h * 0.52),
+                   endPoint: CGPoint(x: 0, y: -h * 0.14)))
         if e.id.contains("ring_iris") {
             c.stroke(ellipse(irisD, irisH, dy: e.irisY * u), with: .color(ink), lineWidth: max(1.2, 0.010 * u))
         }

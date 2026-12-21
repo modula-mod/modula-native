@@ -246,12 +246,48 @@ struct MolibooStatusPanel: View {
         let now = Date()
         let streak = life.currentStreak(at: now)
         let done = life.checkedIn(on: now)
-        VStack(spacing: ModulaSpacing.md) {
-            HStack(spacing: ModulaSpacing.xxs) {
-                MolibooNeedRing(label: "Mood", value: state.mood, symbol: "heart.fill", tint: .pink)
-                MolibooNeedRing(label: "Energy", value: state.energy, symbol: "bolt.fill", tint: Color(red: 0.95, green: 0.70, blue: 0.10))
-                MolibooNeedRing(label: "Clean", value: state.cleanliness, symbol: "drop.fill", tint: Color(red: 0.24, green: 0.62, blue: 0.90))
-                MolibooNeedRing(label: "Full", value: 100 - state.hunger, symbol: "fork.knife", tint: Color(red: 0.95, green: 0.55, blue: 0.30))
+        let metrics: [(String, Double, String, Color)] = [
+            ("Mood", state.mood, "heart.fill", .pink),
+            ("Energy", state.energy, "bolt.fill", Color(red: 0.95, green: 0.70, blue: 0.10)),
+            ("Clean", state.cleanliness, "drop.fill", Color(red: 0.24, green: 0.62, blue: 0.90)),
+            ("Full", 100 - state.hunger, "fork.knife", Color(red: 0.95, green: 0.55, blue: 0.30)),
+        ]
+        VStack(spacing: 16) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(metrics, id: \.0) { label, value, symbol, tint in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: symbol)
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(tint)
+                            Text(label)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
+                            Text("\(Int(value.rounded()))%")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.primary)
+                                .monospacedDigit()
+                        }
+                        GeometryReader { g in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.primary.opacity(0.08))
+                                Capsule().fill(tint.gradient)
+                                    .frame(width: max(6, g.size.width * max(0, min(1, value / 100))))
+                                    .animation(MolibooMotionLanguage.resolve(.morph, reduceMotion: reduceMotion), value: value)
+                            }
+                        }
+                        .frame(height: 5)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(Color(uiColor: .systemBackground).opacity(0.65),
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.75))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(label) \(Int(value.rounded())) percent")
+                }
             }
             HStack(spacing: ModulaSpacing.sm) {
                 Text("Lv \(state.bondLevel)")
@@ -295,7 +331,10 @@ struct MolibooStatusPanel: View {
             }
         }
         .padding(ModulaSpacing.md)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
+        .background(Color(uiColor: .secondarySystemGroupedBackground).opacity(0.82),
+                    in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75))
         .accessibilityIdentifier("care.status")
     }
 }
@@ -896,15 +935,30 @@ struct MolibooGoalsCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            HStack(spacing: ModulaSpacing.xs) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 ForEach(goals) { g in
-                    Label(g.action.title, systemImage: g.done ? "checkmark.circle.fill" : g.action.symbol)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(g.done ? Color.green : Color.secondary)
-                        .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
-                        .frame(maxWidth: .infinity).padding(.vertical, 7)
-                        .background(Capsule().fill(Color.primary.opacity(g.done ? 0.04 : 0.06)))
-                        .accessibilityLabel("\(g.action.title), \(g.done ? "done" : "not done yet")")
+                    HStack(spacing: 7) {
+                        Image(systemName: g.done ? "checkmark.circle.fill" : g.action.symbol)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(g.done ? Color.green : Color.secondary)
+                            .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
+                        Text(g.action.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(g.done ? Color.primary : Color.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(g.done ? Color.green.opacity(0.10) : Color(uiColor: .systemBackground).opacity(0.65))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(g.done ? Color.green.opacity(0.24) : Color.primary.opacity(0.05), lineWidth: 0.75)
+                    )
+                    .accessibilityLabel("\(g.action.title), \(g.done ? "done" : "not done yet")")
                 }
             }
             HStack(spacing: 0) {
@@ -923,7 +977,10 @@ struct MolibooGoalsCard: View {
             }
         }
         .padding(ModulaSpacing.md)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
+        .background(Color(uiColor: .secondarySystemGroupedBackground).opacity(0.82),
+                    in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75))
         .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.75), value: done)
         .accessibilityIdentifier("care.goals")
     }
@@ -1267,8 +1324,11 @@ struct MolibooBagView: View {
     @State private var owned: [MolibooInventoryEntry]?
     @State private var loadFailed = false
     @State private var shelf = "All"
+    @State private var showSearch = false
+    @State private var searchText = ""
+    @Namespace private var invShelfNS
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    private let shelves = ["All", "Wardrobe", "Scrolls", "Enhancements", "Scenes", "Certificates"]
+    private let shelves = ["All", "Worn", "Wardrobe", "Scenes", "Certificates"]
 
     private var spriteFamily: String? { MolibooResidentWardrobeOffering.spriteFamily(dna: resident.dna) }
     private var offered: [MolibooWardrobePiece] {
@@ -1283,44 +1343,60 @@ struct MolibooBagView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 hero
-                ScrollView(.horizontal, showsIndicators: false) {
+                if showSearch {
                     HStack(spacing: 8) {
-                        ForEach(shelves, id: \.self) { name in
-                            let active = shelf == name
-                            Button {
-                                HapticEngine.shared.play(.selection)
-                                withAnimation(.spring(response: 0.26, dampingFraction: 0.80)) {
-                                    shelf = name
-                                }
-                            } label: {
-                                Text(name)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(active ? Color(uiColor: .systemBackground) : .primary)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 15)
-                                    .padding(.vertical, 9)
-                                    .background(
-                                        active
-                                            ? AnyShapeStyle(LinearGradient(
-                                                colors: [Color.accentColor, Color.accentColor.opacity(0.80)],
-                                                startPoint: .topLeading, endPoint: .bottomTrailing))
-                                            : AnyShapeStyle(Color(uiColor: .secondarySystemGroupedBackground)),
-                                        in: Capsule()
-                                    )
-                                    .overlay(
-                                        Capsule().strokeBorder(
-                                            active ? Color.white.opacity(0.22) : Color.primary.opacity(0.08),
-                                            lineWidth: 0.85
-                                        )
-                                    )
+                        Image(systemName: "magnifyingglass")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        TextField("Search bag…", text: $searchText)
+                            .font(.subheadline)
+                        if !searchText.isEmpty {
+                            Button { searchText = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
                             }
-                            .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
-                            .frame(minHeight: 44)
-                            .accessibilityAddTraits(active ? [.isSelected] : [])
-                            .accessibilityIdentifier("world.inventory.shelf.\(name.lowercased())")
+                            .buttonStyle(.plain)
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+                ModulaGlassGroup(spacing: 6) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(shelves, id: \.self) { name in
+                                let active = shelf == name
+                                Button {
+                                    HapticEngine.shared.play(.selection)
+                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                                        shelf = name
+                                    }
+                                } label: {
+                                    Text(name)
+                                        .font(.subheadline.weight(active ? .bold : .medium))
+                                        .foregroundStyle(active ? .primary : .secondary)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .background {
+                                            if active {
+                                                Capsule()
+                                                    .fill(Color.accentColor.opacity(0.20))
+                                                    .modulaGlass(in: Capsule(), interactive: false, tint: Color.accentColor.opacity(0.20), specular: true)
+                                                    .matchedGeometryEffect(id: "inv.shelf.active", in: invShelfNS)
+                                            }
+                                        }
+                                }
+                                .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
+                                .frame(minHeight: 40)
+                                .accessibilityAddTraits(active ? [.isSelected] : [])
+                                .accessibilityIdentifier("world.inventory.shelf.\(name.lowercased())")
+                            }
+                        }
+                        .padding(3)
+                    }
                 }
                 .mask(
                     LinearGradient(
@@ -1367,52 +1443,49 @@ struct MolibooBagView: View {
     }
 
     private var hero: some View {
-        let ink = Color(red: 0.10, green: 0.16, blue: 0.28)
-        let ownedCount = owned?.count ?? 0
-        return HStack(spacing: ModulaSpacing.sm) {
+        let totalCount = (owned?.count ?? 0) + offered.count
+        return HStack(spacing: 12) {
             ZStack {
                 Circle()
-                    .fill(Color.white.opacity(0.45))
-                    .modulaGlass(in: Circle(), interactive: false, specular: true)
+                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
                 if let dna = resident.dna {
-                    MolibooGenesisDNAFigure(dna: dna, size: 62, outfit: outfit)
+                    MolibooGenesisDNAFigure(dna: dna, size: 50, outfit: outfit)
                         .aspectRatio(contentMode: .fit)
-                        .frame(width: 78, height: 78)
+                        .frame(width: 60, height: 60)
                         .offset(y: 2)
                 }
             }
-            .frame(width: 86, height: 86)
+            .frame(width: 62, height: 62)
             .clipShape(Circle())
-            .overlay(Circle().strokeBorder(Color.white.opacity(0.55), lineWidth: 1))
-            VStack(alignment: .leading, spacing: 6) {
+            .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+
+            VStack(alignment: .leading, spacing: 3) {
                 Text("\(resident.displayName)'s bag")
                     .font(.system(.title3, design: .rounded).weight(.bold))
-                    .foregroundStyle(ink)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                HStack(spacing: 6) {
-                    bagStatPill("\(ownedCount) owned", ink: ink)
-                    bagStatPill("\(offered.count) free in Studio", ink: ink)
-                    bagStatPill(worn.isEmpty ? "Natural" : "\(worn.count) worn", ink: ink)
-                }
+                Text("\(totalCount) items · \(worn.isEmpty ? "Natural" : "\(worn.count) worn")")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
+            Button {
+                HapticEngine.shared.play(.selection)
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
+                    showSearch.toggle()
+                    if !showSearch { searchText = "" }
+                }
+            } label: {
+                Image(systemName: showSearch ? "xmark" : "magnifyingglass")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 38, height: 38)
+                    .modulaGlass(in: Circle(), interactive: true, specular: true)
+            }
+            .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+            .accessibilityLabel(showSearch ? "Close search" : "Search bag")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(minHeight: 100)
-        .background(
-            LinearGradient(
-                colors: [Color(red: 0.97, green: 0.89, blue: 0.74).opacity(0.86), Color(red: 0.76, green: 0.88, blue: 0.74).opacity(0.86)],
-                startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 26, style: .continuous)
-        )
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), interactive: false, specular: true)
-        .overlay(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.52), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
+        .padding(.vertical, 4)
     }
 
     private func bagStatPill(_ label: String, ink: Color) -> some View {

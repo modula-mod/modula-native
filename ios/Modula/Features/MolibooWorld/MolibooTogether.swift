@@ -538,17 +538,31 @@ struct MolibooTogetherView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.md) {
-                Picker("Together", selection: $tab) {
-                    ForEach(["Today", "Keepsakes", "Play", "Photo"], id: \.self) { Text($0).tag($0) }
-                }
-                .togetherPickerStyle(accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+                ModulaSegmentedControl(
+                    "Together",
+                    selection: Binding(
+                        get: { tab },
+                        set: { next in
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                                tab = next
+                            }
+                        }
+                    ),
+                    options: ["Today", "Keepsakes", "Play", "Photo"]
+                ) { $0 }
                 .accessibilityIdentifier("world.together.tabs")
-                switch tab {
-                case "Keepsakes": keepsakes
-                case "Play": play
-                case "Photo": photo
-                default: today
+
+                Group {
+                    switch tab {
+                    case "Keepsakes": keepsakes
+                    case "Play": play
+                    case "Photo": photo
+                    default: today
+                    }
                 }
+                .id(tab)
+                .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                .animation(.spring(response: 0.34, dampingFraction: 0.84), value: tab)
             }
             .padding(ModulaSpacing.lg)
             .frame(maxWidth: .infinity, alignment: .leading)

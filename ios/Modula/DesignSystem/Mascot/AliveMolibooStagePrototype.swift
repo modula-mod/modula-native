@@ -832,12 +832,23 @@ enum AliveMolibooRigRenderer {
         let shadowRect = CGRect(x: centre.x - CGFloat(shadowW / 2),
                                 y: centre.y + CGFloat(figure * (0.455 + lift * 0.10)),
                                 width: CGFloat(shadowW), height: CGFloat(figure * 0.105))
-        context.fill(Path(ellipseIn: shadowRect), with: .radialGradient(
-            Gradient(stops: [.init(color: Color(red: 0.14, green: 0.10, blue: 0.18)
-                                        .opacity(0.34 - lift * 0.35), location: 0),
-                             .init(color: .clear, location: 1)]),
+        // Two-layer grounded ambient-occlusion floor shadow: soft wide penumbra + tight dark foot contact core
+        let wideRect = shadowRect.insetBy(dx: -shadowRect.width * 0.18, dy: -shadowRect.height * 0.24)
+        context.fill(Path(ellipseIn: wideRect), with: .radialGradient(
+            Gradient(stops: [
+                .init(color: Color(red: 0.10, green: 0.08, blue: 0.14).opacity(max(0.06, 0.26 - lift * 0.28)), location: 0),
+                .init(color: .clear, location: 1)
+            ]),
             center: CGPoint(x: shadowRect.midX, y: shadowRect.midY),
-            startRadius: 0, endRadius: CGFloat(shadowW / 2)))
+            startRadius: 0, endRadius: CGFloat(wideRect.width / 2)))
+        let coreRect = shadowRect.insetBy(dx: shadowRect.width * 0.18, dy: shadowRect.height * 0.18)
+        context.fill(Path(ellipseIn: coreRect), with: .radialGradient(
+            Gradient(stops: [
+                .init(color: Color(red: 0.08, green: 0.06, blue: 0.12).opacity(max(0.08, 0.42 - lift * 0.40)), location: 0),
+                .init(color: .clear, location: 1)
+            ]),
+            center: CGPoint(x: shadowRect.midX, y: shadowRect.midY),
+            startRadius: 0, endRadius: CGFloat(coreRect.width / 2)))
 
         let parts = Dictionary((rig.parts ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         let brows = showsBrows(slots: frame.slots)

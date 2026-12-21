@@ -76,7 +76,7 @@ enum MolibooHomeStageGeometry {
     static let figureHeightFraction: CGFloat = 0.36
     /// Where the facts sheet's top edge rests, as a fraction of the
     /// screen height: the collapsed detent.
-    static let sheetRestTopFraction: CGFloat = 0.635
+    static let sheetRestTopFraction: CGFloat = 0.690
     /// The contact shadow rests this far above the sheet's resting
     /// edge, as a fraction of the screen height.
     static let groundClearanceFraction: CGFloat = 0.045
@@ -257,6 +257,18 @@ struct MolibooHomeStageView: View {
             // day, under the DNA sky. One 12 fps Canvas, paused
             // outright off screen, in Low Power and under Reduce
             // Motion; the painting never moves, so nothing jumps.
+            // Calm atmospheric vignette so the illustrated backdrop harmonizes with Matei instead of competing
+            RadialGradient(
+                gradient: Gradient(stops: [
+                    .init(color: .clear, location: 0.40),
+                    .init(color: Color.black.opacity(0.18), location: 1.0)
+                ]),
+                center: .center,
+                startRadius: placement.container.width * 0.18,
+                endRadius: max(placement.container.width, placement.container.height) * 0.72
+            )
+            .frame(width: placement.container.width,
+                   height: placement.container.height)
             MolibooSceneAmbience(scene: scene, period: period,
                                  animating: ambienceAnimating)
                 .frame(width: placement.container.width,

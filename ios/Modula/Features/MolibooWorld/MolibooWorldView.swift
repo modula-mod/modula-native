@@ -550,19 +550,24 @@ struct MolibooWorldView: View {
     /// shell owns. Nothing pushes over a live sibling; the chrome is
     /// the shell's alone (shellChrome, above the stage).
     private var tabStage: AnyView {
-        AnyView(Group {
+        AnyView(ZStack {
+            Color(uiColor: .systemBackground).ignoresSafeArea()
             switch selectedTab {
             case .home:
-                homeTab.transition(.opacity)
+                homeTab
+                    .transition(.opacity.animation(reduceMotion ? nil : .easeInOut(duration: 0.24)))
             case .room:
-                roomTab.transition(.opacity)
+                roomTab
+                    .transition(.opacity.animation(reduceMotion ? nil : .easeInOut(duration: 0.26)))
             case .studio:
-                studioTab.transition(.opacity)
+                studioTab
+                    .transition(.opacity.animation(reduceMotion ? nil : .easeInOut(duration: 0.24)))
             case .inventory:
-                inventoryTab.transition(.opacity)
+                inventoryTab
+                    .transition(.opacity.animation(reduceMotion ? nil : .easeInOut(duration: 0.24)))
             case .stickers:
-                // Never a tab: Stickers is a panel (see shellPanels).
-                homeTab.transition(.opacity)
+                homeTab
+                    .transition(.opacity.animation(reduceMotion ? nil : .easeInOut(duration: 0.24)))
             }
         })
     }
@@ -715,34 +720,17 @@ struct MolibooWorldView: View {
                     .padding(.bottom, max(44, composerHeight + shellChromeMetrics.reservedBottomHeight + 24))
                     .frame(maxWidth: .infinity)
                     .background(
-                        UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32,
-                                               style: .continuous)
-                            .fill(reduceTransparency ? AnyShapeStyle(Color(uiColor: .systemBackground))
-                                                     : AnyShapeStyle(.ultraThinMaterial))
-                            .overlay(
-                                UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32,
-                                                       style: .continuous)
-                                    .fill(Color(uiColor: .systemBackground)
-                                        .opacity(reduceTransparency ? 1.0 : (colorScheme == .dark ? 0.36 : 0.44)))
-                            )
+                        Color(uiColor: .systemBackground)
+                            .opacity(colorScheme == .dark ? 0.96 : 0.98),
+                        in: UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30,
+                                                   style: .continuous)
                     )
                     .overlay(
-                        UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32,
+                        UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30,
                                                style: .continuous)
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(colorScheme == .dark ? 0.28 : 0.58),
-                                        Color.white.opacity(0.06),
-                                        Color.clear
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 1.0
-                            )
+                            .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
                     )
-                    .shadow(color: .black.opacity(0.18), radius: 24, y: -6)
+                    .shadow(color: .black.opacity(0.10), radius: 18, y: -4)
                 }
             }
             .scrollIndicators(.hidden)
@@ -1734,49 +1722,54 @@ struct MolibooWorldView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(ModulaSpacing.md)
-        .modulaGlass(
-            in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous),
-            interactive: false,
-            specular: true
+        .background(
+            Color(uiColor: .secondarySystemGroupedBackground).opacity(colorScheme == .dark ? 0.70 : 0.85),
+            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
         )
         .overlay {
-            RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
-                .strokeBorder(stageAccent.opacity(0.16), lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75)
         }
         .accessibilityIdentifier("world.home")
         })
     }
 
     private func homeFact(symbol: String, title: String, detail: String) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            Image(systemName: symbol)
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(modeAccent)
-                .frame(width: 34, height: 34)
-                .background(
-                    LinearGradient(
-                        colors: [modeAccent.opacity(0.22), modeAccent.opacity(0.10)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                )
-                .accessibilityHidden(true)
+        HStack(alignment: .center, spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(modeAccent.opacity(0.14))
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(modeAccent)
+            }
+            .frame(width: 34, height: 34)
+            .fixedSize()
+            .accessibilityHidden(true)
+
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold))
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                Text(detail).font(.caption2).foregroundStyle(.secondary)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            Spacer(minLength: 0)
         }
-        .padding(10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .tertiarySystemGroupedBackground).opacity(0.75),
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(
+            Color(uiColor: .systemBackground).opacity(colorScheme == .dark ? 0.55 : 0.92),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75)
+                .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.75)
         )
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .combine)

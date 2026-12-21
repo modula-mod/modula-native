@@ -365,7 +365,42 @@ struct MolibooResidentWardrobeContent: View {
                     rigFamily: figure.rig.family, spriteFamily: spriteFamily)
 
                 preview(figure: figure, clean: clean)
-                actionToolbar(looks: looks, pieces: pieces, clean: clean)
+                    .overlay(alignment: .topTrailing) {
+                        ModulaGlassGroup(spacing: 6) {
+                            HStack(spacing: 6) {
+                                stageEmoteButton(symbol: "shuffle", tint: .primary, label: "Shuffle") {
+                                    shuffleLook(looks: looks, pieces: pieces, clean: clean)
+                                }
+                                .accessibilityIdentifier("world.wardrobe.shuffle")
+
+                                if !outfitHistory.isEmpty {
+                                    stageEmoteButton(symbol: "arrow.uturn.backward", tint: .primary, label: "Undo") {
+                                        guard let prev = outfitHistory.popLast() else { return }
+                                        HapticEngine.shared.play(.selection)
+                                        onApplyLook(prev)
+                                    }
+                                    .accessibilityIdentifier("world.wardrobe.undo")
+                                }
+
+                                if !clean.isBare {
+                                    stageEmoteButton(symbol: "arrow.counterclockwise", tint: .primary, label: "Natural") {
+                                        HapticEngine.shared.play(.selection)
+                                        pushHistory(clean)
+                                        onNatural()
+                                    }
+                                    .accessibilityIdentifier("world.wardrobe.natural")
+                                }
+
+                                stageEmoteButton(symbol: "photo.fill", tint: .primary, label: scene.title) {
+                                    cycleScene()
+                                }
+                                .accessibilityIdentifier("world.wardrobe.scene.cycle")
+                            }
+                            .padding(4)
+                            .modulaGlass(in: Capsule(), interactive: true, specular: true)
+                        }
+                        .padding(12)
+                    }
                 categoryUnderlineBar(pieces: pieces, hasLooks: !looks.isEmpty)
 
                 if activeTab == .looks {
