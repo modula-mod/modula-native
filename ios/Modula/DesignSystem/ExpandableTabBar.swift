@@ -1220,7 +1220,9 @@ struct ExpandableTabBar: View {
                                     .combined(with: .opacity)
                             ))
                 }
-                if showsAccessory, let current = currentAccessoryContext {
+                if showsAccessory, let current = currentAccessoryContext,
+                   // Adaptive tab: the Tools strip shares the + row below.
+                   !adaptiveToolsInPlusRow {
                     accessoryLayer(current)
                 }
                 if store.state == .resting,
@@ -1477,16 +1479,41 @@ struct ExpandableTabBar: View {
     }
 
     private var showsFloatingComposerRow: Bool {
+        if adaptiveStripActive || adaptiveToolsInPlusRow { return true }
         let nowPlaying = BoardNowPlayingModel.shared
         let hasLivePlayback = nowPlaying.access == .granted && nowPlaying.isPlaying && (nowPlaying.title?.isEmpty == false)
         return hasLivePlayback || showsFloatingComposerButton
     }
 
+    /// Adaptive tab: the permanent Tools strip moves into the row with
+    /// the blue +, as X's strip shares its row with the +.
+    private var adaptiveToolsInPlusRow: Bool {
+        showsAccessory && currentAccessoryContext != nil
+            && app.appearance.accessoryBar.presentation == .always
+            && store.state == .resting
+    }
+
+    private var adaptiveStripActive: Bool { AdaptiveTabStrip.isActive(app: app) }
+
     private var floatingComposerRow: some View {
         let nowPlaying = BoardNowPlayingModel.shared
         let hasLivePlayback = nowPlaying.access == .granted && nowPlaying.isPlaying && (nowPlaying.title?.isEmpty == false)
         return HStack(spacing: 10) {
-            if hasLivePlayback, let trackTitle = nowPlaying.title {
+            if adaptiveStripActive {
+                AdaptiveTabStrip()
+            } else if adaptiveToolsInPlusRow, let current = currentAccessoryContext {
+                AccessoryBarView(
+                    route: route, contexts: accessoryContexts, current: current,
+                    onSelect: { context in
+                        store.accessoryContext = context
+                        barHaptic(.selection)
+                    },
+                    onExpand: {
+                        store.openAccessories()
+                        barHaptic(.lightImpact)
+                    }
+                )
+            } else if hasLivePlayback, let trackTitle = nowPlaying.title {
                 HStack(spacing: 8) {
                     if let art = nowPlaying.artwork {
                         Image(uiImage: art)
