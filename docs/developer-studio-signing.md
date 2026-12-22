@@ -19,6 +19,16 @@ The app reopens a valid GitHub session on the same iPhone and Modula account. Ac
 3. Set `MODULA_GITHUB_CLIENT_ID` to the public Client ID in `ios/Configuration/Debug.local.xcconfig` and `ios/Configuration/Release.local.xcconfig`, or supply the equivalent Xcode build settings. Optionally set `MODULA_GITHUB_APP_SLUG` to the name after `github.com/apps/` for the install link. Rebuild the app. Never put a client secret, private key or personal token in these files.
 4. Test approval, cancellation, disconnected public lookup, expiry and switching Modula accounts. Verify a repository outside the installation stays unavailable when private. If the Client ID is empty, the sign-in action is unavailable. Public lookup and manual entry still work.
 
+## Make a checklist module or panel
+
+1. From **Sign and publish**, choose **Create a module or panel**. Your profile and membership must be active. Select a publisher, choose Module or Panel and enter your title. Use a new product ID in your verified namespace, a private repository and a version like `0.1.0-beta.1`.
+2. Enter one checklist item per line, up to 32. The starter resets progress when the screen closes. Use only material you can share under MIT. **Build private package** sends the recipe to the server. It uses a reviewed template and does not write to GitHub. After the phone checks all three bundles, choose **Save .modula to Files**.
+3. Choose **Set up this product**. Keep Private for owners or choose Beta if other testers will install by code. Confirm the draft and follow the GitHub verification and activation steps below. Your operator must enable this product and repository for server staging and issue a signing grant.
+4. Return to the creator with the same details. Add a support and privacy URL and release notes. Choose **Check beta candidate**. Review the repository, revision and release SHA-256. The release archive wraps its files under `package/`, so it has a different hash from the local .modula.
+5. Confirm your identity. **Create prerelease and submit for review** writes to the approved private repository. Open the returned job, then follow steps 3–5 under **Request a server signature**. If the repository or recipe changes, prepare and review the new candidate first.
+
+The same creator is available under **My publishing** on the signing site after rollout. It supports the checklist starter only. A compatible runtime is required to launch an installed package.
+
 ## Try a package without publishing
 
 1. Save a generator-built MPS 1.1 React Native archive to Files. Open **Packages → Choose package**. Select the original `.modula` or `.tgz` file, up to 50 MiB.
@@ -39,11 +49,11 @@ The app reopens a valid GitHub session on the same iPhone and Modula account. Ac
 
 ## Request a server signature
 
-1. Use a supported, active public product with a verified GitHub source and a current standard publisher grant. A local package or a private RN draft cannot be submitted directly to Vault.
+1. For a manually uploaded release, use a supported, active public product with a verified GitHub source and a current standard publisher grant. A local package or a private RN draft cannot be submitted directly to Vault.
 2. Attach the unchanged package and provenance to a published GitHub release. Select the exact tag with **Start review**. Choose **Validate package** when available and refresh the status. You can also find a job by ID. Cancel and resume are available only in the states permitted by GreenField.
 3. Give the job ID to an eligible release approver. They open **Release approval**, check the exact package, commit, permissions, candidate digest and evidence reference, then confirm. The builder cannot approve their own release. Changing the account or leaving the foreground clears the decision.
 4. Refresh the product. Review the digest, commit and requested permissions. Select **Request online signing**, then confirm. The runner uses Vault. The app receives no private key. Wait for verification and refresh again.
-5. Check the verification receipt and publisher grant. Choose **Publish to Product Hub** only when GreenField permits it. Confirm the public release and refresh until the job says **Published**. Check availability from another eligible account and install the exact version in Product Hub.
+5. Check the verification receipt and publisher grant. Choose **Publish to Product Hub** only when GreenField permits it. Confirm the selected audience and refresh until the job says **Published**. Check availability from another eligible account and install the exact version in Product Hub.
 
 ## Operator tools
 

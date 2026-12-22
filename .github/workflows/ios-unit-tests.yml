@@ -138,29 +138,17 @@ jobs:
           path: artifacts/SourcePackages
           key: spm-${{ runner.os }}-xcode27.1-${{ hashFiles('ios/Modula.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'ios/Modula.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
 
-      - name: Boot the simulator while the app builds
-        id: sim
-        run: |
-          set -uo pipefail
-          # Starts the boot in the background; the test step waits for it. The 28 Nov run spent
-          # ~6.5 min between "Test without building" and the first test, mostly simulator boot.
-          runtime_key="com.apple.CoreSimulator.SimRuntime.iOS-${SIM_OS//./-}"
-          udid="$(xcrun simctl list devices available -j \
-            | jq -r --arg rt "${runtime_key}" --arg name "${SIM_DEVICE}" '.devices[$rt][]? | select(.name == $name) | .udid' \
-            | head -1)"
-          if [[ -n "${udid}" ]]; then
-            echo "udid=${udid}" >> "${GITHUB_OUTPUT}"
-            xcrun simctl boot "${udid}" || true
-          else
-            echo "::warning::${SIM_DEVICE} (iOS ${SIM_OS}) not found for pre-boot; xcodebuild will boot it."
-          fi
-
       - name: Resolve Swift packages
         timeout-minutes: 30
         run: |
           set -euo pipefail
           mkdir -p artifacts/logs "${SWIFT_PACKAGE_DIR}"
+          # Refuse divergent pins before downloading the audited dependencies.
+          cmp ios/Modula.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved \
+              ios/Modula.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          df -h "${GITHUB_WORKSPACE}"
           xcodebuild -resolvePackageDependencies \
+            -disableAutomaticPackageResolution \
             -workspace ios/Modula.xcworkspace \
             -scheme Modula \
             -clonedSourcePackagesDirPath "${SWIFT_PACKAGE_DIR}" \
@@ -257,6 +245,7 @@ jobs:
 
           run_build() {
             xcodebuild build-for-testing \
+              -disableAutomaticPackageResolution \
               -workspace ios/Modula.xcworkspace \
               -scheme Modula \
               -configuration Debug \
@@ -294,6 +283,24 @@ jobs:
             fi
           fi
 
+      - name: Boot the simulator after compiling
+        id: sim
+        timeout-minutes: 10
+        run: |
+          set -uo pipefail
+          # Leave memory and disk I/O available to SwiftPM and the compiler.
+          # The test step still checks boot status on the selected device.
+          runtime_key="com.apple.CoreSimulator.SimRuntime.iOS-${SIM_OS//./-}"
+          udid="$(xcrun simctl list devices available -j \
+            | jq -r --arg rt "${runtime_key}" --arg name "${SIM_DEVICE}" '.devices[$rt][]? | select(.name == $name) | .udid' \
+            | head -1)"
+          if [[ -n "${udid}" ]]; then
+            echo "udid=${udid}" >> "${GITHUB_OUTPUT}"
+            xcrun simctl boot "${udid}" || true
+          else
+            echo "::warning::${SIM_DEVICE} (iOS ${SIM_OS}) not found for pre-boot; xcodebuild will boot it."
+          fi
+
       - name: Test without building
         timeout-minutes: 45
         env:
@@ -314,6 +321,7 @@ jobs:
           # Per-test allowance: the slowest test on 28 Nov took 75 s. A hung test now fails
           # after 5 min (10 min hard cap) instead of eating the whole job.
           xcodebuild test-without-building \
+            -disableAutomaticPackageResolution \
             -workspace ios/Modula.xcworkspace \
             -scheme Modula \
             -configuration Debug \
