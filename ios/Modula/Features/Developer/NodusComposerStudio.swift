@@ -344,7 +344,175 @@ final class NodusDictation: ObservableObject {
     /// silence it invented.
     @Published private(set) var audioLevel: Double = 0
     private let recognizer = SFSpeechRecognizer()
-    private let engine = AVAudioEngine()
+    /// AVAudioSession activation/deactivation, touching inputNode and
+    /// engine.start() are synchronous calls into CoreAudio. On the Simulator
+    /// they blocked the caller for minutes (22 Dec: main thread stuck from
+    /// 16:17:02 to 16:21:36 in session deactivation while the Simulator's
+    /// audio device kept failing to start). They run off the main thread so
+    /// the UI stays responsive.
+    ///
+    /// Each attempt gets its own serial queue and its own engine. With one
+    /// shared queue, a retry queued behind an attempt stuck inside CoreAudio
+    /// and never ran; with its own queue and engine a retry is independent,
+    /// and a stale attempt only ever touches its own engine. Attempts whose
+    /// audio work has not returned are counted and capped.
+    /// One dictation attempt's microphone: its own serial queue and its own
+    /// AVCaptureSession. Dictation does not use AVAudioEngine any more.
+    /// On Andrei's iPhone (reports Modula-2026-12-22-111944 and -112043) the
+    /// engine's tap block, created inside the MainActor start(), ran on
+    /// AVFAudio's RealtimeMessenger queue and trapped in the Swift executor
+    /// check (dispatch_assert_queue_fail). On the Simulator, engine.inputNode
+    /// aborted in AURemoteIO::Initialize on an audio RPC timeout (17:24:40).
+    /// Capture delivers CMSampleBuffers to a delegate that is not actor
+    /// isolated, on a queue we own.
+    private final class AudioAttempt: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+        let queue: DispatchQueue
+        let session = AVCaptureSession()
+        private let output = AVCaptureAudioDataOutput()
+        private let lock = NSLock()
+        private var request: SFSpeechAudioBufferRecognitionRequest?
+        private var onLevel: (@Sendable (Double) -> Void)?
+        private var onFailure: (@Sendable (String) -> Void)?
+        private var observers: [NSObjectProtocol] = []
+        /// Main-actor only: set when the attempt is abandoned (timeout,
+        /// cancel, stop) so a late return cleans up instead of listening.
+        var abandoned = false
+        /// The generation that owns the audio session now, or 0 for none.
+        static let sessionOwner = SessionOwner()
+        init(generation: Int) {
+            queue = DispatchQueue(label: "digital.modula.dictation.audio.\(generation)", qos: .userInitiated)
+            super.init()
+        }
+
+        /// Runs on the attempt's queue. Returns nil when capturing,
+        /// "nodevice" when there is no audio capture device, or a message
+        /// when it could not start.
+        func open(request: SFSpeechAudioBufferRecognitionRequest,
+                  onLevel: @escaping @Sendable (Double) -> Void,
+                  onFailure: @escaping @Sendable (String) -> Void) -> String? {
+            guard let device = AVCaptureDevice.default(for: .audio) else { return "nodevice" }
+            let audio = AVAudioSession.sharedInstance()
+            do {
+                try audio.setCategory(.record, mode: .measurement, options: .duckOthers)
+                try audio.setActive(true, options: .notifyOthersOnDeactivation)
+                let input = try AVCaptureDeviceInput(device: device)
+                session.beginConfiguration()
+                // Keep the category set above (record, measurement).
+                session.automaticallyConfiguresApplicationAudioSession = false
+                guard session.canAddInput(input) else {
+                    session.commitConfiguration()
+                    return "The microphone could not start"
+                }
+                session.addInput(input)
+                guard session.canAddOutput(output) else {
+                    session.commitConfiguration()
+                    return "The microphone could not start"
+                }
+                session.addOutput(output)
+                session.commitConfiguration()
+            } catch {
+                return "The microphone could not start"
+            }
+            lock.lock()
+            self.request = request
+            self.onLevel = onLevel
+            self.onFailure = onFailure
+            lock.unlock()
+            output.setSampleBufferDelegate(self, queue: queue)
+            observe()
+            session.startRunning()
+            guard session.isRunning else { return "The microphone could not start" }
+            return nil
+        }
+
+        /// Runs on the attempt's queue. Stops delivering audio but leaves the
+        /// audio session active, for finish(): the recogniser still owes a
+        /// final result.
+        func stopCapture() {
+            output.setSampleBufferDelegate(nil, queue: nil)
+            if session.isRunning { session.stopRunning() }
+            lock.lock()
+            request = nil
+            onLevel = nil
+            lock.unlock()
+        }
+
+        /// Runs on the attempt's queue.
+        func close(deactivateSession: Bool, kept: Bool) {
+            for o in observers { NotificationCenter.default.removeObserver(o) }
+            observers.removeAll()
+            output.setSampleBufferDelegate(nil, queue: nil)
+            if session.isRunning { session.stopRunning() }
+            lock.lock()
+            request = nil
+            onLevel = nil
+            onFailure = nil
+            lock.unlock()
+            for input in session.inputs { session.removeInput(input) }
+            for o in session.outputs { session.removeOutput(o) }
+            // Hosts stop dictation on close whether or not it ever listened
+            // (search does); that must never deactivate the shared session
+            // out from under a voice note kept recording in the red pill.
+            if deactivateSession, !kept, AudioAttempt.sessionOwner.current == 0 {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
+
+        private func observe() {
+            let center = NotificationCenter.default
+            observers.append(center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil) { [weak self] note in
+                let error = note.userInfo?[AVCaptureSessionErrorKey] as? NSError
+                self?.fail("runtime error \(error?.code ?? 0)")
+            })
+            observers.append(center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil) { [weak self] _ in
+                self?.fail("interrupted")
+            })
+            observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { [weak self] note in
+                let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                if raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                    self?.fail("input route lost")
+                }
+            })
+            observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] note in
+                let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                if raw == AVAudioSession.InterruptionType.began.rawValue {
+                    self?.fail("interrupted")
+                }
+            })
+        }
+
+        private func fail(_ why: String) {
+            lock.lock()
+            let handler = onFailure
+            lock.unlock()
+            handler?(why)
+        }
+
+        // Called on the attempt's queue, never on an actor.
+        func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+            lock.lock()
+            let request = self.request
+            let onLevel = self.onLevel
+            lock.unlock()
+            guard let request else { return }
+            request.appendAudioSampleBuffer(sampleBuffer)
+            if let onLevel { onLevel(NodusDictation.level(of: sampleBuffer)) }
+        }
+    }
+    final class SessionOwner: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        func set(_ v: Int) { lock.lock(); value = v; lock.unlock() }
+        var current: Int { lock.lock(); defer { lock.unlock() }; return value }
+    }
+    private var audioAttempts: [Int: AudioAttempt] = [:]
+    /// Attempts (live or abandoned) whose audio work has not returned yet.
+    private var unfinishedAudioWork = 0
+    private static let maxUnfinishedAudioWork = 3
+    private static let microphoneStartTimeout: Duration = .seconds(8)
+    static let startingStatus = "Starting the microphone…"
+    static let startTimedOutStatus = "The microphone didn't start. Try again."
+    private var startTimeoutTask: Task<Void, Never>?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     /// Per-session identity. Every start takes a fresh generation, and the
@@ -362,6 +530,9 @@ final class NodusDictation: ObservableObject {
     private var isFinishing = false
     private var sessionStartingText: String?
     private var sessionApply: ((String) -> Void)?
+    private var pendingCurrent: (() -> String)?
+    private var pendingApply: ((String) -> Void)?
+    private var pendingListeningStatus: String?
     private var listeningStatusText: String?
 
     static let defaultListeningStatus = "Listening on this iPhone — audio is not uploaded"
@@ -377,14 +548,24 @@ final class NodusDictation: ObservableObject {
     /// pending — the exact window in which a dismissed sheet or a
     /// withdrawn consent must still be able to cancel the session —
     /// without an iOS permission prompt. The real path is the default.
-    private let requestSpeechAuthorization: (@escaping (Bool) -> Void) -> Void
+    private let requestSpeechAuthorization: (@escaping @Sendable (Bool) -> Void) -> Void
 
     init(keptRecordingIsRunning: @escaping @MainActor () -> Bool = { ModulaRecordingLayer.shared.isKeptRecordingRunning },
-         requestSpeechAuthorization: @escaping (@escaping (Bool) -> Void) -> Void = { handler in
-             SFSpeechRecognizer.requestAuthorization { handler($0 == .authorized) }
+         requestSpeechAuthorization: @escaping (@escaping @Sendable (Bool) -> Void) -> Void = { handler in
+             NodusDictation.defaultRequestSpeechAuthorization(handler)
          }) {
         self.keptRecordingIsRunning = keptRecordingIsRunning
         self.requestSpeechAuthorization = requestSpeechAuthorization
+    }
+
+    /// Runs outside MainActor so Swift 6 never synthesizes a MainActor
+    /// executor check inside the background Speech authorization callback.
+    nonisolated private static func defaultRequestSpeechAuthorization(
+        _ handler: @escaping @Sendable (Bool) -> Void
+    ) {
+        SFSpeechRecognizer.requestAuthorization { status in
+            handler(status == .authorized)
+        }
     }
 
     /// Refusal must not go through stop(): its teardown deactivates the
@@ -399,6 +580,9 @@ final class NodusDictation: ObservableObject {
         audioLevel = 0
         sessionStartingText = nil
         sessionApply = nil
+        pendingCurrent = nil
+        pendingApply = nil
+        pendingListeningStatus = nil
         task?.cancel()
         task = nil
         request = nil
@@ -440,12 +624,24 @@ final class NodusDictation: ObservableObject {
         let generation = nextGeneration
         activeGeneration = generation
         isPending = true
-        requestSpeechAuthorization { authorized in
-            DispatchQueue.main.async {
-                guard self.activeGeneration == generation else { return }
+        pendingCurrent = current
+        pendingApply = apply
+        pendingListeningStatus = listeningStatus
+        // Say so at once: the permission answer and the audio device can
+        // both take time, and a silent pending state looked like a dead tap.
+        status = Self.startingStatus
+        requestSpeechAuthorization { [weak self] authorized in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeGeneration == generation else { return }
                 guard authorized else {
                     self.stop()
                     self.status = "Voice input stays off until Speech Recognition is allowed in iOS Settings"
+                    return
+                }
+                guard let current = self.pendingCurrent,
+                      let apply = self.pendingApply,
+                      let listeningStatus = self.pendingListeningStatus else {
+                    self.stop()
                     return
                 }
                 self.requestMicrophone(generation: generation, current: current,
@@ -515,10 +711,17 @@ final class NodusDictation: ObservableObject {
     /// path; a person finishing their own sentence gets `finish()`.
     func stop() {
         activeGeneration = nil
+        AudioAttempt.sessionOwner.set(0)
         isPending = false
         isFinishing = false
         sessionStartingText = nil
         sessionApply = nil
+        pendingCurrent = nil
+        pendingApply = nil
+        pendingListeningStatus = nil
+        startTimeoutTask?.cancel()
+        startTimeoutTask = nil
+        if status == Self.startingStatus { status = nil }
         teardown()
     }
 
@@ -535,8 +738,11 @@ final class NodusDictation: ObservableObject {
         isListening = false
         isFinishing = true
         audioLevel = 0
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
+        if let attempt = audioAttempts[generation] {
+            attempt.queue.async {
+                attempt.stopCapture()
+            }
+        }
         request?.endAudio()
         if status == listeningStatusText { status = nil }
         // If no final result or error ever arrives, do not hold the audio
@@ -557,9 +763,18 @@ final class NodusDictation: ObservableObject {
         if let starting, let apply { apply(starting) }
     }
 
-    private func teardown() {
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
+    private func teardown(deactivateSession: Bool = true) {
+        let kept = keptRecordingIsRunning()
+        // Every attempt still held is abandoned: its cleanup is queued on
+        // its own queue, never awaited, so a stop() from the panel closing
+        // returns at once even when the audio device is stuck.
+        for (_, attempt) in audioAttempts {
+            attempt.abandoned = true
+            attempt.queue.async {
+                attempt.close(deactivateSession: deactivateSession, kept: kept)
+            }
+        }
+        audioAttempts.removeAll()
         request?.endAudio()
         task?.cancel()
         request = nil
@@ -568,11 +783,17 @@ final class NodusDictation: ObservableObject {
         audioLevel = 0
         if status == listeningStatusText { status = nil }
         listeningStatusText = nil
-        // Hosts stop dictation on close whether or not it ever listened
-        // (search does); that must never deactivate the shared session
-        // out from under a voice note kept recording in the red pill.
-        if !keptRecordingIsRunning() {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// Started from a nonisolated function so Swift 6 never attaches
+    /// MainActor isolation to Apple's background Speech callback block.
+    nonisolated private static func startRecognitionTask(
+        recognizer: SFSpeechRecognizer,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        onEvent: @escaping @Sendable (_ spoken: String?, _ isFinal: Bool, _ failed: Bool) -> Void
+    ) -> SFSpeechRecognitionTask {
+        recognizer.recognitionTask(with: request) { result, error in
+            onEvent(result?.bestTranscription.formattedString, result?.isFinal == true, error != nil)
         }
     }
 
@@ -596,44 +817,128 @@ final class NodusDictation: ObservableObject {
             status = "On-device speech recognition is not available for this language on this iPhone, so voice input stays off rather than sending audio to a server"
             return
         }
-        teardown()
+        teardown(deactivateSession: false)
+        guard unfinishedAudioWork < Self.maxUnfinishedAudioWork else {
+            // Earlier attempts are still stuck inside CoreAudio; another
+            // one would only add a blocked thread.
+            stop()
+            status = Self.startTimedOutStatus
+            return
+        }
+        let attempt = AudioAttempt(generation: generation)
+        audioAttempts[generation] = attempt
+        AudioAttempt.sessionOwner.set(generation)
+        unfinishedAudioWork += 1
+        startTimeoutTask?.cancel()
+        startTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.microphoneStartTimeout)
+            guard !Task.isCancelled, let self else { return }
+            self.microphoneStartTimedOut(generation: generation)
+        }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
         self.request = request
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
-            let input = engine.inputNode
-            // The tap format must be a real hardware format. When the
-            // input route is not ready (no microphone route yet, the
-            // simulator's audio device failing to start, a route change
-            // mid-start) the node reports 0 Hz / 0 channels, and
-            // installTap does not throw for that: AVAudioEngine asserts
-            // (CreateRecordingTap: IsFormatSampleRateAndChannelCountValid)
-            // and aborts the app. Check first and fall back to the
-            // hardware input format, otherwise stop and say so.
-            var format = input.outputFormat(forBus: 0)
-            if !NodusDictation.isRecordable(format) {
-                format = input.inputFormat(forBus: 0)
+        // Only the engine, the request and a level callback cross to the
+        // audio queue; the closures stay on the main actor in pending*.
+        pendingCurrent = current
+        pendingApply = apply
+        pendingListeningStatus = listeningStatus
+        nonisolated(unsafe) let queuedRequest = request
+        attempt.queue.async { [weak self] in
+            var failure = attempt.open(request: queuedRequest, onLevel: { [weak self] level in
+                Task { @MainActor [weak self] in
+                    self?.noteAudioLevel(level, generation: generation)
+                }
+            }, onFailure: { [weak self] why in
+                Task { @MainActor [weak self] in
+                    self?.captureFailed(why, generation: generation)
+                }
+            })
+            if failure == "nodevice" {
+                // No audio capture device (the Simulator can have none):
+                // say so plainly instead of starting capture.
+                failure = "The microphone could not start"
             }
-            guard NodusDictation.isRecordable(format) else {
-                stop()
-                status = "The microphone could not start"
-                return
+            Task { @MainActor [weak self] in
+                self?.microphoneDidOpen(failure: failure, generation: generation)
             }
-            input.removeTap(onBus: 0)
-            input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-                request.append(buffer)
-                let level = NodusDictation.level(of: buffer)
-                Task { @MainActor in self?.noteAudioLevel(level, generation: generation) }
-            }
-            engine.prepare()
-            try engine.start()
-        } catch {
+        }
+    }
+
+    /// The microphone did not open within the timeout. The attempt is
+    /// dropped: its generation dies, so its late result is stale, and its
+    /// cleanup waits on its own queue. The person sees a plain retry
+    /// message, and the next tap starts a fresh attempt on a new queue.
+    private func microphoneStartTimedOut(generation: Int) {
+        guard activeGeneration == generation, isPending else { return }
+        if let attempt = audioAttempts[generation] {
+            attempt.abandoned = true
+        }
+        stop()
+        status = Self.startTimedOutStatus
+    }
+
+    /// Closes one abandoned attempt's capture on that attempt's own queue.
+    private func discardAudio(_ attempt: AudioAttempt, deactivateSession: Bool) {
+        if deactivateSession { AudioAttempt.sessionOwner.set(0) }
+        let kept = keptRecordingIsRunning()
+        attempt.queue.async {
+            attempt.close(deactivateSession: deactivateSession, kept: kept)
+        }
+    }
+
+    /// Capture stopped by itself: a runtime error, an interruption, or the
+    /// input route going away. Only the live attempt may report it.
+    private func captureFailed(_ why: String, generation: Int) {
+        guard activeGeneration == generation else { return }
+        let wasActive = isListening || isPending
+        stop()
+        if wasActive {
+            status = "Voice input stopped because the microphone was interrupted"
+        }
+    }
+
+    /// Back on the main actor after the audio queue finished opening the
+    /// microphone. A cancel, close or newer attempt while the audio device
+    /// was busy makes this result stale: it is dropped whole, and the
+    /// microphone it may have opened is closed again.
+    private func microphoneDidOpen(failure: String?, generation: Int) {
+        unfinishedAudioWork = max(0, unfinishedAudioWork - 1)
+        if let attempt = audioAttempts[generation], attempt.abandoned || activeGeneration != generation {
+            // Returned after a timeout, cancel or newer attempt. Close only
+            // this attempt's own engine; deactivate the shared session only
+            // if no newer attempt owns the microphone now.
+            audioAttempts[generation] = nil
+            discardAudio(attempt, deactivateSession: activeGeneration == nil)
+            return
+        }
+        if audioAttempts[generation] == nil, activeGeneration != generation {
+            // Abandoned earlier (teardown already queued this attempt's
+            // cleanup on its own queue). Never touch a newer attempt.
+            return
+        }
+        startTimeoutTask?.cancel()
+        startTimeoutTask = nil
+        guard activeGeneration == generation, isPending, let request = self.request,
+              let current = pendingCurrent, let apply = pendingApply,
+              let listeningStatus = pendingListeningStatus else {
             stop()
-            status = "The microphone could not start"
+            return
+        }
+        if let failure {
+            stop()
+            status = failure
+            return
+        }
+        guard !keptRecordingIsRunning() else {
+            refuseWhileKeptRecording()
+            teardown()
+            return
+        }
+        guard let recognizer else {
+            stop()
+            status = "Speech recognition is not available right now"
             return
         }
         let starting = current()
@@ -643,26 +948,16 @@ final class NodusDictation: ObservableObject {
         isPending = false
         isListening = true
         status = listeningStatus
-        task = recognizer.recognitionTask(with: request) { result, error in
-            let spoken = result?.bestTranscription.formattedString
-            let isFinal = result?.isFinal == true
-            let failed = error != nil
-            DispatchQueue.main.async {
-                // Only the active generation may write, and only while it is
-                // listening or finishing its last word. A late partial or
-                // error from a cancelled or superseded task is dropped
-                // whole — it can neither restore an old transcript nor
-                // stop the session now running.
+        task = Self.startRecognitionTask(recognizer: recognizer, request: request) { [weak self] spoken, isFinal, failed in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
                 guard self.activeGeneration == generation,
                       self.isListening || self.isFinishing else { return }
-                if let spoken, !spoken.isEmpty {
-                    apply(starting.isEmpty ? spoken : starting + " " + spoken)
+                if let spoken, !spoken.isEmpty, let apply = self.sessionApply {
+                    let base = self.sessionStartingText ?? ""
+                    apply(base.isEmpty ? spoken : base + " " + spoken)
                 }
                 if failed {
-                    // Ending the audio can surface an error after the last
-                    // partial; the words already in the field stand and
-                    // that is not a failure to report. An error mid-sentence
-                    // is, and says so instead of going quiet.
                     let wasFinishing = self.isFinishing
                     self.stop()
                     if !wasFinishing {
@@ -684,6 +979,45 @@ final class NodusDictation: ObservableObject {
 
     /// A format a recording tap accepts: a real sample rate and at least
     /// one channel. Anything else aborts inside installTap.
+    /// RMS level 0...1 of a capture sample buffer (16-bit integer or
+    /// 32-bit float PCM). Unknown formats read as silence.
+    nonisolated static func level(of sampleBuffer: CMSampleBuffer) -> Double {
+        guard let format = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee else { return 0 }
+        var block: CMBlockBuffer?
+        var sizeNeeded = 0
+        _ = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+            sampleBuffer, bufferListSizeNeededOut: &sizeNeeded, bufferListOut: nil, bufferListSize: 0,
+            blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, blockBufferOut: nil)
+        guard sizeNeeded > 0 else { return 0 }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: sizeNeeded, alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { raw.deallocate() }
+        let list = raw.assumingMemoryBound(to: AudioBufferList.self)
+        guard CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+            sampleBuffer, bufferListSizeNeededOut: nil, bufferListOut: list, bufferListSize: sizeNeeded,
+            blockBufferAllocator: nil, blockBufferMemoryAllocator: nil,
+            flags: kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment, blockBufferOut: &block) == noErr else { return 0 }
+        var sum = 0.0
+        var count = 0
+        let isFloat = asbd.mFormatFlags & kAudioFormatFlagIsFloat != 0
+        for buffer in UnsafeMutableAudioBufferListPointer(list) {
+            guard let data = buffer.mData else { continue }
+            if isFloat, asbd.mBitsPerChannel == 32 {
+                let n = Int(buffer.mDataByteSize) / MemoryLayout<Float>.size
+                let p = data.assumingMemoryBound(to: Float.self)
+                for i in 0..<n { let v = Double(p[i]); sum += v * v }
+                count += n
+            } else if asbd.mBitsPerChannel == 16 {
+                let n = Int(buffer.mDataByteSize) / MemoryLayout<Int16>.size
+                let p = data.assumingMemoryBound(to: Int16.self)
+                for i in 0..<n { let v = Double(p[i]) / 32768.0; sum += v * v }
+                count += n
+            }
+        }
+        guard count > 0 else { return 0 }
+        return normalisedLevel(rms: (sum / Double(count)).squareRoot())
+    }
+
     nonisolated static func isRecordable(_ format: AVAudioFormat) -> Bool {
         format.sampleRate > 0 && format.channelCount > 0
     }

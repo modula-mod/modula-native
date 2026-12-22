@@ -256,6 +256,9 @@ private struct SearchScreenContent: View {
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.bottom, 28)
+            .frame(maxWidth: .infinity, minHeight: 600, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .onTapGesture { SearchSwipeCoordinator.shared.dismissAll() }
         }
         // Enhancements-50: dragging results tucks the keyboard away; a tick confirms a submitted search.
         .fullBodyPanelScroll()
@@ -271,6 +274,18 @@ private struct SearchScreenContent: View {
             if next != sentenceCollapsed { sentenceCollapsed = next }
         }
         .scrollDismissesKeyboard(.immediately)
+        .onScrollPhaseChange { _, phase in
+            if phase == .interacting || phase == .tracking { SearchSwipeCoordinator.shared.dismissAll() }
+        }
+        // A short list does not scroll, so its phase may never turn interacting;
+        // a vertical drag over the list closes any open row as well.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 10).onChanged { value in
+                if abs(value.translation.height) > abs(value.translation.width) {
+                    SearchSwipeCoordinator.shared.dismissAll()
+                }
+            }
+        )
         .modulaSoftScrollEdge()
         // One blur language for the panel family: in the frosted overlay
         // the shared exact-theme edge fades replace the system soft
@@ -325,7 +340,7 @@ private struct SearchScreenContent: View {
         }
         .sheet(isPresented: $showsAdvanced) {
             Group {
-                ModulaSheet(sizing: .form) {
+                ModulaSheet(sizing: .full, contentScrolls: true) {
                     AdvancedSearchEditor(
                         query: SearchQuerySyntax.term(query),
                         entityTypes: chromeScope == .posts ? ["post"] : chromeScope == .people ? ["profile"] : [],
@@ -706,6 +721,7 @@ private struct SearchScreenContent: View {
     private var advancedBar: some View {
         HStack(spacing: ModulaSpacing.sm) {
             Button {
+                fieldFocused = false
                 showsAdvanced = true
             } label: {
                 Label(advanced.isEmpty ? "Filters" : "Filters · \(advanced.activeCount)",
@@ -885,13 +901,28 @@ private struct SearchScreenContent: View {
                 SearchSwipeActionsRow(
                     shareURL: SearchShare.url(for: term),
                     shareSummary: SearchShare.summary(for: term),
-                    onDelete: { toggleSaved(term) }
-                ) {
-                    PanelNavRow(symbol: "bookmark", title: term,
-                                identifier: isOverlay ? "spatial.search.saved.\(term)" : nil) {
+                    onSelect: {
                         query = term
                         HapticEngine.shared.play(.selection)
+                    },
+                    onDelete: { toggleSaved(term) }
+                ) {
+                    HStack(spacing: ModulaSpacing.sm) {
+                        Image(systemName: "bookmark")
+                            .font(.system(size: 17, weight: .regular))
+                            .foregroundStyle(.primary)
+                            .frame(width: 28)
+                            .accessibilityHidden(true)
+                        Text(term)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
                     }
+                    .frame(minHeight: 50)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel(term)
+                    .overlayAccessibilityIdentifier(isOverlay ? "spatial.search.saved.\(term)" : nil)
                 }
                 .contextMenu {
                     ShareLink(item: SearchShare.url(for: term),
@@ -1151,13 +1182,41 @@ enum SearchShare {
     }
 }
 
+/// Keeps at most one swipe-actions row open across Search (saved searches,
+/// account saved searches and Discover recents share it). Opening a row
+/// claims it, which closes whichever row was open; scrolling the list or
+/// tapping elsewhere bumps dismissTick, which every row observes.
+@MainActor
+@Observable
+final class SearchSwipeCoordinator {
+    static let shared = SearchSwipeCoordinator()
+    private(set) var openRow: UUID?
+    private(set) var dismissTick = 0
+
+    func claim(_ id: UUID) {
+        if openRow != id { openRow = id }
+    }
+
+    func release(_ id: UUID) {
+        if openRow == id { openRow = nil }
+    }
+
+    func dismissAll() {
+        openRow = nil
+        dismissTick &+= 1
+    }
+}
+
 /// Native-feeling swipe actions for rows that live in Search's plain
 /// ScrollView, where List's swipeActions is unavailable: swipe left to
-/// reveal Share and Delete, swipe right to reveal Share, full swipe left
-/// deletes. Vertical movement is left to the scroll view.
+/// reveal rounded Share and Delete pills, swipe right to reveal Share,
+/// full swipe left deletes. Each action tray is clipped strictly to the
+/// vacated horizontal space beside the sliding row so nothing ever bleeds
+/// through translucent glass or collides with row text.
 struct SearchSwipeActionsRow<Content: View>: View {
     var shareURL: URL
     var shareSummary: String
+    var onSelect: (() -> Void)? = nil
     var onDelete: () -> Void
     @ViewBuilder var content: () -> Content
 
@@ -1165,88 +1224,222 @@ struct SearchSwipeActionsRow<Content: View>: View {
     @State private var offset: CGFloat = 0
     @State private var resting: CGFloat = 0
     @State private var horizontal: Bool?
+    @State private var crossedDeleteThreshold = false
+    /// Whether the current drag began with the row closed. Full-swipe delete
+    /// only commits from a closed row: on an open row the threshold sits just
+    /// 44 pt past the resting position, so a short extra swipe deleted.
+    @State private var dragBeganClosed = true
+    @State private var dragTracking = false
+    @State private var rowID = UUID()
+    private var swipeCoordinator: SearchSwipeCoordinator { .shared }
 
-    private let actionWidth: CGFloat = 76
-    private var trailingWidth: CGFloat { actionWidth * 2 }
+    private let pillWidth: CGFloat = 68
+    private let pillGap: CGFloat = 6
+    private let edgeInset: CGFloat = 6
+    private var leadingWidth: CGFloat { pillWidth + edgeInset * 2 }
+    private var trailingWidth: CGFloat { pillWidth * 2 + pillGap + edgeInset * 2 }
+    private var fullDeleteThreshold: CGFloat { -(trailingWidth + 44) }
+
+    private var isDraggingHorizontally: Bool { horizontal == true }
+    private var isOpen: Bool { resting != 0 }
 
     var body: some View {
-        ZStack(alignment: .trailing) {
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                ShareLink(item: shareURL, subject: Text("Search modula"), message: Text(shareSummary)) {
-                    actionLabel("Share", symbol: "square.and.arrow.up")
-                        .background(Color.accentColor)
-                }
-                .buttonStyle(.plain)
-                .opacity(offset < 0 ? 1 : 0)
-                Button {
-                    close()
-                    onDelete()
-                } label: {
-                    actionLabel("Delete", symbol: "trash")
-                        .background(Color.red)
-                }
-                .buttonStyle(.plain)
-                .opacity(offset < 0 ? 1 : 0)
-            }
-            HStack(spacing: 0) {
-                ShareLink(item: shareURL, subject: Text("Search modula"), message: Text(shareSummary)) {
-                    actionLabel("Share", symbol: "square.and.arrow.up")
-                        .background(Color.accentColor)
-                }
-                .buttonStyle(.plain)
-                .opacity(offset > 0 ? 1 : 0)
-                Spacer(minLength: 0)
-            }
+        ZStack {
             content()
-                .background(.clear)
-                .offset(x: offset)
-                .simultaneousGesture(drag)
+                .allowsHitTesting(onSelect == nil && !isDraggingHorizontally && !isOpen)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if isOpen {
+                        close()
+                        swipeCoordinator.release(rowID)
+                    } else if !isDraggingHorizontally {
+                        onSelect?()
+                    }
+                }
+                // Swipe left: the row content stays put and the trailing strip
+                // the Share and Delete pills take over is masked away, so the
+                // pills appear to push in from the edge while the name stays
+                // readable. Sliding the content left by the revealed width
+                // (about 150 pt) carried short names such as "AI" off screen.
+                // Swipe right: the content slides right with the leading Share
+                // pill, by at most that pill's width, so the name moves aside
+                // instead of being covered by it.
+                .offset(x: max(0, min(offset, leadingWidth)))
+                .mask(alignment: .leading) {
+                    HStack(spacing: 0) {
+                        Rectangle()
+                        if offset < 0 {
+                            Color.clear.frame(width: min(-offset, trailingWidth))
+                        }
+                    }
+                }
+
+            if offset < 0 {
+                let reveal = min(-offset, trailingWidth + 68)
+                let progress = min(1, reveal / trailingWidth)
+                let committingDelete = dragBeganClosed && offset < fullDeleteThreshold
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    HStack(spacing: pillGap) {
+                        if !committingDelete {
+                            ShareLink(item: shareURL,
+                                      subject: Text("Search modula"),
+                                      message: Text(shareSummary)) {
+                                actionPill("Share", symbol: "square.and.arrow.up",
+                                           tint: .accentColor, progress: progress)
+                            }
+                            .buttonStyle(.plain)
+                            .simultaneousGesture(TapGesture().onEnded { closeAfterAction() })
+                            .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                        }
+                        Button {
+                            closeAfterAction()
+                            onDelete()
+                        } label: {
+                            actionPill("Delete", symbol: "trash",
+                                       tint: .red,
+                                       progress: progress,
+                                       expanded: committingDelete)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, edgeInset)
+                    .padding(.vertical, 4)
+                    .frame(width: reveal, alignment: .trailing)
+                    .clipped()
+                }
+                .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: committingDelete)
+            }
+
+            if offset > 0 {
+                let reveal = min(offset, leadingWidth + 24)
+                let progress = min(1, reveal / leadingWidth)
+                HStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        ShareLink(item: shareURL,
+                                  subject: Text("Search modula"),
+                                  message: Text(shareSummary)) {
+                            actionPill("Share", symbol: "square.and.arrow.up",
+                                       tint: .accentColor, progress: progress)
+                        }
+                        .buttonStyle(.plain)
+                        .simultaneousGesture(TapGesture().onEnded { closeAfterAction() })
+                    }
+                    .padding(.horizontal, edgeInset)
+                    .padding(.vertical, 4)
+                    .frame(width: reveal, alignment: .leading)
+                    .clipped()
+                    Spacer(minLength: 0)
+                }
+            }
         }
         .clipped()
+        .contentShape(Rectangle())
+        .simultaneousGesture(drag)
+        .simultaneousGesture(TapGesture().onEnded {
+            if swipeCoordinator.openRow != nil, swipeCoordinator.openRow != rowID {
+                swipeCoordinator.dismissAll()
+            }
+        })
+        .onChange(of: swipeCoordinator.openRow) { _, open in
+            if open != rowID, isOpen || offset != 0 { close() }
+        }
+        .onChange(of: swipeCoordinator.dismissTick) { _, _ in
+            if isOpen || offset != 0 { close() }
+        }
+        .onDisappear { swipeCoordinator.release(rowID) }
         .accessibilityAction(named: "Delete") { onDelete() }
     }
 
-    private func actionLabel(_ title: String, symbol: String) -> some View {
-        VStack(spacing: 3) {
-            Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
-            Text(title).font(.caption2.weight(.semibold))
+    private func closeAfterAction() {
+        swipeCoordinator.release(rowID)
+        close()
+    }
+
+    private func actionPill(_ title: String, symbol: String, tint: Color,
+                            progress: CGFloat, expanded: Bool = false) -> some View {
+        let clamped = max(0, min(1, progress))
+        return VStack(spacing: 2) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
         }
         .foregroundStyle(.white)
-        .frame(width: actionWidth)
-        .frame(maxHeight: .infinity)
-        .contentShape(Rectangle())
+        .scaleEffect(0.84 + 0.16 * clamped)
+        .opacity(Double(min(1, clamped * 1.4)))
+        .frame(width: expanded ? nil : pillWidth)
+        .frame(maxWidth: expanded ? .infinity : pillWidth, maxHeight: .infinity)
+        .background(tint, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .accessibilityLabel(title)
     }
 
     private var drag: some Gesture {
-        DragGesture(minimumDistance: 16, coordinateSpace: .local)
+        DragGesture(minimumDistance: 12, coordinateSpace: .local)
             .onChanged { value in
+                if horizontal == nil, dragTracking == false {
+                    dragTracking = true
+                    dragBeganClosed = resting == 0
+                }
                 if horizontal == nil {
-                    horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.3
+                    let dx = abs(value.translation.width)
+                    let dy = abs(value.translation.height)
+                    if dx > 8 || dy > 8 {
+                        horizontal = dx > dy * 1.25
+                    }
                 }
                 guard horizontal == true else { return }
-                let proposed = resting + value.translation.width
-                offset = min(actionWidth, max(-trailingWidth - 40, proposed))
+                if swipeCoordinator.openRow != rowID { swipeCoordinator.claim(rowID) }
+                let raw = resting + value.translation.width
+                if raw > leadingWidth {
+                    offset = leadingWidth + (raw - leadingWidth) * 0.28
+                } else if raw < -trailingWidth {
+                    offset = -trailingWidth + (raw + trailingWidth) * 0.55
+                } else {
+                    offset = raw
+                }
+                let nowPast = dragBeganClosed && offset < fullDeleteThreshold
+                if nowPast != crossedDeleteThreshold {
+                    crossedDeleteThreshold = nowPast
+                    HapticEngine.shared.play(nowPast ? .warning : .selection)
+                }
             }
             .onEnded { value in
-                defer { horizontal = nil }
+                defer {
+                    horizontal = nil
+                    crossedDeleteThreshold = false
+                    dragTracking = false
+                }
                 guard horizontal == true else { return }
-                let animation: Animation? = reduceMotion ? nil : .snappy
-                if offset < -trailingWidth - 20 {
+                let projected = offset + value.predictedEndTranslation.width * 0.2
+                let animation: Animation? = reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0.04)
+                if dragBeganClosed, offset < fullDeleteThreshold {
+                    swipeCoordinator.release(rowID)
                     withAnimation(animation) { offset = 0; resting = 0 }
                     onDelete()
-                } else if offset < -trailingWidth / 2 {
+                } else if !dragBeganClosed, offset < -trailingWidth * 0.45 {
+                    // A further left swipe on an open row keeps it open.
+                    swipeCoordinator.claim(rowID)
                     withAnimation(animation) { offset = -trailingWidth; resting = -trailingWidth }
-                } else if offset > actionWidth / 2 {
-                    withAnimation(animation) { offset = actionWidth; resting = actionWidth }
+                } else if projected < -trailingWidth * 0.45 {
+                    swipeCoordinator.claim(rowID)
+                    withAnimation(animation) { offset = -trailingWidth; resting = -trailingWidth }
+                } else if projected > leadingWidth * 0.45 {
+                    swipeCoordinator.claim(rowID)
+                    withAnimation(animation) { offset = leadingWidth; resting = leadingWidth }
                 } else {
+                    swipeCoordinator.release(rowID)
                     withAnimation(animation) { offset = 0; resting = 0 }
                 }
             }
     }
 
     private func close() {
-        withAnimation(reduceMotion ? nil : .snappy) { offset = 0; resting = 0 }
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+            offset = 0
+            resting = 0
+        }
     }
 }

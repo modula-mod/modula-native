@@ -221,145 +221,550 @@ struct AdvancedSearchEditor: View {
         _name = State(initialValue: editing?.name ?? "")
     }
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var cardFill: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.065)
+            : Color(.secondarySystemGroupedBackground)
+    }
+
+    private var cardStroke: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07)
+    }
+
+    private var controlTrackFill: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)
+    }
+
+    private var selectedSegmentFill: Color {
+        // Light: systemBackground is white, and on the near-white card the
+        // selected "Any" capsule disappeared. A grey a step darker than the
+        // track reads as selected in both places.
+        colorScheme == .dark ? Color.white.opacity(0.18) : Color.primary.opacity(0.14)
+    }
+
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Words") {
-                    TextField("Exact phrase", text: $draft.exactPhrase, prompt: Self.prompt("Exact phrase"))
-                        .modulaTextFieldStyle(.plain)
-                    TextField("Exclude words, comma separated", text: $draft.excludeWords,
-                              prompt: Self.prompt("Exclude words, comma separated"))
-                        .modulaTextFieldStyle(.plain)
-                        .textInputAutocapitalization(.never)
-                }
-                Section("Identities") {
-                    TextField("From @handles, comma separated", text: $draft.authorHandles,
-                              prompt: Self.prompt("From @handles, comma separated"))
-                        .modulaTextFieldStyle(.plain)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    TextField("Mentioning @handles", text: $draft.mentionedHandles,
-                              prompt: Self.prompt("Mentioning @handles"))
-                        .modulaTextFieldStyle(.plain)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                }
-                Section {
-                    triState("Media", $draft.hasMedia)
-                    triState("Link", $draft.hasLink)
-                    // Media and Link are the Media / Link pickers just
-                    // above (Either / With / Without); listing them again
-                    // as kind toggles showed each filter twice.
-                    ForEach(AdvancedSearchFilters.postKindOptions.filter { !["media", "link"].contains($0.id) }, id: \.id) { option in
-                        Toggle(option.title, isOn: Binding(
-                            get: { draft.postKinds.contains(option.id) },
-                            set: { on in
-                                if on { draft.postKinds.insert(option.id) } else { draft.postKinds.remove(option.id) }
-                            }
-                        ))
+        VStack(spacing: 0) {
+            sheetHeader
+            Divider().opacity(0.5)
+            ScrollView {
+                VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                    wordsCard
+                    identitiesCard
+                    postsCard
+                    engagementCard
+                    datesAndOrderCard
+                    if app.auth.account != nil, !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                        saveSearchCard
                     }
-                } header: {
-                    Text("Posts")
-                } footer: {
-                    Text("Media, link, kind and count filters can only match posts.")
-                }
-                Section("At least") {
-                    minimum("Likes", $draft.minLikes)
-                    minimum("Replies", $draft.minReplies)
-                    minimum("Reposts", $draft.minReposts)
-                }
-                Section("Dates and order") {
-                    Toggle("From a date", isOn: Binding(
-                        get: { draft.createdAfter != nil },
-                        set: { draft.createdAfter = $0 ? (draft.createdAfter ?? Date()) : nil }
-                    ))
-                    if draft.createdAfter != nil {
-                        DatePicker("From", selection: Binding(
-                            get: { draft.createdAfter ?? Date() },
-                            set: { draft.createdAfter = $0 }
-                        ), displayedComponents: .date)
-                    }
-                    Toggle("To a date", isOn: Binding(
-                        get: { draft.createdBefore != nil },
-                        set: { draft.createdBefore = $0 ? (draft.createdBefore ?? Date()) : nil }
-                    ))
-                    if draft.createdBefore != nil {
-                        DatePicker("To", selection: Binding(
-                            get: { draft.createdBefore ?? Date() },
-                            set: { draft.createdBefore = Calendar.current.date(byAdding: DateComponents(day: 1, second: -1), to: Calendar.current.startOfDay(for: $0)) }
-                        ), displayedComponents: .date)
-                    }
-                    Picker("Order", selection: $draft.sort) {
-                        Text("Most relevant").tag(String?.none)
-                        Text("Newest first").tag(String?.some("recent"))
-                        Text("Oldest first").tag(String?.some("oldest"))
-                    }
-                }
-                if app.auth.account != nil, !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Section {
-                        TextField("Name for this search", text: $name)
-                            .modulaTextFieldStyle(.plain)
-                        Button(editing == nil ? "Save to my account" : "Save changes") {
-                            Task { await save() }
+                    if let error {
+                        HStack(spacing: ModulaSpacing.xs) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.red)
+                            Text(error)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                            Spacer(minLength: 0)
                         }
-                        .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
-                    } header: {
-                        Text("Keep this search")
-                    } footer: {
-                        Text("Private to your account. Nothing runs it while you are away; opening it searches again, so blocks and private posts are always current.")
+                        .padding(ModulaSpacing.sm)
+                        .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                 }
-                if let error {
-                    Section { Text(error).foregroundStyle(.red) }
+                .padding(.horizontal, ModulaLayout.contentInset)
+                .padding(.top, ModulaSpacing.md)
+                .padding(.bottom, ModulaSpacing.lg)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            actionBar
+        }
+        .accessibilityIdentifier("search.advanced")
+    }
+
+    // MARK: - Header & Bottom Action Bar
+
+    private var sheetHeader: some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: ModulaSpacing.xs) {
+                    Text("Filters")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.primary)
+                    if !draft.isEmpty {
+                        Text("\(draft.activeCount)")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.accentColor, in: Capsule())
+                    }
                 }
+                Text(draft.isEmpty ? "Narrow search results" : "\(draft.activeCount) \(draft.activeCount == 1 ? "filter" : "filters") selected")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
+                    .background(controlTrackFill, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close filters")
+        }
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.top, ModulaSpacing.sm)
+        .padding(.bottom, ModulaSpacing.xs)
+    }
+
+    private var actionBar: some View {
+        VStack(spacing: 0) {
+            Divider().opacity(0.6)
+            HStack(spacing: ModulaSpacing.sm) {
                 if !draft.isEmpty {
-                    Section {
-                        Button("Clear all filters", role: .destructive) { draft = AdvancedSearchFilters() }
+                    Button {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                            draft = AdvancedSearchFilters()
+                        }
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        Text("Reset")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .frame(height: 48)
+                            .padding(.horizontal, ModulaSpacing.md)
+                            .background(controlTrackFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("search.advanced.reset")
+                }
+                Button {
+                    onApply(draft)
+                    HapticEngine.shared.play(.selection)
+                    dismiss()
+                } label: {
+                    let label: String = {
+                        if editing != nil { return "Done" }
+                        if draft.isEmpty { return "Show results" }
+                        return "Apply · \(draft.activeCount)"
+                    }()
+                    Text(label)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("search.advanced.apply")
+            }
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.top, ModulaSpacing.sm)
+            .padding(.bottom, ModulaSpacing.sm)
+            .background(.ultraThinMaterial)
+        }
+    }
+
+    // MARK: - Section Cards
+
+    private var wordsCard: some View {
+        sectionCard("Words") {
+            inputRow(symbol: "text.quote", label: "Exact phrase",
+                     placeholder: "Match exact words", text: $draft.exactPhrase)
+            cardDivider
+            inputRow(symbol: "minus.circle", label: "Exclude words",
+                     placeholder: "Comma separated", text: $draft.excludeWords,
+                     autocapitalize: false)
+        }
+    }
+
+    private var identitiesCard: some View {
+        sectionCard("Identities") {
+            inputRow(symbol: "at", label: "From @handles",
+                     placeholder: "Comma separated", text: $draft.authorHandles,
+                     autocapitalize: false, autocorrect: false)
+            cardDivider
+            inputRow(symbol: "person.2", label: "Mentioning @handles",
+                     placeholder: "Comma separated", text: $draft.mentionedHandles,
+                     autocapitalize: false, autocorrect: false)
+        }
+    }
+
+    private var postsCard: some View {
+        sectionCard("Posts", footer: "Media, link, type, and engagement filters match posts only.") {
+            triStateRow("Media", symbol: "photo.on.rectangle.angled", value: $draft.hasMedia)
+            cardDivider
+            triStateRow("Link", symbol: "link", value: $draft.hasLink)
+            cardDivider
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                Text("Post type")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                let postTypes: [(id: String, title: String, symbol: String)] = [
+                    ("text", "Text", "text.alignleft"),
+                    ("module", "Module", "cube"),
+                    ("long", "Long post", "doc.text"),
+                    ("article", "Article", "newspaper"),
+                ]
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(postTypes, id: \.id) { option in
+                        let selected = draft.postKinds.contains(option.id)
+                        Button {
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) {
+                                if selected { draft.postKinds.remove(option.id) }
+                                else { draft.postKinds.insert(option.id) }
+                            }
+                            HapticEngine.shared.play(.selection)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: selected ? "checkmark.circle.fill" : option.symbol)
+                                    .font(.system(size: 14, weight: .semibold))
+                                Text(option.title)
+                                    .font(.subheadline.weight(selected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .foregroundStyle(selected ? .white : .primary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 40)
+                            .background(
+                                selected ? Color.accentColor : controlTrackFill,
+                                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
             }
-            .navigationTitle("Search filters")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+            .padding(.horizontal, ModulaSpacing.md)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private var engagementCard: some View {
+        sectionCard("Minimum engagement") {
+            minimumRow("Likes", symbol: "heart", value: $draft.minLikes)
+            cardDivider
+            minimumRow("Replies", symbol: "bubble.left", value: $draft.minReplies)
+            cardDivider
+            minimumRow("Reposts", symbol: "arrow.2.squarepath", value: $draft.minReposts)
+        }
+    }
+
+    private var datesAndOrderCard: some View {
+        sectionCard("Date range & order") {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text("Order")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(editing == nil ? "Search" : "Done") {
-                        onApply(draft)
-                        dismiss()
+                segmentedControl(
+                    options: [
+                        (label: "Relevant", value: String?.none),
+                        (label: "Newest", value: String?.some("recent")),
+                        (label: "Oldest", value: String?.some("oldest")),
+                    ],
+                    selection: $draft.sort
+                )
+            }
+            .padding(.horizontal, ModulaSpacing.md)
+            .padding(.vertical, 12)
+
+            cardDivider
+
+            VStack(spacing: 0) {
+                Toggle(isOn: Binding(
+                    get: { draft.createdAfter != nil },
+                    set: { on in
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                            draft.createdAfter = on ? (draft.createdAfter ?? Date()) : nil
+                        }
                     }
-                    .accessibilityIdentifier("search.advanced.apply")
+                )) {
+                    Label("From date", systemImage: "calendar")
+                        .font(.subheadline.weight(.medium))
+                }
+                .padding(.horizontal, ModulaSpacing.md)
+                .frame(minHeight: 48)
+
+                if draft.createdAfter != nil {
+                    DatePicker("From", selection: Binding(
+                        get: { draft.createdAfter ?? Date() },
+                        set: { draft.createdAfter = $0 }
+                    ), displayedComponents: .date)
+                    .datePickerStyle(.compact)
+                    .padding(.horizontal, ModulaSpacing.md)
+                    .padding(.bottom, 12)
+                }
+            }
+
+            cardDivider
+
+            VStack(spacing: 0) {
+                Toggle(isOn: Binding(
+                    get: { draft.createdBefore != nil },
+                    set: { on in
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                            draft.createdBefore = on ? (draft.createdBefore ?? Date()) : nil
+                        }
+                    }
+                )) {
+                    Label("To date", systemImage: "calendar.badge.clock")
+                        .font(.subheadline.weight(.medium))
+                }
+                .padding(.horizontal, ModulaSpacing.md)
+                .frame(minHeight: 48)
+
+                if draft.createdBefore != nil {
+                    DatePicker("To", selection: Binding(
+                        get: { draft.createdBefore ?? Date() },
+                        set: { draft.createdBefore = Calendar.current.date(byAdding: DateComponents(day: 1, second: -1), to: Calendar.current.startOfDay(for: $0)) }
+                    ), displayedComponents: .date)
+                    .datePickerStyle(.compact)
+                    .padding(.horizontal, ModulaSpacing.md)
+                    .padding(.bottom, 12)
                 }
             }
         }
-        .accessibilityIdentifier("search.advanced")
+    }
+
+    private var saveSearchCard: some View {
+        sectionCard("Keep this search",
+                    footer: "Private to your account. Nothing runs it while you are away; opening it searches again, so blocks and private posts are always current.") {
+            inputRow(symbol: "bookmark", label: "Name",
+                     placeholder: "Name for this search", text: $name)
+            cardDivider
+            Button {
+                Task { await save() }
+            } label: {
+                HStack(spacing: 6) {
+                    if busy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "bookmark.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    Text(editing == nil ? "Save to my account" : "Save changes")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(Color.accentColor)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+            }
+            .buttonStyle(.plain)
+            .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty)
+            .opacity(busy || name.trimmingCharacters(in: .whitespaces).isEmpty ? 0.45 : 1)
+            .padding(.horizontal, ModulaSpacing.md)
+            .padding(.vertical, 4)
+        }
+    }
+
+    // MARK: - Reusable Filter Controls
+
+    private func sectionCard<Content: View>(
+        _ title: String,
+        footer: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+                .padding(.horizontal, 4)
+            VStack(spacing: 0) {
+                content()
+            }
+            .background(cardFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(cardStroke, lineWidth: 1)
+            )
+            if let footer {
+                Text(footer)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    private var cardDivider: some View {
+        Divider()
+            .opacity(0.45)
+            .padding(.leading, ModulaSpacing.md)
+    }
+
+    private func inputRow(
+        symbol: String,
+        label: String,
+        placeholder: String,
+        text: Binding<String>,
+        autocapitalize: Bool = true,
+        autocorrect: Bool = true
+    ) -> some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                TextField(label, text: text, prompt: Self.prompt(placeholder))
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .textInputAutocapitalization(autocapitalize ? .sentences : .never)
+                    .autocorrectionDisabled(!autocorrect)
+            }
+            if !text.wrappedValue.isEmpty {
+                Button {
+                    text.wrappedValue = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear \(label)")
+            }
+        }
+        .padding(.horizontal, ModulaSpacing.md)
+        .padding(.vertical, 10)
+    }
+
+    private func triStateRow(_ title: String, symbol: String, value: Binding<Bool?>) -> some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+            }
+            segmentedControl(
+                options: [
+                    (label: "Any", value: Bool?.none),
+                    (label: "With", value: Bool?.some(true)),
+                    (label: "Without", value: Bool?.some(false)),
+                ],
+                selection: value
+            )
+        }
+        .padding(.horizontal, ModulaSpacing.md)
+        .padding(.vertical, 12)
+    }
+
+    private func segmentedControl<T: Equatable>(
+        options: [(label: String, value: T)],
+        selection: Binding<T>
+    ) -> some View {
+        HStack(spacing: 4) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let isSelected = selection.wrappedValue == option.value
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) {
+                        selection.wrappedValue = option.value
+                    }
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    Text(option.label)
+                        .font(.footnote.weight(isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 34)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(isSelected ? selectedSegmentFill : .clear)
+                                .shadow(color: isSelected && colorScheme == .light ? .black.opacity(0.08) : .clear,
+                                        radius: 2, y: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(controlTrackFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+    }
+
+    private func minimumRow(_ title: String, symbol: String, value: Binding<Int?>) -> some View {
+        let presets: [Int?] = [nil, 5, 25, 100]
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20)
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                TextField("Any", text: Binding(
+                    get: { value.wrappedValue.map(String.init) ?? "" },
+                    set: { value.wrappedValue = Int($0.filter(\.isNumber)).flatMap { $0 > 0 ? $0 : nil } }
+                ), prompt: Self.prompt("Any"))
+                .font(.subheadline.monospacedDigit())
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .frame(width: 78)
+                .background(controlTrackFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            HStack(spacing: 6) {
+                ForEach(Array(presets.enumerated()), id: \.offset) { _, preset in
+                    let isSelected = value.wrappedValue == preset
+                    let isActiveThreshold = isSelected && preset != nil
+                    let label = preset.map { "\($0)+" } ?? "Any"
+                    Button {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.16)) {
+                            value.wrappedValue = preset
+                        }
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        Text(label)
+                            .font(.caption.weight(isSelected ? .semibold : .medium))
+                            .foregroundStyle(isActiveThreshold ? .white : (isSelected ? .primary : .secondary))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 30)
+                            .background(
+                                isActiveThreshold ? Color.accentColor : (isSelected ? selectedSegmentFill : controlTrackFill),
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+        }
+        .padding(.horizontal, ModulaSpacing.md)
+        .padding(.vertical, 10)
     }
 
     /// Placeholder ink at a contrast that stays legible in Light and Dark
     /// Mode (the system placeholder grey drops too low on the sheet).
     static func prompt(_ text: String) -> Text {
-        Text(text).foregroundStyle(Color.primary.opacity(0.62))
-    }
-
-    private func triState(_ title: String, _ value: Binding<Bool?>) -> some View {
-        Picker(title, selection: value) {
-            Text("Either").tag(Bool?.none)
-            Text("With").tag(Bool?.some(true))
-            Text("Without").tag(Bool?.some(false))
-        }
-    }
-
-    private func minimum(_ title: String, _ value: Binding<Int?>) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            TextField("Any", text: Binding(
-                get: { value.wrappedValue.map(String.init) ?? "" },
-                set: { value.wrappedValue = Int($0.filter(\.isNumber)).flatMap { $0 > 0 ? $0 : nil } }
-            ), prompt: Self.prompt("Any"))
-            .keyboardType(.numberPad)
-            .multilineTextAlignment(.trailing)
-            .frame(width: 90)
-        }
+        Text(text).foregroundStyle(Color.primary.opacity(0.55))
     }
 
     private func save() async {
@@ -467,7 +872,7 @@ struct SavedSocialSearchesRow: View {
         }
         .sheet(item: $editing) { item in
             Group {
-                ModulaSheet(sizing: .form) {
+                ModulaSheet(sizing: .full, contentScrolls: true) {
                     AdvancedSearchEditor(query: item.query, entityTypes: item.entityTypes,
                                          filters: item.filters, editing: item,
                                          onApply: { _ in localReload += 1 },

@@ -58,7 +58,9 @@ struct SearchOverlayHeader: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("spatial.search.voice.status")
-                    if dictation.isListening {
+                    // Also while the microphone is still starting, so a slow
+                    // or stuck start can be cancelled instead of ignored.
+                    if dictation.isListening || dictation.isPending {
                         Button("Cancel") { dictation.cancel() }
                             .font(.caption.weight(.semibold))
                             .buttonStyle(.plain)
