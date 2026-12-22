@@ -38,15 +38,27 @@ struct SettingsSecurityCenter: View {
 
     var body: some View {
         let lock = app.appLock.settings
+        let passkeyOn = activePasskeys?.isEmpty == false
+        let recoveryOn = recoveryRemaining.map { $0 > 0 } ?? false
+        let activeCount = [passkeyOn, recoveryOn, lock.enabled].filter { $0 }.count
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Security Centre", subtitle: "Sign-in methods, recovery, devices and this iPhone's lock.", symbol: "lock.shield.fill", showsTitle: false)
-            SettingsGroup(title: "Overview", subtitle: "A green check means that protection is on. Each section below explains what it does and how to change it.") {
+            SettingsHeroBanner(
+                title: "Security Centre",
+                subtitle: "Sign-in methods, recovery codes, signed-in devices and this iPhone’s lock.",
+                symbol: "lock.shield.fill",
+                showsTitle: false,
+                badge: activeCount == 3 ? "All 3 active" : "\(activeCount) of 3 active",
+                badgeSymbol: activeCount == 3 ? "checkmark.shield.fill" : "shield.lefthalf.filled",
+                badgeTint: activeCount == 3 ? .green : nil
+            )
+            SettingsGroup(title: "Overview", subtitle: "A green check means that protection is active.") {
                 SettingsToggleCard {
                     statusRow("Passkeys", value: activePasskeys.map { $0.isEmpty ? "None" : "\($0.count)" } ?? "…",
-                              symbol: "person.badge.key.fill", good: (activePasskeys?.isEmpty == false))
-                    statusRow("Recovery codes", value: recoverySummary, symbol: "key.horizontal.fill", good: recoveryRemaining.map { $0 > 0 } ?? false)
+                              symbol: "person.badge.key.fill", good: passkeyOn)
+                    SettingsDivider()
+                    statusRow("Recovery codes", value: recoverySummary, symbol: "key.horizontal.fill", good: recoveryOn)
+                    SettingsDivider()
                     statusRow("App Lock", value: lock.enabled ? "On" : "Off", symbol: "lock.fill", good: lock.enabled)
-            
                 }
             }
             SettingsGroup(title: "Passkeys", subtitle: "Passkeys let you sign in with Face ID instead of a password. Removing one signs that passkey out everywhere. ") {

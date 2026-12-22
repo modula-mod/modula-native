@@ -218,7 +218,7 @@ struct PushNotificationSettingsView: View {
         SettingsScrollCanvas {
             SettingsHeroBanner(
                 title: "Push Notifications",
-                subtitle: "Replies, messages and requests, even when Modula is closed.",
+                subtitle: "Replies, messages and requests, even when modula is closed.",
                 symbol: "bell.badge", showsTitle: false)
             permissionCard
             inAppGroup
@@ -244,7 +244,7 @@ struct PushNotificationSettingsView: View {
                     )
                 }
             } else {
-                SettingsAPIFootnote(text: "Push delivery is switched off in this build until the Modula push service is live. In-app Activity keeps working.")
+                SettingsAPIFootnote(text: "Push delivery is switched off in this build until the modula push service is live. In-app Activity keeps working.")
             }
             #if DEBUG
             SettingsGroup(title: "Developer", subtitle: "Debug builds only. Turns on registration with /v1/push/devices.") {
@@ -344,7 +344,7 @@ struct PushNotificationSettingsView: View {
                     .frame(minHeight: 44)
                     .accessibilityElement(children: .combine)
                 }
-                Text("Delivery isn't checked here. Only Modula's servers know whether a notification was sent.")
+                Text("Delivery isn't checked here. Only modula's servers know whether a notification was sent.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, ModulaSpacing.xs)
@@ -380,8 +380,8 @@ struct PushNotificationSettingsView: View {
         case .unavailable: return "Push isn’t live in this build yet."
         case .idle:
             return app.push.authorization == .denied
-                ? "Turn notifications on for Modula in iOS Settings."
-                : "Modula asks iOS only after you choose to turn them on."
+                ? "Turn notifications on for modula in iOS Settings."
+                : "modula asks iOS only after you choose to turn them on."
         }
     }
 
@@ -409,7 +409,7 @@ struct PushNotificationSettingsView: View {
                     get: { prefs.enabled },
                     set: { value in save(["enabled": .bool(value)]) }
                 )) {
-                    rowLabel("Push notifications", "All push from Modula on this account", "bell")
+                    rowLabel("Push notifications", "All push from modula on this account", "bell")
                 }
                 .accessibilityIdentifier("settings.push.enabled")
             }
@@ -529,7 +529,7 @@ struct PushPrePromptSheet: View {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     Text("Examples")
                         .font(.headline)
-                    Text("The kinds of thing Modula can notify you about. These are examples, not your activity, and choosing here ticks no category — categories and quiet hours live in Settings.")
+                    Text("The kinds of thing modula can notify you about. These are examples, not your activity, and choosing here ticks no category — categories and quiet hours live in Settings.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -560,7 +560,7 @@ struct PushPrePromptSheet: View {
                     }
                 }
 
-                Text("Not now leaves this iPhone without Modula notifications. Everything is still in the app, and Modula will not ask again on its own — Settings has this whenever you want it.")
+                Text("Not now leaves this iPhone without modula notifications. Everything is still in the app, and modula will not ask again on its own — Settings has this whenever you want it.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -641,7 +641,7 @@ struct PushReadiness: Equatable {
                 case .unknown: "Can't tell"
                 }
             }(), ok: signing == .allowsPush),
-            Row(label: "Registered with Modula", value: {
+            Row(label: "Registered with modula", value: {
                 switch registration {
                 case .registered: "Yes"
                 case .registering: "In progress"

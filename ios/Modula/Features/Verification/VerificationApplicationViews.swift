@@ -105,12 +105,16 @@ struct VerificationSettingsView: View {
                                     size: 22
                                 )
                             }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(status.state.title)
-                                    .font(.headline)
+                            VStack(alignment: .leading, spacing: 5) {
+                                SettingsStatusPill(
+                                    text: status.state.title,
+                                    symbol: status.state == .verified ? "checkmark.seal.fill" : "clock.fill",
+                                    tint: status.state == .verified ? .green : app.appearance.liveAccent
+                                )
                                 Text(status.state.detail)
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         if let due = status.reverificationDueAt {
@@ -149,20 +153,38 @@ struct VerificationSettingsView: View {
         case .verified: 3
         }
         let labels = ["Apply", "Review", "Decision"]
-        return HStack(alignment: .top, spacing: 8) {
+        return HStack(alignment: .center, spacing: 0) {
             ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
-                VStack(spacing: 5) {
-                    Image(systemName: index < done ? "checkmark.circle.fill" : (index == done ? "circle.circle.fill" : "circle"))
-                        .foregroundStyle(index <= done ? app.appearance.liveAccent : Color.secondary)
-                    Text(label).font(.caption2.weight(.semibold))
+                VStack(spacing: 6) {
+                    ZStack {
+                        Circle()
+                            .fill(index <= done ? app.appearance.liveAccent.opacity(0.14) : Color.primary.opacity(0.05))
+                            .frame(width: 30, height: 30)
+                        Image(systemName: index < done ? "checkmark.circle.fill" : (index == done ? "circle.inset.filled" : "circle"))
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(index <= done ? app.appearance.liveAccent : Color.secondary)
+                    }
+                    Text(label)
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(index <= done ? .primary : .secondary)
                 }
                 .frame(maxWidth: .infinity)
                 .accessibilityElement(children: .combine)
                 .accessibilityValue(index < done ? "Done" : (index == done ? "Current" : "Not yet"))
+
+                if index < labels.count - 1 {
+                    Capsule()
+                        .fill(index < done ? app.appearance.liveAccent : Color.primary.opacity(0.12))
+                        .frame(height: 2.5)
+                        .frame(maxWidth: 36)
+                        .offset(y: -10)
+                        .accessibilityHidden(true)
+                }
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 10)
+        .padding(.horizontal, 4)
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityIdentifier("settings.verification.steps")
     }
 

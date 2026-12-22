@@ -72,15 +72,22 @@ private struct AccountRootView: View {
                 }
 
                 SettingsGroup(title: "Session") {
-                    Button("Sign Out", role: .destructive) { confirmSignOut = true }
-                        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .disabled(app.auth.busy)
-                        .accessibilityIdentifier("account.sign-out")
+                    SettingsDestructiveRow(
+                        title: "Sign Out",
+                        symbol: "rectangle.portrait.and.arrow.right",
+                        disabled: app.auth.busy
+                    ) {
+                        confirmSignOut = true
+                    }
+                    .accessibilityIdentifier("account.sign-out")
                     SettingsDivider()
-                    ModulaListRow(title: "Delete Account", symbol: "trash.fill", action: {
+                    SettingsDestructiveRow(
+                        title: "Delete Account",
+                        symbol: "trash.fill",
+                        showsChevron: true
+                    ) {
                         app.navigation.open(.settings(.account(.deleteAccount)))
-                    }, style: .settingsTile)
+                    }
                 }
 
                 if let error = app.auth.error {
@@ -92,7 +99,7 @@ private struct AccountRootView: View {
             .navigationBarTitleDisplayMode(.inline)
             // The same confirmation the Settings root asks for: this page
             // used to sign out on the first tap.
-            .confirmationDialog("Sign out of Modula?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+            .confirmationDialog("Sign out of modula?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign Out", role: .destructive) {
                     Task { await app.performSignOut() }
                 }
@@ -116,7 +123,7 @@ private struct AccountRootView: View {
             SettingsScrollCanvas {
                 ModulaEmptyState(
                     title: "Sign in required",
-                    message: "Sign in to manage your Modula account.",
+                    message: "Sign in to manage your modula account.",
                     symbol: "person.crop.circle.badge.questionmark",
                     primaryTitle: "Sign In",
                     primaryAction: { app.navigation.requestAuthentication(returningTo: .settings(.account(.root))) },
@@ -172,16 +179,12 @@ private struct AccountRootView: View {
                         .foregroundStyle(palette.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(account.status.lowercased() == "active" ? palette.success : palette.secondary)
-                            .frame(width: 7, height: 7)
-                            .accessibilityHidden(true)
-                        Text("Personal account · \(account.status.capitalized)")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(palette.secondary)
-                    }
-                    .padding(.top, 2)
+                    SettingsStatusPill(
+                        text: "Personal · \(account.status.capitalized)",
+                        symbol: account.status.lowercased() == "active" ? "checkmark.circle.fill" : "clock.fill",
+                        tint: account.status.lowercased() == "active" ? palette.success : palette.secondary
+                    )
+                    .padding(.top, 3)
                 }
                 Spacer(minLength: 0)
             }
@@ -274,7 +277,13 @@ private struct AccountPasswordView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "Password", subtitle: "Your password is never stored on this device, so Modula cannot show it or change it here.") {
+            SettingsHeroBanner(
+                title: "Password",
+                subtitle: "Reset your password by email. Your password is never stored on this device.",
+                symbol: "key.fill",
+                showsTitle: false
+            )
+            SettingsGroup(title: "Password", subtitle: "Your password is never stored on this device, so modula cannot show it or change it here.") {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     Text("Start a reset and we’ll email you a link. Following it sets a new password; nothing changes until you do.")
                         .font(.subheadline)
@@ -340,6 +349,14 @@ private struct AccountSessionsView: View {
 
     var body: some View {
         SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Devices",
+                subtitle: "Devices currently signed in to your modula account.",
+                symbol: "laptopcomputer.and.iphone",
+                showsTitle: false,
+                badge: loaded ? (groupedSessions.isEmpty ? "This iPhone" : "\(groupedSessions.count + 1) active") : nil,
+                badgeSymbol: "checkmark.shield.fill"
+            )
             SettingsGroup(title: "This device", subtitle: "This session is stored in the Keychain, on this device only.") {
                 AccountFactRow(title: "Session", value: app.auth.account == nil ? "Signed out" : "Active", symbol: "iphone")
             }
@@ -472,6 +489,12 @@ private struct AccountEmailView: View {
     var body: some View {
         let dest = SettingsRegistry.destination(for: .account(.email))
         SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Email",
+                subtitle: "Password resets and important account notices go to this address.",
+                symbol: "envelope.fill",
+                showsTitle: false
+            )
             SettingsGroup(title: "Email", subtitle: dest?.unavailableReason ?? "Email cannot be changed in this client.") {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Current email")

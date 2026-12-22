@@ -177,7 +177,7 @@ struct ConnectorProvider: Decodable, Sendable, Identifiable, Equatable {
     var statusLabel: String {
         if canConnect { return "Available" }
         switch configuredStatus {
-        case "not-configured": return "Not set up on Modula’s servers yet"
+        case "not-configured": return "Not set up on modula’s servers yet"
         case "disabled": return "Turned off"
         default: return "Unavailable"
         }
@@ -203,7 +203,7 @@ struct ConnectorsSettingsView: View {
                     }
                 }
             }
-            SettingsGroup(title: "Services", subtitle: "Each service needs its own sign-in credentials registered on Modula’s servers before you can connect it. Nothing is shared with a service until you connect it and choose what it can access.") {
+            SettingsGroup(title: "Services", subtitle: "Each service needs its own sign-in credentials registered on modula’s servers before you can connect it. Nothing is shared with a service until you connect it and choose what it can access.") {
                     if let providers, providers.isEmpty {
                         Text("No services are offered yet.")
                             .font(.subheadline).foregroundStyle(.secondary)

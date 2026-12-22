@@ -280,13 +280,22 @@ struct SettingsPrivacyDashboard: View {
                                 .rotationEffect(.degrees(-90))
                             Text("\(onCount)/\(checks.count)").font(.headline.monospacedDigit())
                         }
-                        .frame(width: 72, height: 72)
-                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                        .frame(width: 74, height: 74)
+                        VStack(alignment: .leading, spacing: 5) {
+                            SettingsStatusPill(
+                                text: onCount == checks.count ? "All active" : "\(onCount) of \(checks.count) active",
+                                symbol: "checkmark.shield.fill",
+                                tint: accent
+                            )
                             Text("Device protections").font(.title3.weight(.semibold))
-                            Text("Switches on this iPhone that keep Modula private. Your identity’s visibility and blocks live with your account.")
+                            Text("Switches on this iPhone that keep modula private. Your identity’s visibility and blocks live with your account.")
                                 .font(.footnote).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .settingsThemeSurface(radius: 26, tint: accent)
                     .accessibilityElement(children: .combine)
 
                     group("On this iPhone") {
@@ -302,7 +311,7 @@ struct SettingsPrivacyDashboard: View {
                     group("Your data") {
                         row("Signed-in devices", "Review and sign out sessions", "laptopcomputer.and.iphone", on: nil) { open(.account(.sessions)) }
                         row("Export your data", "Request a copy of your account data", "square.and.arrow.up.on.square.fill", on: nil) { open(.dataStorage(.export)) }
-                        row("Privacy Policy", "What Modula keeps", "doc.text.fill", on: nil) { open(.about(.privacy)) }
+                        row("Privacy Policy", "What modula keeps", "doc.text.fill", on: nil) { open(.about(.privacy)) }
                     }
                 }
                 .padding(ModulaSpacing.md)

@@ -12,8 +12,8 @@ struct SettingsGroup<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !title.isEmpty {
-                Text(title).font(.footnote.weight(.semibold)).tracking(0.4).foregroundStyle(.secondary)
-                    .textCase(.uppercase).padding(.leading, 14)
+                Text(title).font(.caption.weight(.semibold)).tracking(0.6).foregroundStyle(.secondary)
+                    .textCase(.uppercase).padding(.leading, 16)
                     // M05: a real heading, so the VoiceOver Headings rotor can
                     // move group to group on a long Settings page. Find 802
                     // adds the level the trait alone never carried.
@@ -24,7 +24,7 @@ struct SettingsGroup<Content: View>: View {
                 .environment(\.settingsInsideCard, true)
             // iOS-style footer, only when a page supplies one.
             if let subtitle, !subtitle.isEmpty {
-                Text(subtitle).font(.caption).foregroundStyle(Color.primary.opacity(0.7)).padding(.horizontal, 14)
+                Text(subtitle).font(.caption).foregroundStyle(Color.primary.opacity(0.68)).padding(.horizontal, 16)
             }
         }
     }
@@ -568,7 +568,9 @@ struct SettingsView: View {
 
                     SettingsGroup(title: "Account & Membership") {
                         ModulaListRow(title: "Account", symbol: "person.fill", action: { app.navigation.open(.settings(.account(.root))) }, style: .settingsTile)
+                        SettingsDivider()
                         ModulaListRow(title: "Arrangements", subtitle: "Setups you can switch, export and fork", symbol: "square.grid.2x2", action: { showsProfiles = true }, style: .settingsTile)
+                        SettingsDivider()
                         ModulaListRow(title: "Identities", subtitle: "Company identities you own and their transfers", symbol: "person.2.badge.gearshape", action: { showsIdentities = true }, style: .settingsTile, value: app.identities.incomingPendingCount > 0 ? "\(app.identities.incomingPendingCount) incoming" : nil)
                         SettingsDivider()
                         ModulaListRow(title: "Insights", subtitle: "How your posts are doing", symbol: "chart.line.uptrend.xyaxis", action: {
@@ -653,12 +655,11 @@ struct SettingsView: View {
 
                     SettingsGroup(title: "Modules & Intelligence") {
                         ModulaListRow(title: "Modules", symbol: "shippingbox.fill", action: { app.navigation.open(.settings(.modules(.root))) }, style: .settingsTile, value: "\(app.catalogue.installedIDs.count)")
-                        SettingsDivider()
-                        ModulaListRow(title: "Finance", symbol: "banknote.fill", action: { showsFinance = true }, style: .settingsTile, value: app.catalogue.installations[FinanceBridge.moduleID]?.isRunnable == true ? "Installed"
-                                            : app.catalogue.product(FinanceBridge.moduleID) != nil ? "In Product Hub"
-                                            : app.catalogue.loaded ? "Not yet available" : nil)
-                            .accessibilityHint("Creator earnings, invoices and bookkeeping. Opens an explanation; nothing is installed from here unless Finance is a real catalogue product.")
-                            .accessibilityIdentifier("settings.finance")
+                        if app.catalogue.installations[FinanceBridge.moduleID]?.isRunnable == true || app.catalogue.product(FinanceBridge.moduleID) != nil {
+                            SettingsDivider()
+                            ModulaListRow(title: "Finance", symbol: "banknote.fill", action: { showsFinance = true }, style: .settingsTile, value: app.catalogue.installations[FinanceBridge.moduleID]?.isRunnable == true ? "Installed" : "In Product Hub")
+                                .accessibilityIdentifier("settings.finance")
+                        }
                         SettingsDivider()
                         ModulaListRow(title: "Intelligence", symbol: "brain", action: { app.navigation.open(.settings(.intelligence(.root))) }, style: .settingsTile, value: intelligenceStatus)
                     }
@@ -672,14 +673,7 @@ struct SettingsView: View {
                         SettingsDivider()
                         ModulaListRow(title: SettingsBatteryDataSummary.title, subtitle: SettingsBatteryDataSummary.subtitle(dataSaver: dataSaver, pauseAutoplayOnLowPower: pauseAutoplay), symbol: "battery.100.bolt", action: { app.navigation.open(.settings(.battery(.root))) }, style: .settingsTile)
                             .accessibilityIdentifier("settings.battery-data.open")
-                        // Atlas v5.0 M-01: after Devices/Storage, before Help & About.
-                        // Listable as an honest explanation, never a working command.
-                        if SettingsEligibility.decision(forRoute: .migration(.root), developerMode: SettingsEligibility.currentDeveloperMode) != .hidden {
-                            SettingsDivider()
-                            ModulaListRow(title: "Migration", symbol: "arrow.triangle.swap", action: { app.navigation.open(.settings(.migration(.root))) }, style: .settingsTile, value: "Not yet available")
-                                .accessibilityHint("Explanation only. Moving your account to another GreenField node is not available yet.")
-                                .accessibilityIdentifier("settings.migration")
-                        }
+
                     }
     }
 
@@ -708,26 +702,17 @@ struct SettingsView: View {
                         row("Runtime diagnostics", "stethoscope", value: nil, .developer(.runtime))
                             .accessibilityIdentifier("settings.runtime")
                     }
-                    SettingsGroup(title: "Previews — not real yet", subtitle: "Designed screens without a backend. Nothing here works, saves, or ships.") {
-                        tinted("Glass Privacy", "eye.slash.circle.fill", .teal, .privacy(.glassPrivacy))
-                        SettingsDivider()
-                        tinted("Connectors & Integrations", "link.circle.fill", .blue, .connectors(.root))
-                        SettingsDivider()
-                        tinted("Monetisation", "creditcard.fill", .green, .monetisation(.root))
-                        SettingsDivider()
-                        tinted("Widgets & Location", "location.square.fill", .purple, .widgets(.root))
-                    }
                     #endif
 
-                    // Pack 3.5.2: sign out / delete at the bottom, red, with confirmation.
-                    // The Account page keeps its own copies; this is the findable one.
                     if app.auth.account != nil {
                         SettingsGroup(title: "Session") {
-                            Button("Sign Out", role: .destructive) {
+                            SettingsDestructiveRow(
+                                title: "Sign Out",
+                                symbol: "rectangle.portrait.and.arrow.right",
+                                disabled: app.auth.busy
+                            ) {
                                 confirmSignOut = true
                             }
-                            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                            .disabled(app.auth.busy)
                             .accessibilityIdentifier("settings.sign-out")
                             .confirmationDialog("Sign out of modula?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                                 Button("Sign Out", role: .destructive) {
@@ -738,26 +723,39 @@ struct SettingsView: View {
                                 Text("Signing out clears the session on this device. You can sign back in any time.")
                             }
                             SettingsDivider()
-                            ModulaListRow(title: "Delete Account", symbol: "trash.fill", action: {
+                            SettingsDestructiveRow(
+                                title: "Delete Account",
+                                symbol: "trash.fill",
+                                showsChevron: true
+                            ) {
                                 app.navigation.open(.settings(.account(.deleteAccount)))
-                            }, style: .settingsTile)
+                            }
                             .accessibilityIdentifier("settings.delete-account")
                         }
                     }
 
-                    Text(versionSummary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 4)
-                        // Long-press to copy the exact version/build for bug reports.
-                        .contextMenu {
-                            Button {
-                                UIPasteboard.general.string = versionSummary
-                                HapticEngine.shared.play(.success)
-                            } label: { Label("Copy version", systemImage: "doc.on.doc") }
+                    Button {
+                        UIPasteboard.general.string = versionSummary
+                        HapticEngine.shared.play(.success)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(versionSummary)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "doc.on.doc")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
                         }
-                        .accessibilityIdentifier("settings.footer.version")
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.primary.opacity(0.05), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 4)
+                    .accessibilityLabel(versionSummary)
+                    .accessibilityHint("Copies the version and build number")
+                    .accessibilityIdentifier("settings.footer.version")
     }
 
     private func heroAvatar(size: CGFloat) -> some View {
@@ -1890,7 +1888,7 @@ struct ComponentCatalogView: View {
                     NavigationLink {
                         ProfileCatalogLabView()
                     } label: {
-                        Label("Open profile media laboratory", systemImage: "person.crop.rectangle.stack")
+                        Label("Open identity media laboratory", systemImage: "person.crop.rectangle.stack")
                             .font(.headline)
                             .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch, alignment: .leading)
                     }
@@ -1969,7 +1967,7 @@ struct ComponentCatalogView: View {
                         }
                     }
                 }
-                catalog("Messages, stories, profile accent") {
+                catalog("Messages, stories, identity accent") {
                     VStack(alignment: .leading, spacing: 16) {
                         MessageBubble(message: MessagingFixtures.thread()[1]) { _ in }
                         MessageBubble(message: MessagingFixtures.thread()[0]) { _ in }
@@ -2014,7 +2012,7 @@ struct ComponentCatalogView: View {
                             item: DraftLibraryItem(
                                 id: "sample",
                                 kind: .post,
-                                preview: "Profile should become the social OS home",
+                                preview: "Identity should become the social OS home",
                                 lastEdited: Date(),
                                 mediaCount: 0,
                                 audienceTitle: nil
@@ -2054,7 +2052,7 @@ private struct ProfileCatalogLabView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
-                lab("Profile Hero", note: "Uses the production cover crop, progressive fade, overlap geometry, and authenticated media loader.") {
+                lab("Identity Hero", note: "Uses the production cover crop, progressive fade, overlap geometry, and authenticated media loader.") {
                     ProfileCover(
                         coverURL: app.profile.ownProfile?.coverURL,
                         coverColour: app.profile.ownProfile?.coverColour ?? "#369CAA",

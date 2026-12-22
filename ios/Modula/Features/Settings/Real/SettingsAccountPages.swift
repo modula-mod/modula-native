@@ -153,12 +153,12 @@ struct DigestsSettingsView: View {
                         .accessibilityHint("Emails a summary each morning when something happened")
                 }
                 .disabled(!model.loaded || model.accountID != app.auth.account?.accountId || !app.auth.isSignedIn)
-                SettingsGroup(title: "Announcements from Modula", subtitle: "Separate from announcements in Activity, under Notifications, and from module release notes.") {
+                SettingsGroup(title: "Announcements from modula", subtitle: "Separate from announcements in Activity, under Notifications, and from module release notes.") {
                     SettingsToggleCard {
                         Toggle(isOn: binding(\.announcements, key: DigestsSettingsModel.announcementsKey)) {
                             VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text("Announcement messages")
-                                Text("Modula announcements sent to everyone, in In-Mail and by email where possible")
+                                Text("modula announcements sent to everyone, in In-Mail and by email where possible")
                                     .font(.caption).foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -635,7 +635,7 @@ struct DeleteAccountView: View {
             .buttonStyle(.modulaPrimary)
             .controlSize(.large)
             .disabled(working)
-            SettingsAPIFootnote(text: "Deletion runs after the grace period ends. Until it does, you can keep using Modula and cancel here.")
+            SettingsAPIFootnote(text: "Deletion runs after the grace period ends. Until it does, you can keep using modula and cancel here.")
         }
     }
 
@@ -944,7 +944,7 @@ enum UsernameChangeOutcome: Equatable {
     }
 
     nonisolated static func unconfirmedMessage(submission: UsernameChangeSubmission) -> String {
-        "Modula didn’t confirm @\(submission.submittedHandle). Check Current above before trying again."
+        "modula didn’t confirm @\(submission.submittedHandle). Check Current above before trying again."
     }
 
     /// The server sends one CONFLICT for a claimed handle and for a reserved one,

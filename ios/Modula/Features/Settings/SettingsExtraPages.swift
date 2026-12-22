@@ -12,8 +12,7 @@ struct HelpSettingsHost: View {
         switch route {
         case .root:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Help", subtitle: "Guides, support requests, and live service status.", symbol: "questionmark.circle", showsTitle: false)
-                SettingsSceneGraphic(style: .badges)
+                SettingsHeroBanner(title: "Help", subtitle: "Guides, support requests, and live service status.", symbol: "questionmark.circle.fill", showsTitle: false, badge: "Support", badgeSymbol: "lifepreserver")
                 SettingsGroup(title: "Get help", subtitle: "Start with a guide; if it doesn’t answer your question, open a case and a person replies by email. Check Status first if something looks broken for everyone.") {
                     VStack(spacing: 0) {
                         ModulaListRow(title: "Guides", subtitle: "How the main settings work", symbol: "book", action: {
@@ -74,70 +73,38 @@ struct WhatsNewSettingsHost: View {
         switch route {
         case .root:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "What’s New", subtitle: "12–13 December, honestly: what you can see, where it is, and what changed where you can’t see it.", symbol: "sparkles", showsTitle: false)
-                SettingsSceneGraphic(style: .ribbon)
-                SettingsGroup(title: "See it now", subtitle: "Each row opens the real place. Nothing here needs fake content to exist.") {
-                    VStack(spacing: 0) {
-                        ModulaListRow(title: "Eight canvases", subtitle: "Appearance — tap Midnight, Forest, Plum or Paper and it applies straight away, including from System", symbol: "paintpalette", action: {
-                            app.navigation.open(.settings(.appearance(.root)))
-                        }, style: .settingsTile)
-                        SettingsDivider()
-                        ModulaListRow(title: "Handles, near the top", subtitle: "Product Hub, Discover with no filters — find a handle and, where the server provides it, see how rare its shape is. Handles can’t be bought or sold", symbol: "at.circle", action: {
-                            // The featured route keeps wherever the Hub
-                            // was left (Yours, a kind, a search, Coming
-                            // soon), so this explicit tap clears the
-                            // shared session to unfiltered Discover
-                            // first — the row must land where it says.
-                            ProductHubSession.shared.landUnfilteredDiscover()
-                            app.navigation.open(.productHub(.collection(.featured)))
-                        }, style: .settingsTile)
-                        SettingsDivider()
-                        ModulaListRow(title: "Break Reminder", subtitle: "Gestures, Typing and Sharing — off until you turn it on", symbol: "cup.and.saucer", action: {
-                            app.navigation.open(.settings(.gestures(.root)))
-                        }, style: .settingsTile)
-                        SettingsDivider()
-                        ModulaListRow(title: "Downloads", subtitle: "What you have actually downloaded — empty until you download something", symbol: "arrow.down.to.line", action: {
-                            app.navigation.open(.settings(.dataStorage(.downloads)))
-                        }, style: .settingsTile)
-                        SettingsDivider()
-                        ModulaListRow(title: "Board", subtitle: "If the Focus timer widget is on your Board, starting it is the step that should put it on the Lock Screen", symbol: "square.grid.2x2", action: {
-                            app.navigation.open(.board)
-                        }, style: .settingsTile)
-                        SettingsDivider()
-                        ModulaListRow(title: "Your notification rules", subtitle: "Notifications, signed in — the corrections you made from Activity, viewable and deletable. Empty until you make one", symbol: "bell.badge", action: {
-                            app.navigation.open(.settings(.notifications(.root)))
-                        }, style: .settingsTile)
-                    }
-                }
-                SettingsGroup(title: "When the moment comes", subtitle: "Real, but they only appear with the right content in front of you.") {
+                SettingsHeroBanner(
+                    title: "What’s New",
+                    subtitle: "The latest improvements across navigation, search, identity and settings.",
+                    symbol: "sparkles",
+                    showsTitle: false,
+                    badge: "Latest",
+                    badgeSymbol: "sparkles"
+                )
+                SettingsGroup(title: "Navigation & Appearance") {
                     VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                        bullet("Gather images: a post with several photos, in Home or Discover")
-                        bullet("Share Safely: create a post, attach a still photo, long-press it, then Share Safely to cover sensitive parts on this iPhone")
-                        bullet("Live Text: open a still image that contains text and select the text in the viewer")
-                        bullet("Identity panel: with Gesture Navigation on, Identity now fills the whole width with square edges")
-                        bullet("Canvas-true blur: scroll content under a header — the grey wash should settle into your canvas colour")
-                        bullet("Notification reasons: new notifications in Activity carry their tier and a plain-language reason, and a long-press on a single notification that is not an announcement corrects it; stacked rows and announcements offer no correction. Older notifications gain neither — no reason is invented for them")
-                        bullet("Gubic activity sharing: with Gubic on (on by default in Debug unless switched off; off in Release unless switched on) and signed in, Library — recently played and achievements are shared only if you turn them on, and an Invisible Focus hides your activity either way")
+                        bullet("Liquid Glass floating tab bar with a fluid selection pill")
+                        bullet("Direct-manipulation Custom Navigation — tap to swap or add, drag to reorder")
+                        bullet("Full-bleed identity cover with stretchy pull-down and Dynamic Island morph")
                     }
                     .padding(.vertical, ModulaSpacing.xs)
                 }
-                SettingsGroup(title: "Work you won’t see", subtitle: "Most of 12–13 December was this kind of work. A normal session should look the same, so we won’t sell it as new screens.") {
+                SettingsGroup(title: "Search & Activity") {
                     VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                        bullet("Privacy and account-change purges, so one identity leaves nothing behind for the next")
-                        bullet("Fail-closed install and lock checks, and honest empty states instead of invented shelves")
-                        bullet("Invented trending removed — Discover may look emptier, correctly")
-                        bullet("Encryption and reliability fixes under the hood, with no screen change")
+                        bullet("Instant keyboard focus when opening Search, with voice dictation protection")
+                        bullet("Streamlined Filters sheet, filled saved-search bookmarks and Share search")
+                        bullet("Swipe actions on Saved and Recent searches to share or remove")
                     }
                     .padding(.vertical, ModulaSpacing.xs)
                 }
-                SettingsGroup(title: "Not yet", subtitle: "Named here so nobody has to go hunting for them.") {
+                SettingsGroup(title: "Account, Privacy & Settings") {
                     VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                        bullet("Finance is not available to install until it is a real published product")
-                        bullet("More installable modules and games need signed, published packages — the Hub only shows what is really there")
+                        bullet("Redesigned Settings screens with clear status pills and grouped surfaces")
+                        bullet("Security Centre overview for Passkeys, recovery codes and App Lock")
+                        bullet("Native offline Privacy Policy, Terms of Service and live Service Status")
                     }
                     .padding(.vertical, ModulaSpacing.xs)
                 }
-                SettingsAPIFootnote(text: "Written from what actually merged on 12–13 December. If a row above does not show what it promises, that is a bug worth reporting.")
             }
             .navigationTitle("What’s New")
             .navigationBarTitleDisplayMode(.inline)
@@ -146,9 +113,12 @@ struct WhatsNewSettingsHost: View {
 
     private func bullet(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.primary)
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(app.appearance.liveAccent)
                 .accessibilityHidden(true)
-            Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            Text(text)
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

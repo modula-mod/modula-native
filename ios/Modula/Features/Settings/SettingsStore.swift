@@ -35,7 +35,7 @@ final class AppearanceStore {
     enum Accent: String, CaseIterable, Codable, Identifiable {
         case modulaTeal, ocean, violet, coral, moss, graphite
         var id: Self { self }
-        var title: String { switch self { case .modulaTeal: "Modula Teal"; default: rawValue.capitalized } }
+        var title: String { switch self { case .modulaTeal: "modula Teal"; default: rawValue.capitalized } }
         var hex: String { switch self { case .modulaTeal: "#369CAA"; case .ocean: "#3478F6"; case .violet: "#7656D6"; case .coral: "#D66056"; case .moss: "#4E8B67"; case .graphite: "#667085" } }
         var color: Color { Color(hex: hex) }
     }

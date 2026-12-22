@@ -80,7 +80,7 @@ struct CreatorInsightsView: View {
                 chart(insights)
                 totals(insights)
                 topPosts(insights)
-                SettingsAPIFootnote(text: "Counted from real activity on your posts and identity, excluding your own. Modula doesn’t track \(Self.untrackedLabel(insights.notTracked)), so they aren’t shown or estimated.")
+                SettingsAPIFootnote(text: "Counted from real activity on your posts and identity, excluding your own. modula doesn’t track \(Self.untrackedLabel(insights.notTracked)), so they aren’t shown or estimated.")
             } else if let error, loadedWindow == nil {
                 ModulaEmptyState(
                     title: "Insights unavailable",

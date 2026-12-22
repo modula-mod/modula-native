@@ -1164,34 +1164,39 @@ struct DataStorageHost: View {
             .task { usage = await Task.detached(priority: .utility) { StorageUsageSnapshot.measure() }.value }
         case .cache:
             SettingsScrollCanvas {
-                SettingsGroup(title: "Rebuildable cache", subtitle: "Images and temporary files download again when they are needed.") {
-                    SettingsToggleCard {
-                        Text("Clears cached network responses only. Account sessions, drafts and offline module data are kept.")
-                        .foregroundStyle(.secondary)
-                                        Button("Clear Cache", role: .destructive) {
-                                            confirmingClearCache = true
-                                            HapticEngine.shared.play(.warning)
-                                        }
-                        .disabled(clearingCache)
-                                        .confirmationDialog("Clear cache?", isPresented: $confirmingClearCache, titleVisibility: .visible) {
-                                            Button("Clear Cache", role: .destructive) {
-                                                clearingCache = true
-                                                Task {
-                                                    // Clear only the known rebuildable response cache.
-                                                    await Task.detached(priority: .userInitiated) { StorageUsageSnapshot.clearCache() }.value
-                                                    clearingCache = false
-                                                    cleared = true
-                                                    HapticEngine.shared.play(.confirmation)
-                                                    AccessibilityNotification.Announcement("Cache cleared").post()
-                                                }
-                                            }
-                                        }
-                        message: {
-                                            Text("Images and temporary files will download again when needed.")
-                                        }
-                        if cleared {
-                                            Text("Cache cleared.")
-                                        }
+                SettingsHeroBanner(
+                    title: "Cache",
+                    subtitle: "Images and temporary network responses download again automatically when needed.",
+                    symbol: "internaldrive.fill",
+                    showsTitle: false,
+                    badge: cleared ? "Cleared" : nil,
+                    badgeSymbol: "checkmark.circle.fill",
+                    badgeTint: .green
+                )
+                SettingsGroup(title: "Rebuildable cache", subtitle: "Account sessions, drafts and offline module data are never removed.") {
+                    SettingsDestructiveRow(
+                        title: clearingCache ? "Clearing Cache…" : "Clear Cache",
+                        subtitle: cleared ? "Cache cleared" : "Removes temporary images and cached responses",
+                        symbol: "trash.fill",
+                        disabled: clearingCache
+                    ) {
+                        confirmingClearCache = true
+                        HapticEngine.shared.play(.warning)
+                    }
+                    .confirmationDialog("Clear cache?", isPresented: $confirmingClearCache, titleVisibility: .visible) {
+                        Button("Clear Cache", role: .destructive) {
+                            clearingCache = true
+                            Task {
+                                // Clear only the known rebuildable response cache.
+                                await Task.detached(priority: .userInitiated) { StorageUsageSnapshot.clearCache() }.value
+                                clearingCache = false
+                                cleared = true
+                                HapticEngine.shared.play(.confirmation)
+                                AccessibilityNotification.Announcement("Cache cleared").post()
+                            }
+                        }
+                    } message: {
+                        Text("Images and temporary files will download again when needed.")
                     }
                 }
             }
@@ -1869,53 +1874,98 @@ struct AboutSettingsHost: View {
         }
     }
 
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+    }
+
+    private var appBuild: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+    }
+
+    private var aboutHeroCard: some View {
+        VStack(spacing: 12) {
+            ModulaWordmark(height: 24)
+            Text("Native intelligence and modular software.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button {
+                UIPasteboard.general.string = "modula \(appVersion) (\(appBuild))"
+                HapticEngine.shared.play(.success)
+            } label: {
+                SettingsStatusPill(
+                    text: "Version \(appVersion) · Build \(appBuild)",
+                    symbol: "doc.on.doc",
+                    tint: app.appearance.liveAccent
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Copy version \(appVersion) build \(appBuild)")
+        }
+        .padding(.vertical, 24)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity)
+        .settingsThemeSurface(radius: 26, tint: app.appearance.liveAccent)
+    }
+
     private var aboutForm: some View {
         SettingsScrollCanvas {
             switch route {
             case .root, .version:
-                SettingsGroup(title: "This app", subtitle: "Include the version and build when you contact support so we can find the right fix faster.") {
-    SettingsToggleCard {
-        LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
-        LabeledContent("Build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
-        LabeledContent("Name", value: "modula")
-                
-    }
-}
+                aboutHeroCard
+                SettingsGroup(title: "This app", subtitle: "Tap the version pill above to copy it for support requests.") {
+                    SettingsToggleCard {
+                        LabeledContent("Version", value: appVersion)
+                        SettingsDivider()
+                        LabeledContent("Build", value: appBuild)
+                        SettingsDivider()
+                        LabeledContent("Name", value: "modula")
+                    }
+                }
                 if route == .root {
-                    SettingsGroup(title: "Introduction", subtitle: "The short film from the first launch. It never plays by itself again.") {
+                    SettingsGroup(title: "Introduction") {
                         VStack(spacing: 0) {
-                            ModulaListRow(title: "Replay intro", subtitle: "Under ten seconds, skippable throughout", symbol: "play.rectangle", action: { replayIntro = true }, style: .settingsTile)
+                            ModulaListRow(title: "Replay intro", subtitle: "Under ten seconds, skippable throughout", symbol: "play.rectangle.fill", action: { replayIntro = true }, style: .settingsTile)
                                 .accessibilityIdentifier("settings.about.replayIntro")
                         }
                     }
                     AboutPerformanceSection()
-                    SettingsGroup(title: "Legal", subtitle: "The Privacy Policy explains what modula stores and why; the Terms explain the rules for using it. Both open inside the app.") {
-    VStack(spacing: 0) {
-        ModulaListRow(title: "Privacy Policy", subtitle: "What modula stores, and why", symbol: "hand.raised", action: { app.navigation.open(.settings(.about(.privacy))) }, style: .settingsTile)
-        SettingsDivider()
-        ModulaListRow(title: "Terms of Service", subtitle: "The rules for using modula", symbol: "doc.text", action: { app.navigation.open(.settings(.about(.terms))) }, style: .settingsTile)
-        SettingsDivider()
-        ModulaListRow(title: "Open-source licences", subtitle: "Components modula is built with", symbol: "doc.plaintext", action: { app.navigation.open(.settings(.about(.licenses))) }, style: .settingsTile)
-    }
-}
+                    SettingsGroup(title: "Legal", subtitle: "Both documents open natively inside modula and work offline.") {
+                        VStack(spacing: 0) {
+                            ModulaListRow(title: "Privacy Policy", subtitle: "What modula stores, and why", symbol: "hand.raised.fill", action: { app.navigation.open(.settings(.about(.privacy))) }, style: .settingsTile)
+                            SettingsDivider()
+                            ModulaListRow(title: "Terms of Service", subtitle: "The rules for using modula", symbol: "doc.text.fill", action: { app.navigation.open(.settings(.about(.terms))) }, style: .settingsTile)
+                            SettingsDivider()
+                            ModulaListRow(title: "Open-source licences", subtitle: "Third-party components", symbol: "doc.plaintext.fill", action: { app.navigation.open(.settings(.about(.licenses))) }, style: .settingsTile)
+                        }
+                    }
                     .foregroundStyle(.primary)
-                    SettingsGroup(title: "Service", subtitle: "Status shows live health from modula’s servers, so you can tell whether a problem is on our side.") {
-    VStack(spacing: 0) {
-        ModulaListRow(title: "Service Status", subtitle: "Live health from modula’s servers", symbol: "waveform.path.ecg", action: { app.navigation.open(.settings(.help(.status))) }, style: .settingsTile)
-        SettingsDivider()
-        ModulaListRow(title: "What’s New", subtitle: "What changed, honestly", symbol: "sparkles", action: { app.navigation.open(.settings(.whatsNew(.root))) }, style: .settingsTile)
-        SettingsDivider()
-        ModulaListRow(title: "Help & Support", subtitle: "Guides and contact", symbol: "questionmark.circle", action: { app.navigation.open(.settings(.help(.root))) }, style: .settingsTile)
-    }
-}
+                    SettingsGroup(title: "Service") {
+                        VStack(spacing: 0) {
+                            ModulaListRow(title: "Service Status", subtitle: "Live health from modula’s servers", symbol: "waveform.path.ecg", action: { app.navigation.open(.settings(.help(.status))) }, style: .settingsTile)
+                            SettingsDivider()
+                            ModulaListRow(title: "What’s New", subtitle: "Highlights from recent updates", symbol: "sparkles", action: { app.navigation.open(.settings(.whatsNew(.root))) }, style: .settingsTile)
+                            SettingsDivider()
+                            ModulaListRow(title: "Help & Support", subtitle: "Guides and contact", symbol: "questionmark.circle.fill", action: { app.navigation.open(.settings(.help(.root))) }, style: .settingsTile)
+                        }
+                    }
                     .foregroundStyle(.primary)
                 }
             case .licenses:
-                SettingsGroup(title: "Open-source licences", subtitle: "Full licence texts ship with the components themselves in the iOS workspace.") {
-                    Text("React Native, Hermes and CocoaPods components are used under their upstream licences. The modula application itself is modula’s own source.")
-                        .font(.subheadline)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, ModulaSpacing.sm)
+                SettingsHeroBanner(
+                    title: "Open-source licences",
+                    subtitle: "Third-party libraries and runtime components included in modula.",
+                    symbol: "doc.plaintext.fill",
+                    showsTitle: false
+                )
+                SettingsGroup(title: "Components", subtitle: "Each component is used under its upstream open-source licence. The modula application itself is proprietary.") {
+                    SettingsToggleCard {
+                        LabeledContent("React Native", value: "MIT")
+                        SettingsDivider()
+                        LabeledContent("Hermes", value: "MIT")
+                        SettingsDivider()
+                        LabeledContent("CocoaPods & Swift Packages", value: "Upstream")
+                    }
                 }
             case .privacy, .terms:
                 EmptyView() // Rendered by LegalDocumentView above.
@@ -2130,14 +2180,19 @@ private struct AboutPerformanceSection: View {
             #else
             LabeledContent("Build type", value: "Release (optimised)")
             #endif
+            SettingsDivider()
             row("First frame", key: "modula.perf.firstFrame")
+            SettingsDivider()
             row("Ready", key: "modula.perf.gateReady")
+            SettingsDivider()
             row("Home feed", key: "modula.perf.firstFeedRow")
             if d.object(forKey: "modula.perf.launchFrames") != nil {
                 let frames = d.integer(forKey: "modula.perf.launchFrames")
                 let hitches = d.integer(forKey: "modula.perf.launchHitches")
+                SettingsDivider()
                 LabeledContent("Dropped frames (first 12 s)", value: "\(hitches) of \(frames)")
             }
+            SettingsDivider()
             Toggle(isOn: $reduceEffects) {
                 Label("Lighter effects", systemImage: "hare")
             }

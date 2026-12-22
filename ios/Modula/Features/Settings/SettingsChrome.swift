@@ -12,11 +12,87 @@ import SwiftUI
 /// whose navigation title already names them pass `showsTitle: false`
 /// so the name is said once, in the bar, and the intro carries only
 /// what the bar cannot.
+/// Compact status pill used inside Settings hero cards and summary headers.
+struct SettingsStatusPill: View {
+    var text: String
+    var symbol: String? = nil
+    var tint: Color
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.caption2.weight(.bold))
+            }
+            Text(text)
+                .font(.caption.weight(.semibold))
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(tint.opacity(0.14), in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(tint.opacity(0.24), lineWidth: 0.75)
+        }
+    }
+}
+
+/// Destructive row matching the 52pt Settings tile rhythm (red icon tile + red label).
+struct SettingsDestructiveRow: View {
+    var title: String
+    var subtitle: String? = nil
+    var symbol: String
+    var showsChevron: Bool = false
+    var disabled: Bool = false
+    var action: () -> Void
+
+    var body: some View {
+        Button(role: .destructive, action: action) {
+            HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.red.opacity(0.14))
+                    .frame(width: 32, height: 32)
+                    .overlay {
+                        Image(systemName: symbol)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.red)
+                    }
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.red)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                if showsChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.5 : 1)
+    }
+}
+
 struct SettingsHeroBanner: View {
     var title: String
     var subtitle: String
     var symbol: String
     var showsTitle: Bool = true
+    var badge: String? = nil
+    var badgeSymbol: String? = nil
+    var badgeTint: Color? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -27,38 +103,52 @@ struct SettingsHeroBanner: View {
             for: app.appearance.liveAccent,
             increasedContrast: contrast == .increased || app.appearance.contrastTransparency == .higherContrast
         )
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: 15) {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(LinearGradient(
                     colors: [palette.top.color, palette.bottom.color],
                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: 58, height: 58)
+                .frame(width: 56, height: 56)
                 .overlay {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(palette.glyph.color.opacity(0.16), lineWidth: 1)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [palette.glyph.color.opacity(0.28), palette.glyph.color.opacity(0.06)],
+                                startPoint: .topLeading, endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1
+                        )
                 }
                 .overlay {
                     Image(systemName: symbol)
-                        .font(.system(size: 25, weight: .semibold))
+                        .font(.system(size: 24, weight: .semibold))
                         .foregroundStyle(palette.glyph.color)
                 }
+                .shadow(color: palette.bottom.color.opacity(0.26), radius: 10, y: 4)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
+                if let badge, !badge.isEmpty {
+                    SettingsStatusPill(
+                        text: badge,
+                        symbol: badgeSymbol,
+                        tint: badgeTint ?? app.appearance.liveAccent
+                    )
+                }
                 if showsTitle {
                     Text(title)
                         .font(.title3.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Text(subtitle)
-                    .font(showsTitle ? .subheadline : .body)
-                    .foregroundStyle(showsTitle ? .secondary : .primary)
+                    .font(showsTitle ? .subheadline : .subheadline.weight(.medium))
+                    .foregroundStyle(showsTitle ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.primary.opacity(0.86)))
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
-        .padding(16)
+        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .settingsThemeSurface(radius: 26, tint: app.appearance.liveAccent)
+        .settingsThemeSurface(radius: 26, tint: badgeTint ?? app.appearance.liveAccent)
         .accessibilityElement(children: .combine)
     }
 }
@@ -662,8 +752,8 @@ struct SettingsGlassCard<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(spacing: 0) { content }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
             .settingsThemeSurface()
     }
@@ -914,7 +1004,7 @@ struct GeneralBehaviourSettingsPage: View {
                 ModulaToggleRow(title: "Explain photo access in the composer", symbol: "photo.badge.exclamationmark", isOn: $limitedHint).settingsAnchor("settings.photos.limitedLibraryHint")
             }
             SettingsGroup(title: "Break Reminder",
-                          subtitle: "Off unless you turn it on. Time counts only while Modula is active in the foreground and unlocked; leaving for 5 minutes or more resets the stretch, and shorter absences pause it without counting. Elapsed time stays in memory on this device — there is no daily total, history, notification, or server record.",
+                          subtitle: "Off unless you turn it on. Time counts only while modula is active in the foreground and unlocked; leaving for 5 minutes or more resets the stretch, and shorter absences pause it without counting. Elapsed time stays in memory on this device — there is no daily total, history, notification, or server record.",
                           anchor: "behaviour.breakReminder") {
                 ModulaToggleRow(title: "Remind me to take a break", symbol: "cup.and.saucer.fill", isOn: $breakReminderEnabled)
                     .accessibilityIdentifier("settings.breakReminder.enabled")
@@ -1169,7 +1259,7 @@ struct PrivacySafetySettingsPage: View {
                 ))
                 if lock.enabled {
                     SettingsDivider()
-                    ModulaListRow(title: "Lock Now", subtitle: "Lock Modula without leaving the app", symbol: "lock.fill", action: {
+                    ModulaListRow(title: "Lock Now", subtitle: "Lock modula without leaving the app", symbol: "lock.fill", action: {
                         app.lockNow()
                     }, style: .settingsTile, showsChevron: false)
                     .accessibilityIdentifier("settings.applock.lock-now")
@@ -1241,7 +1331,7 @@ struct PrivacySafetySettingsPage: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Slide to unlock only is a privacy screen, not security: it hides Modula from glances but anyone with your phone can open it.")
+            Text("Slide to unlock only is a privacy screen, not security: it hides modula from glances but anyone with your phone can open it.")
         }
         .navigationTitle("Privacy & Security")
         .navigationBarTitleDisplayMode(.inline)
