@@ -81,6 +81,12 @@ final class NavigationCoordinator {
     private(set) var pendingReturnRoute: AppRoute?
     /// Settings control to scroll to and briefly emphasize after search.
     var settingsFocusAnchor: String?
+    /// Tracks whether Home's inline composer prompt (with its own + button) is currently
+    /// visible on screen so the floating tab-bar + never duplicates it.
+    var isHomeInlineComposerVisible = true
+    /// Scroll-driven X-style bar collapse: shrinks the tab capsule to a leading
+    /// circle with the selected icon while keeping the detached identity button on the right.
+    var isTabBarCollapsed = false
     var currentRoute: AppRoute { paths[selectedTab]?.last ?? roots[selectedTab] ?? selectedTab.defaultRoute }
     var currentPath: String { RouteSerializer.serialize(currentRoute) }
 
@@ -954,6 +960,8 @@ enum ShellTabBarMetrics {
     /// capsule takes only what its cells need (capped per cell), so a
     /// two-tab bar and an iPad bar stay floating objects, centred as a
     /// group with the identity still one gap away.
+    /// Tab capsule + detached trailing identity circle with a clear gap.
+    /// The capsule narrows to fit the visible tabs alongside the identity circle.
     static func layout(availableWidth: CGFloat, tabCount: Int, showsSpaces: Bool,
                        dynamicTypeSize: DynamicTypeSize = .large) -> Layout {
         let count = max(tabCount, 1)

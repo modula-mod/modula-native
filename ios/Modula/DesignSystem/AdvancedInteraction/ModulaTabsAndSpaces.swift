@@ -811,32 +811,156 @@ struct ModulaShellTabSelectionBackground: View {
     private var shape: some View {
         Capsule(style: .continuous)
             .fill(fill)
-            .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: scheme == .dark
-                                ? [Color.white.opacity(contrast == .increased ? 0.34 : 0.22), Color.white.opacity(0.05)]
-                                : [Color.white.opacity(0.85), Color.black.opacity(contrast == .increased ? 0.14 : 0.06)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.75
-                    )
-            }
-            .shadow(
-                color: scheme == .dark ? Color.black.opacity(0.22) : Color.black.opacity(0.05),
-                radius: 4,
-                x: 0,
-                y: 1
-            )
     }
 
     private var fill: Color {
         let increased = contrast == .increased
         return scheme == .dark
-            ? Color.white.opacity(increased ? 0.24 : 0.16)
-            : Color.black.opacity(increased ? 0.13 : 0.075)
+            ? Color.white.opacity(increased ? 0.22 : 0.14)
+            : Color.black.opacity(increased ? 0.14 : 0.08)
+    }
+}
+
+/// Elevated Liquid Glass highlight lens for the main bottom tab bar.
+/// Lifts taller than the bar on touch/drag/tap, stretches horizontally with
+/// finger speed, refracts underlying icons through iOS 26 clear Liquid Glass,
+/// and settles cleanly back into the resting neutral capsule on release.
+struct ModulaTabBarGlassLens<Content: View>: View {
+    var width: CGFloat
+    var height: CGFloat
+    var stretchX: CGFloat = 1.0
+    var squashY: CGFloat = 1.0
+    @ViewBuilder var content: () -> Content
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if !reduceTransparency {
+                ZStack {
+                    // Crystal-clear optical glass body: transparent center, subtle luminous meniscus near rim
+                    Capsule(style: .continuous)
+                        .fill(
+                            RadialGradient(
+                                gradient: Gradient(stops: [
+                                    .init(color: Color.white.opacity(scheme == .dark ? 0.02 : 0.03), location: 0.0),
+                                    .init(color: Color.white.opacity(scheme == .dark ? 0.05 : 0.07), location: 0.62),
+                                    .init(color: Color.white.opacity(scheme == .dark ? 0.16 : 0.24), location: 0.92),
+                                    .init(color: Color.white.opacity(scheme == .dark ? 0.24 : 0.36), location: 1.0)
+                                ]),
+                                center: .center,
+                                startRadius: 2,
+                                endRadius: max(width, height) * 0.54
+                            )
+                        )
+
+                    // Top/bottom curved glass specular reflection arc
+                    Capsule(style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.white.opacity(scheme == .dark ? 0.26 : 0.42), location: 0.0),
+                                    .init(color: Color.white.opacity(0.0), location: 0.30),
+                                    .init(color: Color.white.opacity(0.0), location: 0.74),
+                                    .init(color: Color.white.opacity(scheme == .dark ? 0.14 : 0.22), location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+
+                    // Magnified icon row clipped cleanly to the optical lens capsule
+                    content()
+                        .frame(width: width, height: height)
+                        .clipShape(Capsule(style: .continuous))
+                }
+                .frame(width: width, height: height)
+                .overlay {
+                    // Slight prismatic colour fringe along the curved glass rim
+                    Capsule(style: .continuous)
+                        .inset(by: 1.1)
+                        .strokeBorder(
+                            AngularGradient(
+                                gradient: Gradient(colors: [
+                                    Color(red: 0.18, green: 0.78, blue: 1.0).opacity(scheme == .dark ? 0.48 : 0.44),
+                                    Color.white.opacity(scheme == .dark ? 0.66 : 0.88),
+                                    Color(red: 1.0, green: 0.36, blue: 0.74).opacity(scheme == .dark ? 0.42 : 0.38),
+                                    Color(red: 1.0, green: 0.78, blue: 0.24).opacity(scheme == .dark ? 0.36 : 0.34),
+                                    Color.white.opacity(scheme == .dark ? 0.46 : 0.78),
+                                    Color(red: 0.18, green: 0.78, blue: 1.0).opacity(scheme == .dark ? 0.48 : 0.44)
+                                ]),
+                                center: .center
+                            ),
+                            lineWidth: 1.5
+                        )
+                        .allowsHitTesting(false)
+                }
+                .overlay {
+                    // Bright inner specular bevel
+                    Capsule(style: .continuous)
+                        .inset(by: 0.5)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: scheme == .dark
+                                    ? [Color.white.opacity(0.68), Color.white.opacity(0.14), Color.white.opacity(0.38)]
+                                    : [Color.white.opacity(0.95), Color.white.opacity(0.24), Color.white.opacity(0.75)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 1.4
+                        )
+                        .allowsHitTesting(false)
+                }
+                .overlay {
+                    // Crisp outer optical boundary so the clear lens reads distinctly over light and dark bars
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: scheme == .dark
+                                    ? [Color.white.opacity(contrast == .increased ? 0.74 : 0.52),
+                                       Color.white.opacity(0.16),
+                                       Color.white.opacity(0.34)]
+                                    : [Color.black.opacity(contrast == .increased ? 0.28 : 0.16),
+                                       Color.black.opacity(contrast == .increased ? 0.32 : 0.20),
+                                       Color.black.opacity(contrast == .increased ? 0.30 : 0.22)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.9
+                        )
+                        .allowsHitTesting(false)
+                }
+                .shadow(
+                    color: Color.black.opacity(scheme == .dark ? 0.48 : 0.16),
+                    radius: 12,
+                    x: 0,
+                    y: 5
+                )
+            } else {
+                content()
+                    .frame(width: width, height: height)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(scheme == .dark ? Color(white: 0.26).opacity(0.92) : Color.white.opacity(0.94))
+                    )
+                    .clipShape(Capsule(style: .continuous))
+                    .overlay {
+                        Capsule(style: .continuous)
+                            .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.38 : 0.18), lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.36 : 0.14), radius: 10, x: 0, y: 3)
+            }
+        }
+        .scaleEffect(
+            x: reduceMotion ? 1.0 : stretchX,
+            y: reduceMotion ? 1.0 : squashY,
+            anchor: .center
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

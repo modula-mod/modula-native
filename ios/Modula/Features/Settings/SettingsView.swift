@@ -2362,7 +2362,7 @@ struct CustomNavigationSettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                Text("Identity stays beside the bar.")
+                Text("Identity sits at the end of the bar.")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.center)
@@ -2899,59 +2899,30 @@ private struct CustomNavigationPreviewBar: View {
 
     var body: some View {
         let barHeight = ShellTabBarMetrics.barHeight(for: dynamicTypeSize)
-        let identityDiameter = min(ShellTabBarMetrics.identityDiameter(for: dynamicTypeSize), barHeight)
-        let slotCount = tabs.count + (canAdd ? 1 : 0)
+        let slotCount = tabs.count + (canAdd ? 1 : 0) + 1 // tabs + optional add + trailing Identity
 
         GeometryReader { proxy in
-            let maxPillWidth = max(proxy.size.width - identityDiameter - ShellTabBarMetrics.capsuleGap, 180)
-            let desiredSlotWidth: CGFloat = min(68, (maxPillWidth - 12) / CGFloat(max(slotCount, 1)))
-            let pillWidth = min(maxPillWidth, desiredSlotWidth * CGFloat(slotCount) + 12)
-            let slotWidth = (pillWidth - 12) / CGFloat(max(slotCount, 1))
+            let pillWidth = min(proxy.size.width, 440)
+            let inset: CGFloat = ShellTabBarMetrics.capsuleInternalPadding
+            let slotWidth = (pillWidth - inset * 2) / CGFloat(max(slotCount, 1))
 
-            HStack(spacing: ShellTabBarMetrics.capsuleGap) {
-                // Floating Liquid Glass tab pill
-                HStack(spacing: 0) {
-                    ForEach(tabs) { tab in
-                        previewSlot(tab, slotWidth: slotWidth, barHeight: barHeight)
-                            .transition(reduceMotion
-                                ? .opacity
-                                : .asymmetric(
-                                    insertion: .scale(scale: 0.72).combined(with: .opacity),
-                                    removal: .scale(scale: 0.72).combined(with: .opacity)
-                                ))
-                    }
-
-                    if canAdd {
-                        addSlotButton(slotWidth: slotWidth, barHeight: barHeight)
-                            .transition(reduceMotion ? .opacity : .scale(scale: 0.72).combined(with: .opacity))
-                    }
+            HStack(spacing: 0) {
+                ForEach(tabs) { tab in
+                    previewSlot(tab, slotWidth: slotWidth, barHeight: barHeight)
+                        .transition(reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .scale(scale: 0.72).combined(with: .opacity),
+                                removal: .scale(scale: 0.72).combined(with: .opacity)
+                            ))
                 }
-                .padding(.horizontal, 6)
-                .frame(width: pillWidth, height: barHeight)
-                .coordinateSpace(name: "customNavPreviewPill")
-                .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
-                .overlay {
-                    Capsule(style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: scheme == .dark
-                                    ? [Color.white.opacity(contrast == .increased ? 0.34 : 0.22), Color.white.opacity(0.06)]
-                                    : [Color.white.opacity(0.90), Color.black.opacity(contrast == .increased ? 0.16 : 0.08)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.75
-                        )
-                        .allowsHitTesting(false)
-                }
-                .shadow(
-                    color: Color.black.opacity(scheme == .dark ? 0.32 : 0.10),
-                    radius: 16,
-                    x: 0,
-                    y: 6
-                )
 
-                // Identity circle beside the pill
+                if canAdd {
+                    addSlotButton(slotWidth: slotWidth, barHeight: barHeight)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.72).combined(with: .opacity))
+                }
+
+                // Identity slot at the trailing end inside the single capsule
                 ZStack {
                     ModulaAvatar(
                         initials: ProfileTabAvatarRenderer.initials(
@@ -2959,33 +2930,36 @@ private struct CustomNavigationPreviewBar: View {
                             account: app.auth.account
                         ),
                         url: app.profile.ownProfile?.avatarURL,
-                        size: ShellTabBarMetrics.identityImage
+                        size: 30
                     )
                 }
-                .frame(width: identityDiameter, height: identityDiameter)
-                .modulaGlass(in: Circle(), interactive: false, neverClear: true)
-                .overlay {
-                    Circle()
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: scheme == .dark
-                                    ? [Color.white.opacity(contrast == .increased ? 0.34 : 0.22), Color.white.opacity(0.06)]
-                                    : [Color.white.opacity(0.90), Color.black.opacity(contrast == .increased ? 0.16 : 0.08)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.75
-                        )
-                        .allowsHitTesting(false)
-                }
-                .shadow(
-                    color: Color.black.opacity(scheme == .dark ? 0.32 : 0.10),
-                    radius: 16,
-                    x: 0,
-                    y: 6
-                )
-                .accessibilityLabel("Identity circle")
+                .frame(width: slotWidth, height: barHeight)
+                .accessibilityLabel("Identity")
             }
+            .padding(.horizontal, inset)
+            .frame(width: pillWidth, height: barHeight)
+            .coordinateSpace(name: "customNavPreviewPill")
+            .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: scheme == .dark
+                                ? [Color.white.opacity(contrast == .increased ? 0.34 : 0.20), Color.white.opacity(0.06)]
+                                : [Color.white.opacity(0.92), Color.black.opacity(contrast == .increased ? 0.14 : 0.06)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+            }
+            .shadow(
+                color: Color.black.opacity(scheme == .dark ? 0.32 : 0.10),
+                radius: 16,
+                x: 0,
+                y: 6
+            )
             .frame(width: proxy.size.width, height: barHeight, alignment: .center)
             .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.36, dampingFraction: 0.78), value: tabs)
         }
@@ -2998,7 +2972,7 @@ private struct CustomNavigationPreviewBar: View {
         let isDragging = draggingTab == tab
         let labelSize = ShellTabBarMetrics.labelSize(for: dynamicTypeSize)
         let tint = custom.tint(for: tab).color
-        let iconColor: Color = tint ?? (isHome ? app.appearance.liveAccent : Color.primary.opacity(scheme == .dark ? 0.84 : 0.86))
+        let iconColor: Color = tint ?? (isHome ? Color.primary : Color.primary.opacity(scheme == .dark ? 0.70 : 0.68))
 
         let slotContent = VStack(spacing: 2) {
             Image(systemName: custom.symbol(for: tab, selected: isHome || isDragging))

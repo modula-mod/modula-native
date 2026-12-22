@@ -1147,6 +1147,12 @@ struct HomeView: View {
                 HomeComposerPrompt()
                     .padding(.leading, leading)
                     .padding(.trailing, trailing)
+                    .onScrollVisibilityChange(threshold: 0.1) { visible in
+                        app.navigation.isHomeInlineComposerVisible = visible
+                    }
+                    .onDisappear {
+                        app.navigation.isHomeInlineComposerVisible = false
+                    }
             }
         case .modules:
             if app.auth.isSignedIn {

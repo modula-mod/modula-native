@@ -1478,7 +1478,7 @@ final class TabBarCustomization {
     private struct Snapshot: Codable {
         var tints: [String: String] = [:]
         var icons: [String: Int] = [:]
-        var showLabels = true
+        var showLabels = false
         var iconStyle: TabIconStyle = .automatic
         var size: TabBarSize = .automatic
         /// The pre-find-1000 one-style-for-every-tab choice. Kept as the
