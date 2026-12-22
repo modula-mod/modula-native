@@ -788,6 +788,7 @@ private struct ModulaSegmentThumb: View {
 struct ModulaShellTabSelectionBackground: View {
     var isSelected: Bool
     var namespace: Namespace.ID
+    var horizontalStretch: CGFloat = 1.0
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -798,7 +799,9 @@ struct ModulaShellTabSelectionBackground: View {
                 if reduceMotion {
                     shape.transition(.opacity)
                 } else {
-                    shape.matchedGeometryEffect(id: "modula.shell.tab.pill", in: namespace)
+                    shape
+                        .scaleEffect(x: horizontalStretch, y: horizontalStretch > 1 ? 0.94 : 1.0, anchor: .center)
+                        .matchedGeometryEffect(id: "modula.shell.tab.pill", in: namespace)
                 }
             }
             .accessibilityHidden(true)
@@ -806,14 +809,34 @@ struct ModulaShellTabSelectionBackground: View {
     }
 
     private var shape: some View {
-        Capsule(style: .continuous).fill(fill)
+        Capsule(style: .continuous)
+            .fill(fill)
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: scheme == .dark
+                                ? [Color.white.opacity(contrast == .increased ? 0.34 : 0.22), Color.white.opacity(0.05)]
+                                : [Color.white.opacity(0.85), Color.black.opacity(contrast == .increased ? 0.14 : 0.06)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+            }
+            .shadow(
+                color: scheme == .dark ? Color.black.opacity(0.22) : Color.black.opacity(0.05),
+                radius: 4,
+                x: 0,
+                y: 1
+            )
     }
 
     private var fill: Color {
         let increased = contrast == .increased
         return scheme == .dark
-            ? Color.white.opacity(increased ? 0.22 : 0.14)
-            : Color.black.opacity(increased ? 0.13 : 0.07)
+            ? Color.white.opacity(increased ? 0.24 : 0.16)
+            : Color.black.opacity(increased ? 0.13 : 0.075)
     }
 }
 

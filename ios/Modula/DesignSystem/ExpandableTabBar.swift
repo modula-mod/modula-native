@@ -1057,6 +1057,9 @@ struct ExpandableTabBar: View {
     @State private var dndOptionsOpen = false
     @Namespace private var glassMorph
     @Namespace private var selectionThumb
+    @State private var selectionStretch: CGFloat = 1.0
+    @State private var selectionStretchTask: Task<Void, Never>?
+    @State private var previousSelectedTab: AppTab?
     /// Latched by the Home long-press and consumed by the next Home
     /// button action, so the release of that same touch never also
     /// navigates/reselects however long the finger stays down. A timed
@@ -1154,7 +1157,15 @@ struct ExpandableTabBar: View {
                         )
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .padding(.bottom, ShellTabBarMetrics.expansionGap)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+                        .transition(reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .scale(scale: 0.90, anchor: .bottomTrailing)
+                                    .combined(with: .opacity)
+                                    .combined(with: .move(edge: .bottom)),
+                                removal: .scale(scale: 0.95, anchor: .bottomTrailing)
+                                    .combined(with: .opacity)
+                            ))
                 }
                 if store.state == .spaces {
                     // Anchored to the glyph's side, its own glass card, the
@@ -1186,7 +1197,15 @@ struct ExpandableTabBar: View {
                         )
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, ShellTabBarMetrics.expansionGap)
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+                        .transition(reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .scale(scale: 0.90, anchor: .bottomLeading)
+                                    .combined(with: .opacity)
+                                    .combined(with: .move(edge: .bottom)),
+                                removal: .scale(scale: 0.95, anchor: .bottomLeading)
+                                    .combined(with: .opacity)
+                            ))
                 }
                 if showsAccessory, let current = currentAccessoryContext {
                     accessoryLayer(current)
@@ -1197,12 +1216,17 @@ struct ExpandableTabBar: View {
         // Modula's motion tokens, so personality and extra motion
         // reduction reach the bar too. Selection is animated in its own
         // right: it used to snap, because only the state was keyed.
-        .animation(ModulaMotion.animation(.morph, personality: app.appearance.motion, reduceMotion: reduceMotion),
+        .animation(reduceMotion ? .easeInOut(duration: 0.18) : .spring(response: 0.36, dampingFraction: 0.78),
                    value: store.state)
-        .animation(ModulaMotion.animation(.selection, personality: app.appearance.motion, reduceMotion: reduceMotion),
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.74, blendDuration: 0.08),
                    value: navigation.selectedTab)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.40, dampingFraction: 0.80),
+                   value: navigation.visibleTabs)
         .animation(ModulaMotion.animation(.selection, personality: app.appearance.motion, reduceMotion: reduceMotion),
                    value: scrubbedTab)
+        .onChange(of: navigation.selectedTab) { oldTab, newTab in
+            triggerSelectionStretch(from: oldTab, to: newTab)
+        }
         .onChange(of: navigation.spatial.isDockOpen) { _, isOpen in
             // The Dock is a spatial surface: any expansion is cancelled the
             // moment it starts opening (DESIGN §3 — cancelled, not animated out).
@@ -1472,6 +1496,26 @@ struct ExpandableTabBar: View {
         // under the Clear glass intensity (2026-12-15 QA: bars
         // turned blue/black with the feed). Regular glass only.
         .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
+        .overlay {
+            Capsule(style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: scheme == .dark
+                            ? [Color.white.opacity(contrast == .increased ? 0.34 : 0.22), Color.white.opacity(0.06)]
+                            : [Color.white.opacity(0.90), Color.black.opacity(contrast == .increased ? 0.16 : 0.08)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
+                .allowsHitTesting(false)
+        }
+        .shadow(
+            color: Color.black.opacity(scheme == .dark ? 0.32 : 0.10),
+            radius: 16,
+            x: 0,
+            y: 6
+        )
         .modifier(ExpandableBarMorphID(id: "tab-bar-main", active: !reduceMotion, namespace: glassMorph))
     }
 
@@ -1675,6 +1719,12 @@ struct ExpandableTabBar: View {
         return HStack(spacing: 0) {
             ForEach(navigation.visibleTabs) { tab in
                 tabButton(tab, cellWidth: cellWidth, badgeCounts: badgeCounts)
+                    .transition(reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .scale(scale: 0.74).combined(with: .opacity),
+                            removal: .scale(scale: 0.74).combined(with: .opacity)
+                        ))
             }
         }
         .overlay(alignment: .top) { scrubBubble(cellWidth: cellWidth) }
@@ -1899,9 +1949,9 @@ struct ExpandableTabBar: View {
         // The user's labels choice, honoured live at last: off centres the
         // icon in the same cell at the same height — targets never shrink
         // because a label left, and VoiceOver names stay complete.
-        return VStack(spacing: 1) {
+        return VStack(spacing: 2) {
             ZStack(alignment: .topTrailing) {
-                tabIcon(tab, custom: custom)
+                tabIcon(tab, selected: selected, custom: custom)
                     // A per-tab colour the user chose wins over the neutral
                     // treatment; the label stays primary/unselected, so the
                     // word's contrast is never the tint's to spend.
@@ -1942,7 +1992,11 @@ struct ExpandableTabBar: View {
             ZStack {
                 // The shared thumb from the segmented-control home, inset to
                 // a pill inside the cell (52 pt tall at default type).
-                ModulaShellTabSelectionBackground(isSelected: selected, namespace: selectionThumb)
+                ModulaShellTabSelectionBackground(
+                    isSelected: selected,
+                    namespace: selectionThumb,
+                    horizontalStretch: selectionStretch
+                )
                 if scrubbed {
                     // The finger's pill: a rim as well as a wash, so it
                     // reads over bright media and beside the selected
@@ -1960,18 +2014,38 @@ struct ExpandableTabBar: View {
     }
 
     @ViewBuilder
-    private func tabIcon(_ tab: AppTab, custom: TabBarCustomization) -> some View {
+    private func tabIcon(_ tab: AppTab, selected: Bool, custom: TabBarCustomization) -> some View {
         if tab == .profile {
-            ProfileTabIcon(selected: navigation.selectedTab == tab, size: 24)
+            ProfileTabIcon(selected: selected, size: 24)
         } else {
-            // One symbol family at one weight. "Auto" used to mean a
-            // filled selected icon among hairline unselected ones;
-            // selection is the pill and the colour now, not a weight
-            // change. An explicit Outline choice is still honoured, as
-            // are the user's per-tab icon choices. No bounce.
-            Image(systemName: custom.symbol(for: tab, selected: custom.iconStyle != .outline))
-                .font(.system(size: 20, weight: .medium))
-                .contentTransition(.opacity)
+            Image(systemName: custom.symbol(for: tab, selected: selected))
+                .font(.system(size: 20, weight: selected ? .semibold : .medium))
+                .contentTransition(.symbolEffect(.replace))
+                .scaleEffect(selected && !reduceMotion ? 1.06 : 1.0)
+                .animation(reduceMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.30, dampingFraction: 0.72), value: selected)
+        }
+    }
+
+    private func triggerSelectionStretch(from oldTab: AppTab, to newTab: AppTab) {
+        guard !reduceMotion, oldTab != newTab else { return }
+        let tabs = navigation.visibleTabs
+        let distance: Int
+        if let fromIdx = tabs.firstIndex(of: oldTab), let toIdx = tabs.firstIndex(of: newTab) {
+            distance = abs(toIdx - fromIdx)
+        } else {
+            distance = 1
+        }
+        let peakStretch: CGFloat = min(1.12 + CGFloat(max(distance - 1, 0)) * 0.04, 1.22)
+        selectionStretchTask?.cancel()
+        withAnimation(.spring(response: 0.15, dampingFraction: 0.65)) {
+            selectionStretch = peakStretch
+        }
+        selectionStretchTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(105))
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.68)) {
+                selectionStretch = 1.0
+            }
         }
     }
 
@@ -2072,7 +2146,30 @@ struct ExpandableTabBar: View {
                     store.openPanel()
                 }
         )
-        .modulaGlass(in: Circle(), interactive: true)
+        .modulaGlass(in: Circle(), interactive: true, neverClear: true)
+        .overlay {
+            let isIdentitySelected = navigation.selectedTab == .profile
+            Circle()
+                .strokeBorder(
+                    isIdentitySelected
+                        ? AnyShapeStyle(app.appearance.liveAccent.opacity(0.85))
+                        : AnyShapeStyle(LinearGradient(
+                            colors: scheme == .dark
+                                ? [Color.white.opacity(contrast == .increased ? 0.34 : 0.22), Color.white.opacity(0.06)]
+                                : [Color.white.opacity(0.90), Color.black.opacity(contrast == .increased ? 0.16 : 0.08)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )),
+                    lineWidth: isIdentitySelected ? 1.75 : 0.75
+                )
+                .allowsHitTesting(false)
+        }
+        .shadow(
+            color: Color.black.opacity(scheme == .dark ? 0.32 : 0.10),
+            radius: 16,
+            x: 0,
+            y: 6
+        )
         .modifier(ExpandableBarMorphID(id: "tab-bar-identity", active: !reduceMotion, namespace: glassMorph))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(capsuleAccessibilityLabel)

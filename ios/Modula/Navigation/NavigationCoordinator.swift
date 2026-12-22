@@ -839,11 +839,11 @@ enum ShellTabBarMetrics {
     /// Real gap between the tab capsule and the identity circle. The glass
     /// container's fusion spacing stays below this, or the two objects
     /// would visually merge back into one.
-    static let capsuleGap: CGFloat = ModulaSpacing.xs
+    static let capsuleGap: CGFloat = 10
     static let glassFusionSpacing: CGFloat = ModulaSpacing.xxs
     /// Gap above the bottom safe-area inset (never touching the home indicator).
     static let bottomOffset: CGFloat = ModulaSpacing.xs
-    static let capsuleInternalPadding: CGFloat = ModulaSpacing.xxs
+    static let capsuleInternalPadding: CGFloat = 6
     /// Fewer tabs shrink the capsule instead of stretching cells cavernous;
     /// this also caps the bar on iPad instead of running it full width.
     static let maximumCellWidth: CGFloat = 76
