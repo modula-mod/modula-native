@@ -3159,7 +3159,28 @@ struct ProfileView: View {
             onShare: {
                 PostSharing.share(resolved, app: app)
             }
+,
+            onReact: {
+                Task {
+                    app.postActions.ingest(resolved)
+                    await app.postActions.toggleLike(resolved)
+                    app.home.syncVisibleEngagement()
+                }
+            },
+            onComment: {
+                app.navigation.open(.post(resolved.id, .comments))
+                HapticEngine.shared.play(.navigation)
+            },
+            onRepost: {
+                Task {
+                    app.postActions.ingest(resolved)
+                    await app.postActions.toggleRepost(resolved)
+                    app.home.syncVisibleEngagement()
+                }
+            },
+            onCopyLink: { PostSharing.copyLink(resolved, app: app) }
         ))
+
         .padding(.horizontal, -ModulaLayout.contentInset)
         .padding(.leading, -leadingInteractionInset)
         .padding(.trailing, -trailingInteractionInset)
