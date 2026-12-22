@@ -111,24 +111,30 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         }
     }
 
-    /// Default bottom bar (tab-bar DESIGN §7 Q1): Home · Discover · Modules ·
-    /// Accessories · Activity. Identity is not a strip tab: it lives in the
+    /// Default bottom bar: Home · Discover · Modules · Activity (four tabs).
+    /// The Modules Dock opens by swiping up on the bar. Identity is not a strip tab: it lives in the
     /// bar's identity capsule, and opens from the right-edge swipe, the
     /// sidebar, or the VoiceOver "Open Identity" action.
-    static let defaultBar: [AppTab] = [.home, .discover, .modules, .accessories, .activity]
+    static let defaultBar: [AppTab] = [.home, .discover, .modules, .activity]
     /// Everything the user can put in the bar, in picker order (Home always first).
     /// Moliboo sits right after the default five, not near the end: the
     /// 2026-12-11 phone check could not find Moliboo World at all, and a
     /// picker that buries it behind ten other destinations is part of why.
     static let barCandidates: [AppTab] = [.home, .discover, .modules, .accessories, .activity, .moliboo, .messages, .search, .reels, .saved, .drafts, .communities, .channels, .phone, .inMail, .connect, .board]
     static let minBarCount = 2
-    static let maxBarCount = 5
+    static let maxBarCount = 4
 
-    /// Valid bar: known candidates, no duplicates, Home first, 2…5 items.
+    /// Valid bar: known candidates, no duplicates, Home first, 2…4 items.
+    /// A saved arrangement with more than four drops the Modules Dock
+    /// (puzzle) tab first — the Dock still opens by swiping up on the bar —
+    /// then keeps the first four. Dropped tabs stay available in the editor.
     static func sanitizedBar(_ tabs: [AppTab]) -> [AppTab] {
         var out: [AppTab] = [.home]
         for tab in tabs where tab != .home && barCandidates.contains(tab) && !out.contains(tab) {
             out.append(tab)
+        }
+        if out.count > maxBarCount, let puzzle = out.firstIndex(of: .accessories) {
+            out.remove(at: puzzle)
         }
         if out.count > maxBarCount { out = Array(out.prefix(maxBarCount)) }
         if out.count < minBarCount { return defaultBar }
