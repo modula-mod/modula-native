@@ -226,6 +226,8 @@ struct RootView: View {
         .onChange(of: app.auth.account?.accountId) { _, _ in
             // One identity per device: no panel survives an account change.
             app.navigation.downloadedPanelID = nil
+            // Nor the previous account's mini video in the adaptive tab.
+            AdaptiveTabVideoStore.shared.reset()
             Task {
                 guard app.auth.isSignedIn else { return }
                 await app.profile.loadIfNeeded(
@@ -342,6 +344,10 @@ struct RootView: View {
                                      showsAccessory: accessoryVisible(policy: policy),
                                      store: expandableBar)
                 ExpandableBottomChrome(route: navigation.currentRoute, showsAccessory: accessoryVisible(policy: policy), store: expandableBar)
+                    // Adaptive tab: the strip above the bar is the zoom
+                    // source for the post it morphs into, so it needs the
+                    // stacks' shared transition namespace.
+                    .environment(\.routeTransitionNamespace, routeTransitions)
                     // Translation and opacity only (Andrei, 2026-12-16:
                     // "the tab bar keeps shrinking and expanding
                     // slightly, and it's not nice"). This used to scale
@@ -359,6 +365,9 @@ struct RootView: View {
                     .animation(reduceMotion ? .easeInOut(duration: 0.15) : .snappy(duration: 0.34),
                                value: feedChromeHidden)
             }
+            // Adaptive tab: the strip expands from its own frame into the
+            // post it came from, above the chrome and the pushed screen.
+            AdaptiveTabMorphOverlay()
         }
     }
 

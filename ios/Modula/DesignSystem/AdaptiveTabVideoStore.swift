@@ -59,6 +59,36 @@ final class AdaptiveTabVideoStore {
 
     private init() {}
 
+    /// Adaptive tab morph: the strip's frame in global coordinates, so a
+    /// press can expand the strip itself into its origin.
+    @ObservationIgnored var stripFrame: CGRect = .zero
+
+    struct Morph: Equatable {
+        let id = UUID()
+        let source: CGRect
+        let session: Session?
+        static func == (a: Morph, b: Morph) -> Bool { a.id == b.id }
+    }
+
+    /// The morph in flight, drawn by AdaptiveTabMorphOverlay above the shell.
+    private(set) var morph: Morph?
+    /// 0 = strip frame, 1 = full screen.
+    var morphProgress: CGFloat = 0
+    /// Fades the expanded card out onto the real post underneath.
+    var morphFading = false
+
+    func beginMorph(session: Session?) {
+        morph = Morph(source: stripFrame, session: session)
+        morphProgress = 0
+        morphFading = false
+    }
+
+    func endMorph() {
+        morph = nil
+        morphProgress = 0
+        morphFading = false
+    }
+
     func isHolding(_ controller: ModulaVideoPlaybackController) -> Bool {
         session?.controller === controller
     }
@@ -116,6 +146,19 @@ final class AdaptiveTabVideoStore {
         }
     }
 
+    /// The post behind the held video was deleted: nothing to keep playing.
+    func postDeleted(_ postID: String) {
+        guard let session, session.post?.postID == postID, !postID.isEmpty else { return }
+        close()
+    }
+
+    /// Account change or sign-out: drop the held video and forget which
+    /// surfaces were mounted for the previous account.
+    func reset() {
+        if session != nil { close() }
+        mounted.removeAll()
+    }
+
     /// Called once a real release has happened.
     func forget(_ controller: ModulaVideoPlaybackController) {
         controller.adaptiveEngaged = false
@@ -125,6 +168,8 @@ final class AdaptiveTabVideoStore {
 /// A bare AVPlayerLayer for the strip's thumbnail, showing the held player.
 struct AdaptiveTabPlayerLayer: UIViewRepresentable {
     let player: AVPlayer
+    /// Strip thumbnail: round the leading corners into the capsule.
+    var roundsLeadingCorners = true
 
     final class LayerView: UIView {
         override static var layerClass: AnyClass { AVPlayerLayer.self }
@@ -135,12 +180,20 @@ struct AdaptiveTabPlayerLayer: UIViewRepresentable {
         let view = LayerView()
         view.playerLayer.videoGravity = .resizeAspectFill
         view.playerLayer.player = player
+        // Adaptive tab: keep the video inside the strip's capsule even
+        // where SwiftUI clipping does not reach this UIKit layer.
+        view.clipsToBounds = true
+        view.layer.masksToBounds = true
+        view.layer.cornerCurve = .continuous
+        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+        view.layer.cornerRadius = roundsLeadingCorners ? AdaptiveTabStrip.height / 2 : 0
         view.isUserInteractionEnabled = false
         return view
     }
 
     func updateUIView(_ view: LayerView, context: Context) {
         if view.playerLayer.player !== player { view.playerLayer.player = player }
+        view.layer.cornerRadius = roundsLeadingCorners ? AdaptiveTabStrip.height / 2 : 0
     }
 
     static func dismantleUIView(_ view: LayerView, coordinator: ()) {

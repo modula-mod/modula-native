@@ -1059,9 +1059,6 @@ struct ExpandableTabBar: View {
     @State private var focusSession = FocusSession()
     @State private var dndOptionsOpen = false
     @Namespace private var glassMorph
-    @Namespace private var selectionThumb
-    @State private var selectionStretch: CGFloat = 1.0
-    @State private var selectionStretchTask: Task<Void, Never>?
     @State private var previousSelectedTab: AppTab?
     /// Latched by the Home long-press and consumed by the next Home
     /// button action, so the release of that same touch never also
@@ -1069,26 +1066,14 @@ struct ExpandableTabBar: View {
     /// window expired mid-hold: holding past about 1.05 s collapsed the
     /// panel the long-press had just opened.
     @State private var homeReleaseSuppressed = false
-    /// Find 411 scrub: the tab under the finger, whether this touch
-    /// has been arbitrated yet, and whether it lost (Home's door, an
-    /// open panel, the Modules lift). The release latch eats the
-    /// starting button's own touch-up; its generation lets a short
-    /// timer clear a latch no button ever consumed, so the next real
-    /// tap is never eaten.
-    @State private var scrubbedTab: AppTab?
-    @State private var scrubTouchDecided = false
-    @State private var scrubTouchCancelled = false
-    @State private var scrubReleaseSuppressed = false
-    @State private var scrubSuppressionGeneration = 0
-    // Unified gesture arbiter + Liquid Glass lens state (X-matched bar)
+    // Collapsed-button gesture phase (see TabBarGestureArbiter).
     @State private var arbiterPhase: TabBarArbiterPhase = .idle
-    @State private var lensActive = false
-    @State private var settlingTab: AppTab? = nil
-    @State private var lensCenterX: CGFloat = 0
-    @State private var lensStretchX: CGFloat = 1.0
-    @State private var lensSquashY: CGFloat = 1.0
-    @State private var lensHoveredSlot: Int? = nil
-    @State private var tapLensGeneration = 0
+    /// Natural height of the system tab bar, shared with the identity circle and folded button.
+    /// Natural height of the system tab bar's bounds, shared with the identity circle and folded button.
+    @State private var systemBarHeight: CGFloat = 62
+    /// The visible glass platter inside the system bar (see ModulaTabBarPlatter).
+    @State private var platter = ModulaTabBarPlatter()
+    private var platterHeight: CGFloat { platter.height > 30 ? platter.height : systemBarHeight }
     @State private var identityPullUpProgress: CGFloat = 0
 
     private var navigation: NavigationCoordinator { app.navigation }
@@ -1246,11 +1231,6 @@ struct ExpandableTabBar: View {
                    value: navigation.selectedTab)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.40, dampingFraction: 0.80),
                    value: navigation.visibleTabs)
-        .animation(ModulaMotion.animation(.selection, personality: app.appearance.motion, reduceMotion: reduceMotion),
-                   value: scrubbedTab)
-        .onChange(of: navigation.selectedTab) { oldTab, newTab in
-            triggerSelectionStretch(from: oldTab, to: newTab)
-        }
         .onChange(of: navigation.spatial.isDockOpen) { _, isOpen in
             // The Dock is a spatial surface: any expansion is cancelled the
             // moment it starts opening (DESIGN §3 — cancelled, not animated out).
@@ -1266,7 +1246,6 @@ struct ExpandableTabBar: View {
             // be lowering frame rates here, and no scrub survives
             // navigation (find 411).
             ModulaScrollActivity.shared.set(false)
-            scrubbedTab = nil
         }
         .onChange(of: app.appearance.accessoryBar) { _, _ in
             store.accessoryContext = nil
@@ -1614,7 +1593,6 @@ struct ExpandableTabBar: View {
             && !navigation.spatial.isDockOpen
             && !navigation.spatial.isProfileOpen
             && !navigation.spatial.isSidebarOpen
-            && !lensActive
     }
 
     private var totalCapsuleSlots: Int {
@@ -1635,10 +1613,6 @@ struct ExpandableTabBar: View {
         return layoutDirection == .rightToLeft ? (count - 1 - clampedVisual) : clampedVisual
     }
 
-    private var activeSelectedSlot: Int? {
-        navigation.visibleTabs.firstIndex(of: navigation.selectedTab)
-    }
-
     private var collapsedTab: AppTab {
         if navigation.visibleTabs.contains(navigation.selectedTab) {
             return navigation.selectedTab
@@ -1655,15 +1629,20 @@ struct ExpandableTabBar: View {
                 showsSpaces: false,
                 dynamicTypeSize: dynamicTypeSize
             )
-            let identityDiameter = min(layout.identityDiameter, barHeight)
+            // Everything visible is laid out against the system bar's
+            // glass platter: the identity circle is exactly the platter's
+            // height, and the capsule slot is the rest of the row.
+            let identityDiameter = platterHeight
+            let capsuleSlot = max(proxy.size.width - ShellTabBarMetrics.capsuleGap - identityDiameter,
+                                  layout.capsuleWidth * 0.5)
             HStack(spacing: ShellTabBarMetrics.capsuleGap) {
-                tabCapsule(layout, collapsed: collapsed)
+                tabCapsule(layout, collapsed: collapsed, slotWidth: capsuleSlot)
                 if collapsed {
                     Spacer(minLength: 0)
                 }
                 detachedIdentityButton(diameter: identityDiameter)
             }
-            .frame(width: proxy.size.width, height: barHeight, alignment: collapsed ? .leading : .center)
+            .frame(width: proxy.size.width, alignment: collapsed ? .leading : .center)
             .animation(
                 reduceMotion
                     ? .easeOut(duration: 0.15)
@@ -1673,7 +1652,7 @@ struct ExpandableTabBar: View {
                 value: collapsed
             )
         }
-        .frame(height: barHeight)
+        .frame(height: platterHeight)
         .onChange(of: navigation.selectedTab) { _, _ in
             if navigation.isTabBarCollapsed {
                 navigation.isTabBarCollapsed = false
@@ -1685,272 +1664,131 @@ struct ExpandableTabBar: View {
             }
         }
     }
-
-    @ViewBuilder
-    private func hoveredLensIcon(
-        slot: Int,
-        badgeCounts: ModulaTabBarCounts,
-        custom: TabBarCustomization
-    ) -> some View {
-        let tabs = navigation.visibleTabs
-        if tabs.indices.contains(slot) {
-            let tab = tabs[slot]
-            let isAccessories = tab == .accessories
-            let badge: ModulaTabBarBadgeKind = isAccessories
-                ? .none
-                : ModulaTabBarBadgeKind.kind(count: badgeCounts.count(for: tab), style: custom.badgeStyle(for: tab))
-            let iconTint = custom.tint(for: tab).color
-            let iconColor: Color = iconTint ?? Color.primary
-            ZStack(alignment: .topTrailing) {
-                tabIcon(tab, selected: true, custom: custom)
-                    .foregroundStyle(iconColor)
-                    .frame(width: ShellTabBarMetrics.iconBox, height: ShellTabBarMetrics.iconBox)
-                ModulaTabBarBadge(kind: badge, selected: true)
-                    .offset(x: 10, y: -6)
-            }
-            .scaleEffect(reduceMotion ? 1.0 : 1.12)
-        } else {
-            EmptyView()
-        }
-    }
-
-    private func tabCapsule(_ layout: ShellTabBarMetrics.Layout, collapsed: Bool) -> some View {
+    private func tabCapsule(_ layout: ShellTabBarMetrics.Layout, collapsed: Bool, slotWidth: CGFloat) -> some View {
         let badgeCounts = ModulaTabBarCounts.snapshot(app: app)
         let custom = TabBarCustomization.shared
-        let lensWidth = max(layout.cellWidth * 1.56, 92)
-        let lensHeight = barHeight + 18
-        let targetWidth = collapsed ? barHeight : layout.capsuleWidth
 
-        // Apply Liquid Glass directly to the icon row (build7/build9 arrangement) so
-        // the resting bar stays 100% razor sharp in both Light and Dark Mode.
-        // When collapsed, shrink smoothly to a leading circle showing only the
-        // selected tab's filled icon (no grey pill).
-        // When the lifted lens is active, hide only the single hovered slot in the
-        // base row and render its crisp icon directly inside ModulaTabBarGlassLens
-        // so iOS 26 composites the icon razor sharp on top of the clear refracting glass.
-        return ZStack(alignment: .leading) {
+        return Group {
             if collapsed {
                 let tab = collapsedTab
                 let iconTint = custom.tint(for: tab).color
                 tabIcon(tab, selected: true, custom: custom)
                     .foregroundStyle(iconTint ?? Color.primary)
-                    .frame(width: barHeight, height: barHeight)
+                    .frame(width: platterHeight, height: platterHeight)
+                    .modulaGlass(in: Circle())
+                    .contentShape(Circle())
+                    .gesture(
+                        TabBarGestureArbiter(
+                            onBegan: { local, global in
+                                arbiterPhase = .pending(startSlot: -1, startLocal: local, startGlobal: global)
+                            },
+                            onMoved: { local, _, _ in
+                                if case .pending(_, let startLocal, _) = arbiterPhase {
+                                    let dx = local.x - startLocal.x
+                                    let dy = local.y - startLocal.y
+                                    if dy < -14 && abs(dy) > abs(dx) * PostGestureThresholds.verticalDominanceRatio {
+                                        arbiterPhase = .longPressed
+                                        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.25, dampingFraction: 0.82)) {
+                                            navigation.isTabBarCollapsed = false
+                                        }
+                                        barHaptic(.selection)
+                                    }
+                                }
+                            },
+                            onLongPress: { _ in },
+                            onEnded: { _, _, _ in
+                                if case .pending = arbiterPhase {
+                                    withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.25, dampingFraction: 0.82)) {
+                                        navigation.isTabBarCollapsed = false
+                                    }
+                                    barHaptic(.selection)
+                                }
+                                arbiterPhase = .idle
+                            },
+                            onCancelled: {
+                                arbiterPhase = .idle
+                            }
+                        )
+                    )
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Expand navigation bar")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction {
+                        navigation.isTabBarCollapsed = false
+                    }
                     .transition(.opacity)
             } else {
-                HStack(spacing: 0) {
-                    ForEach(Array(navigation.visibleTabs.enumerated()), id: \.element.id) { index, tab in
-                        let isSelectedTab = navigation.selectedTab == tab
-                        capsuleTabSlot(
-                            tab,
-                            slotIndex: index,
-                            cellWidth: layout.cellWidth,
-                            badgeCounts: badgeCounts,
-                            custom: custom,
-                            hideGlyphForLens: false
-                        )
-                        .opacity(collapsed && !isSelectedTab ? 0 : 1)
-                        .blur(radius: (!reduceMotion && collapsed && !isSelectedTab) ? 6 : 0)
+                ModulaSystemTabBarHost(
+                    tabs: navigation.visibleTabs,
+                    selectedTab: navigation.selectedTab,
+                    badgeCounts: badgeCounts,
+                    custom: custom,
+                    onSelectTab: { tab in
+                        if let idx = navigation.visibleTabs.firstIndex(of: tab) {
+                            activateSlot(idx, fromScrub: false)
+                        }
+                    },
+                    onVerticalSwipeUp: {
+                        openDock()
+                        barHaptic(.contextOpen)
+                    },
+                    onVerticalDragChanged: { delta in
+                        guard navigation.spatialEnabled, !reduceMotion else { return }
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            navigation.spatial.liveDockDrag = delta
+                        }
+                    },
+                    onVerticalDragEnded: { delta, velocityY in
+                        settleModulesSwipe(delta: delta, velocityY: velocityY)
+                    },
+                    onVerticalDragCancelled: {
+                        navigation.spatial.liveDockDrag = nil
+                    },
+                    onPlatter: { measured in
+                        if measured != platter, measured.height > 30 {
+                            platter = measured
+                        }
                     }
-                }
-                .padding(.horizontal, ShellTabBarMetrics.capsuleInternalPadding)
-                .frame(width: layout.capsuleWidth, height: barHeight)
-                .compositingGroup()
-                .mask {
-                    ZStack(alignment: .leading) {
-                        Rectangle()
-                        Capsule(style: .continuous)
-                            .frame(width: lensWidth, height: lensHeight)
-                            .scaleEffect(
-                                x: reduceMotion ? 1.0 : (lensActive ? lensStretchX : 0.85),
-                                y: reduceMotion ? 1.0 : (lensActive ? lensSquashY : 0.85),
-                                anchor: .center
-                            )
-                            .position(x: lensCenterX, y: barHeight / 2)
-                            .opacity(lensActive ? 1.0 : 0.0)
-                            .blendMode(.destinationOut)
-                    }
-                    .compositingGroup()
-                }
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
-            }
-        }
-        .frame(width: targetWidth, height: barHeight, alignment: .leading)
-        .background {
-            ZStack {
-                Capsule(style: .continuous)
-                    .fill(.ultraThinMaterial)
-                Capsule(style: .continuous)
-                    .fill(
-                        scheme == .dark
-                            ? Color(white: 0.09).opacity(reduceTransparency ? 0.96 : 0.78)
-                            : Color.white.opacity(reduceTransparency ? 0.97 : 0.78)
-                    )
-            }
-        }
-        .overlay {
-            Capsule(style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: scheme == .dark
-                            ? [Color.white.opacity(contrast == .increased ? 0.34 : 0.20), Color.white.opacity(0.06)]
-                            : [Color.white.opacity(0.95), Color.black.opacity(contrast == .increased ? 0.14 : 0.07)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.75
                 )
-                .allowsHitTesting(false)
-        }
-        .shadow(
-            color: Color.black.opacity(scheme == .dark ? 0.36 : 0.10),
-            radius: 16,
-            x: 0,
-            y: 6
-        )
-        .overlay(alignment: .leading) {
-            if !collapsed {
-                let lensMagnification: CGFloat = reduceMotion ? 1.0 : 1.18
-                let rowOffsetX = (layout.capsuleWidth / 2 - lensCenterX) * lensMagnification
-                ModulaTabBarGlassLens(
-                    width: lensWidth,
-                    height: lensHeight,
-                    stretchX: lensActive ? lensStretchX : (reduceMotion ? 1.0 : 0.85),
-                    squashY: lensActive ? lensSquashY : (reduceMotion ? 1.0 : 0.85)
-                ) {
-                    HStack(spacing: 0) {
-                        ForEach(Array(navigation.visibleTabs.enumerated()), id: \.element.id) { index, tab in
-                            capsuleTabSlot(
-                                tab,
-                                slotIndex: index,
-                                cellWidth: layout.cellWidth,
-                                badgeCounts: badgeCounts,
-                                custom: custom,
-                                hideGlyphForLens: false,
-                                showSelectionPill: false
-                            )
-                        }
+                .frame(width: slotWidth + platter.leadingInset + platter.trailingInset)
+                .fixedSize(horizontal: false, vertical: true)
+                .background {
+                    GeometryReader { g in
+                        Color.clear
+                            .onAppear { systemBarHeight = g.size.height }
+                            .onChange(of: g.size.height) { _, h in if h > 40 { systemBarHeight = h } }
                     }
-                    .padding(.horizontal, ShellTabBarMetrics.capsuleInternalPadding)
-                    .frame(width: layout.capsuleWidth, height: barHeight)
-                    .scaleEffect(lensMagnification, anchor: .center)
-                    .offset(x: rowOffsetX)
                 }
-                .position(x: lensCenterX, y: barHeight / 2)
-                .opacity(lensActive ? 1.0 : 0.0)
-                .allowsHitTesting(false)
+                // Shift the bar so its visible platter, not its invisible
+                // bounds, fills the capsule slot from edge to edge and
+                // starts at the slot's top.
+                .offset(x: -platter.leadingInset, y: -platter.topInset)
+                .frame(width: slotWidth, height: platterHeight, alignment: .topLeading)
+                .transition(.opacity)
             }
         }
-        .contentShape(Capsule())
-        .gesture(
-            TabBarGestureArbiter(
-                onBegan: { local, global in
-                    if collapsed {
-                        arbiterPhase = .pending(startSlot: -1, startLocal: local, startGlobal: global)
-                    } else {
-                        handleArbiterBegan(local: local, global: global, layout: layout)
-                    }
-                },
-                onMoved: { local, global, velocity in
-                    if collapsed {
-                        // Swiping up on the folded button expands the bar only (does not open Modules).
-                        if case .pending(_, let startLocal, _) = arbiterPhase {
-                            let dx = local.x - startLocal.x
-                            let dy = local.y - startLocal.y
-                            if dy < -14 && abs(dy) > abs(dx) * PostGestureThresholds.verticalDominanceRatio {
-                                arbiterPhase = .longPressed
-                                navigation.isTabBarCollapsed = false
-                                barHaptic(.lightImpact)
-                            }
-                        }
-                    } else {
-                        handleArbiterMoved(local: local, global: global, velocity: velocity, layout: layout)
-                    }
-                },
-                onLongPress: { local in
-                    if !collapsed {
-                        handleArbiterLongPress(local: local, layout: layout)
-                    }
-                },
-                onEnded: { local, global, velocity in
-                    if collapsed {
-                        let phase = arbiterPhase
-                        arbiterPhase = .idle
-                        if case .pending = phase {
-                            // Tapping the folded button expands the bar only; feed does not move.
-                            navigation.isTabBarCollapsed = false
-                            barHaptic(.selection)
-                        }
-                    } else {
-                        handleArbiterEnded(local: local, global: global, velocity: velocity, layout: layout)
-                    }
-                },
-                onCancelled: {
-                    handleArbiterCancelled()
-                }
-            )
-        )
-        .accessibilityAction(named: collapsed ? "Expand tab bar" : (navigation.spatialEnabled ? "Modules Dock" : "Installed modules")) {
-            if collapsed {
-                navigation.isTabBarCollapsed = false
-            } else {
-                openDock()
-            }
-        }
-        .modifier(ExpandableBarMorphID(id: "tab-bar-main", active: !reduceMotion, namespace: glassMorph))
     }
 
-    /// Detached circular Liquid Glass identity button at the trailing edge of the bar.
-    /// Keeps Focus presence dot, tap (identity), long press (Focus / panel), swipe up (panel with Spaces),
-    /// and VoiceOver actions.
     private func detachedIdentityButton(diameter: CGFloat) -> some View {
         let selected = navigation.selectedTab == .profile
-        let avatarSize = min(ShellTabBarMetrics.identityImage, diameter - 16)
 
         return ZStack {
+            // The picture (or initials) fills the whole circle edge to edge.
+            identityCircleFill(size: diameter)
             if selected {
                 Circle()
-                    .fill(scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.08))
-                    .padding(4)
-            }
-            ZStack {
-                capsuleAvatar(size: avatarSize)
-                focusDot
-                    .offset(x: avatarSize * 0.36, y: avatarSize * 0.36)
+                    .strokeBorder(Color.primary.opacity(0.35), lineWidth: 2)
             }
         }
         .frame(width: diameter, height: diameter)
-        .background {
-            ZStack {
-                Circle()
-                    .fill(.ultraThinMaterial)
-                Circle()
-                    .fill(
-                        scheme == .dark
-                            ? Color(white: 0.09).opacity(reduceTransparency ? 0.96 : 0.78)
-                            : Color.white.opacity(reduceTransparency ? 0.97 : 0.78)
-                    )
-            }
+        .overlay(alignment: .center) {
+            // Focus dot centred on the circle's rim at 45 degrees
+            // (bottom trailing), so it sits on the edge, whole.
+            focusDot
+                .offset(x: diameter / 2 * 0.70710678, y: diameter / 2 * 0.70710678)
         }
-        .overlay {
-            Circle()
-                .strokeBorder(
-                    LinearGradient(
-                        colors: scheme == .dark
-                            ? [Color.white.opacity(contrast == .increased ? 0.34 : 0.20), Color.white.opacity(0.06)]
-                            : [Color.white.opacity(0.95), Color.black.opacity(contrast == .increased ? 0.14 : 0.07)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.75
-                )
-                .allowsHitTesting(false)
-        }
-        .shadow(
-            color: Color.black.opacity(scheme == .dark ? 0.36 : 0.10),
-            radius: 16,
-            x: 0,
-            y: 6
-        )
         .contentShape(Circle())
         .onTapGesture {
             navigation.isTabBarCollapsed = false
@@ -2018,260 +1856,6 @@ struct ExpandableTabBar: View {
         .accessibilityIdentifier("tabbar.identity")
     }
 
-    // MARK: Unified Gesture Arbiter Handlers
-
-    private func handleArbiterBegan(local: CGPoint, global: CGPoint, layout: ShellTabBarMetrics.Layout) {
-        let slot = slotIndex(atLocalX: local.x, cellWidth: layout.cellWidth)
-        arbiterPhase = .pending(startSlot: slot, startLocal: local, startGlobal: global)
-        tapLensGeneration += 1
-        let targetX = slotCenterX(for: slot, cellWidth: layout.cellWidth)
-        withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.24, dampingFraction: 0.78)) {
-            lensActive = true
-            lensCenterX = targetX
-            lensHoveredSlot = slot
-            lensStretchX = 1.0
-            lensSquashY = 1.0
-        }
-    }
-
-    private func handleArbiterMoved(local: CGPoint, global: CGPoint, velocity: CGPoint, layout: ShellTabBarMetrics.Layout) {
-        switch arbiterPhase {
-        case .idle, .longPressed:
-            return
-        case .pending(let startSlot, let startLocal, let startGlobal):
-            let dx = local.x - startLocal.x
-            let dy = local.y - startLocal.y
-            let dist = hypot(dx, dy)
-            guard dist >= 8 else { return }
-
-            let isIdentityStart = false
-            let verticalUp = dy < 0 && abs(dy) > abs(dx) * PostGestureThresholds.verticalDominanceRatio
-
-            if verticalUp {
-                let canLiftDock = !isIdentityStart
-                    && navigation.spatialEnabled
-                    && !navigation.spatial.isDockOpen
-                    && navigation.spatial.canBegin(
-                        from: .bottomBar,
-                        at: startGlobal,
-                        isAtStackRoot: true,
-                        systemSheetPresented: navigation.presented != nil,
-                        enabled: true
-                    )
-                if isIdentityStart || canLiftDock || (!isIdentityStart && !navigation.spatialEnabled) {
-                    arbiterPhase = .verticalPullUp(isIdentity: isIdentityStart, startGlobalY: startGlobal.y)
-                    withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.22, dampingFraction: 0.85)) {
-                        lensActive = false
-                        lensHoveredSlot = nil
-                        lensStretchX = 1.0
-                        lensSquashY = 1.0
-                    }
-                    let dragDelta = min(0, global.y - startGlobal.y + 8)
-                    if isIdentityStart {
-                        identityPullUpProgress = min(max(-dragDelta / 140, 0), 1)
-                    } else if navigation.spatialEnabled, !reduceMotion {
-                        var tx = Transaction()
-                        tx.disablesAnimations = true
-                        withTransaction(tx) {
-                            navigation.spatial.liveDockDrag = dragDelta
-                        }
-                    }
-                    return
-                }
-            }
-
-            // Lock to horizontal Liquid Glass lens scrub
-            arbiterPhase = .horizontalScrub
-            updateHorizontalLens(localX: local.x, velocityX: velocity.x, layout: layout)
-
-        case .horizontalScrub:
-            updateHorizontalLens(localX: local.x, velocityX: velocity.x, layout: layout)
-
-        case .verticalPullUp(let isIdentity, let startGlobalY):
-            // Continuous, 1:1 finger tracking anchored at the initial touch slop.
-            // Dragging back down reduces progress toward 0 so the gesture is fully reversible.
-            let dragDelta = min(0, global.y - startGlobalY + 8)
-            if isIdentity {
-                identityPullUpProgress = min(max(-dragDelta / 140, 0), 1)
-            } else if navigation.spatialEnabled, !reduceMotion {
-                var tx = Transaction()
-                tx.disablesAnimations = true
-                withTransaction(tx) {
-                    navigation.spatial.liveDockDrag = dragDelta
-                }
-            }
-        }
-    }
-
-    private func updateHorizontalLens(localX: CGFloat, velocityX: CGFloat, layout: ShellTabBarMetrics.Layout) {
-        let minCenter = ShellTabBarMetrics.capsuleInternalPadding + layout.cellWidth * 0.5 - 6
-        let maxCenter = layout.capsuleWidth - ShellTabBarMetrics.capsuleInternalPadding - layout.cellWidth * 0.5 + 6
-        let clampedX: CGFloat
-        if localX < minCenter {
-            clampedX = minCenter - (minCenter - localX) * 0.22
-        } else if localX > maxCenter {
-            clampedX = maxCenter + (localX - maxCenter) * 0.22
-        } else {
-            clampedX = localX
-        }
-
-        let speed = min(abs(velocityX), 1200)
-        let stretch = 1.0 + (speed / 1200) * 0.22
-        let squash = 1.0 - (speed / 1200) * 0.05
-        let slot = slotIndex(atLocalX: localX, cellWidth: layout.cellWidth)
-
-        if slot != lensHoveredSlot {
-            lensHoveredSlot = slot
-            barHaptic(.selection)
-        }
-        withAnimation(reduceMotion ? nil : .interactiveSpring(response: 0.18, dampingFraction: 0.82)) {
-            lensActive = true
-            lensCenterX = clampedX
-            lensStretchX = stretch
-            lensSquashY = squash
-        }
-    }
-
-    private func handleArbiterLongPress(local: CGPoint, layout: ShellTabBarMetrics.Layout) {
-        guard case .pending(let startSlot, _, _) = arbiterPhase else { return }
-        let tabs = navigation.visibleTabs
-        if startSlot == tabs.count {
-            switch app.appearance.accessoryBar.identityLongPress {
-            case .focus:
-                arbiterPhase = .longPressed
-                store.openFocus()
-                barHaptic(.lightImpact)
-                dismissLens()
-            case .panel:
-                arbiterPhase = .longPressed
-                store.openPanel()
-                barHaptic(.lightImpact)
-                dismissLens()
-            case .off:
-                break
-            }
-        } else if tabs.indices.contains(startSlot), tabs[startSlot] == .home, showsAccessory {
-            arbiterPhase = .longPressed
-            toggleAccessories()
-            dismissLens()
-        }
-        // Slots without a dedicated long-press action stay in .pending so a hold
-        // followed by a drag seamlessly scrubs the glass lens across tabs.
-    }
-
-    private func handleArbiterEnded(local: CGPoint, global: CGPoint, velocity: CGPoint, layout: ShellTabBarMetrics.Layout) {
-        let phase = arbiterPhase
-        arbiterPhase = .idle
-
-        switch phase {
-        case .idle, .longPressed:
-            dismissLens()
-
-        case .pending(let startSlot, _, _):
-            activateSlot(startSlot, fromScrub: false)
-            // Keep the Liquid Glass lens briefly visible as it springs to the tapped slot,
-            // then settle cleanly back into the resting grey capsule (X tap feel).
-            let gen = tapLensGeneration + 1
-            tapLensGeneration = gen
-            let targetX = slotCenterX(for: startSlot, cellWidth: layout.cellWidth)
-            withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.30, dampingFraction: 0.72)) {
-                lensCenterX = targetX
-                lensStretchX = 1.0
-                lensSquashY = 1.0
-            }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(reduceMotion ? 80 : 190))
-                if tapLensGeneration == gen, case .idle = arbiterPhase {
-                    dismissLens()
-                }
-            }
-
-        case .horizontalScrub:
-            // Position + clamped predicted velocity for responsive flicks.
-            // Commit the lens settle animation immediately on release so lazy-tab
-            // loading on the main thread can never stall or freeze the glass lens.
-            let velocityBoost = max(-layout.cellWidth * 0.42, min(layout.cellWidth * 0.42, velocity.x * 0.06))
-            let targetSlot = slotIndex(atLocalX: local.x + velocityBoost, cellWidth: layout.cellWidth)
-            let snapX = slotCenterX(for: targetSlot, cellWidth: layout.cellWidth)
-            let tabs = navigation.visibleTabs
-            if tabs.indices.contains(targetSlot), tabs[targetSlot] != .accessories {
-                var t = Transaction(animation: nil)
-                t.disablesAnimations = true
-                withTransaction(t) {
-                    settlingTab = tabs[targetSlot]
-                }
-            }
-            withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.22, dampingFraction: 0.80)) {
-                lensCenterX = snapX
-                lensStretchX = 1.0
-                lensSquashY = 1.0
-                lensActive = false
-                lensHoveredSlot = nil
-            }
-            Task { @MainActor in
-                await Task.yield()
-                activateSlot(targetSlot, fromScrub: true)
-                settlingTab = nil
-            }
-
-        case .verticalPullUp(let isIdentity, let startGlobalY):
-            let dragDelta = min(0, global.y - startGlobalY + 8)
-            if isIdentity {
-                let progress = min(max(-dragDelta / 140, 0), 1)
-                identityPullUpProgress = 0
-                if (progress > 0.35 && velocity.y <= 150) || velocity.y < -260 {
-                    store.openPanel()
-                    barHaptic(.lightImpact)
-                }
-            } else if navigation.spatialEnabled {
-                if reduceMotion {
-                    if dragDelta < -24 || velocity.y < -250 {
-                        openDock()
-                        barHaptic(.contextOpen)
-                    }
-                } else {
-                    let container = FullBodyPanelMath.interactionDistance(
-                        containerHeight: UIScreen.main.bounds.height)
-                    let opens = FullBodyPanelMath.settlesOpen(
-                        progress: SpatialNavigationCoordinator.dockDragProgress(
-                            translation: dragDelta, container: container),
-                        velocity: velocity.y,
-                        edge: .bottom,
-                        startingOpen: false
-                    )
-                    navigation.spatial.dockReleaseVelocity = velocity.y
-                    if opens {
-                        navigation.spatial.setDock(.open)
-                        barHaptic(.contextOpen)
-                    }
-                    navigation.spatial.liveDockDrag = nil
-                }
-            } else if dragDelta < -PostGestureThresholds.commentSheetThreshold {
-                openDock()
-                barHaptic(.contextOpen)
-            }
-            dismissLens()
-        }
-    }
-
-    private func handleArbiterCancelled() {
-        arbiterPhase = .idle
-        identityPullUpProgress = 0
-        if navigation.spatial.liveDockDrag != nil {
-            navigation.spatial.liveDockDrag = nil
-        }
-        dismissLens()
-    }
-
-    private func dismissLens() {
-        withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.30, dampingFraction: 0.80)) {
-            lensActive = false
-            lensHoveredSlot = nil
-            lensStretchX = 1.0
-            lensSquashY = 1.0
-        }
-    }
-
     private func activateSlot(_ slotIndex: Int, fromScrub: Bool) {
         let tabs = navigation.visibleTabs
         let custom = TabBarCustomization.shared
@@ -2297,130 +1881,6 @@ struct ExpandableTabBar: View {
         }
     }
 
-    @ViewBuilder
-    private func capsuleTabSlot(_ tab: AppTab, slotIndex: Int, cellWidth: CGFloat,
-                                badgeCounts: ModulaTabBarCounts, custom: TabBarCustomization,
-                                hideGlyphForLens: Bool = false,
-                                showSelectionPill: Bool = true) -> some View {
-        let isAccessories = tab == .accessories
-        let selected = !isAccessories && navigation.selectedTab == tab
-        let hovered = lensHoveredSlot == slotIndex
-        let effectiveSelected = settlingTab != nil ? (tab == settlingTab) : selected
-        let showFilled = lensActive ? hovered : effectiveSelected
-        let badge: ModulaTabBarBadgeKind = isAccessories
-            ? .none
-            : ModulaTabBarBadgeKind.kind(count: badgeCounts.count(for: tab), style: custom.badgeStyle(for: tab))
-        let labelSize = ShellTabBarMetrics.labelSize(for: dynamicTypeSize)
-        let boldText = legibilityWeight == .bold
-        let iconTint = custom.tint(for: tab).color
-        let iconColor: Color = iconTint
-            ?? (showFilled ? Color.primary : Color.primary.opacity(scheme == .dark ? 0.70 : 0.68))
-
-        VStack(spacing: 2) {
-            ZStack(alignment: .topTrailing) {
-                tabIcon(tab, selected: showFilled, custom: custom)
-                    .foregroundStyle(iconColor)
-                    .frame(width: ShellTabBarMetrics.iconBox, height: ShellTabBarMetrics.iconBox)
-                ModulaTabBarBadge(kind: badge, selected: selected)
-                    .offset(x: 10, y: -6)
-            }
-            if custom.showLabels {
-                Text(tab.title)
-                    .font(.system(size: labelSize,
-                                  weight: showFilled ? (boldText ? .bold : .semibold)
-                                                     : (boldText ? .semibold : .medium)))
-                    .foregroundStyle(showFilled ? Color.primary : unselectedColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-        }
-        .opacity(hideGlyphForLens ? 0 : 1)
-        .animation(nil, value: hideGlyphForLens)
-        .scaleEffect(1.0)
-        .frame(width: cellWidth, height: barHeight)
-        .background {
-            ModulaShellTabSelectionBackground(
-                isSelected: showSelectionPill && effectiveSelected && !lensActive,
-                namespace: selectionThumb,
-                horizontalStretch: settlingTab != nil ? 1.0 : selectionStretch
-            )
-            .animation(settlingTab != nil ? nil : .default, value: effectiveSelected)
-            .padding(.horizontal, 2)
-            .padding(.vertical, 4)
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(tab.title)
-        .accessibilityValue(isAccessories ? "" : badgeAccessibilityValue(badge))
-        .accessibilityHint(isAccessories ? "Opens the Modules Dock" : "")
-        .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
-        .accessibilityAction {
-            activateSlot(slotIndex, fromScrub: false)
-        }
-        .accessibilityAction(named: tab == .home && showsAccessory
-                             ? (store.state == .tray ? "Hide accessory tray" : "Show accessory tray")
-                             : "") {
-            if tab == .home && showsAccessory {
-                toggleAccessories()
-            }
-        }
-        .accessibilityIdentifier("tab.\(tab.rawValue)")
-    }
-
-    private func identityInlineSlot(slotIndex: Int, cellWidth: CGFloat, includeAccessibility: Bool = true) -> some View {
-        let selected = navigation.selectedTab == .profile
-        let hovered = lensHoveredSlot == slotIndex
-        let avatarSize: CGFloat = 30
-
-        return ZStack {
-            capsuleAvatar(size: avatarSize)
-            focusDot
-                .offset(x: avatarSize * 0.36, y: avatarSize * 0.36)
-        }
-        .scaleEffect(hovered && !reduceMotion ? 1.10 : 1.0)
-        .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.76), value: hovered)
-        .frame(width: cellWidth, height: barHeight)
-        .background {
-            ModulaShellTabSelectionBackground(
-                isSelected: selected && !lensActive,
-                namespace: selectionThumb,
-                horizontalStretch: selectionStretch
-            )
-            .padding(.horizontal, 2)
-            .padding(.vertical, 4)
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(capsuleAccessibilityLabel)
-        .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
-        .accessibilityAction {
-            store.collapse()
-            navigation.select(.profile)
-        }
-        .accessibilityAction(named: "Open identity panel") {
-            store.openPanel()
-        }
-        .accessibilityAction(named: "Open Focus") {
-            store.openFocus()
-        }
-        .accessibilityAction(named: showsSpacesGlyph ? "Switch space" : "") {
-            if showsSpacesGlyph {
-                store.toggleSpaces()
-            }
-        }
-        .accessibilityIdentifier("tabbar.identityCapsule")
-    }
-
-    /// §1.1a, v2: the glyph opens the Spaces panel — switch only, over
-    /// the one `ProfileAssemblyStore`, whose apply-on-switch is what
-    /// re-scopes Board layout, tab set and modules. No second spaces UI:
-    /// the rows are the management surface's own row label, the switching
-    /// act is the store's `activate`, and create / rename / visibility /
-    /// export / delete / fork stay in `ProfileProfilesView`, one footer
-    /// row away. Glyph-only, like the reference's workspace mark; the name
-    /// stays in the accessibility label and the panel. Shown only when it
-    /// can actually switch — a single-space account sees no glyph, no
-    /// panel, no disabled promise.
     private var spacesSegment: some View {
         let active = app.profileAssemblies.activeSummary
         return Button {
@@ -2603,308 +2063,6 @@ struct ExpandableTabBar: View {
             }
         }
     }
-
-    private func tabStrip(cellWidth: CGFloat) -> some View {
-        // Badge counts computed once per body pass, not per tab
-        // (speed audit #11, same rule as RootView's system path).
-        let badgeCounts = ModulaTabBarCounts.snapshot(app: app)
-        return HStack(spacing: 0) {
-            ForEach(navigation.visibleTabs) { tab in
-                tabButton(tab, cellWidth: cellWidth, badgeCounts: badgeCounts)
-                    .transition(reduceMotion
-                        ? .opacity
-                        : .asymmetric(
-                            insertion: .scale(scale: 0.74).combined(with: .opacity),
-                            removal: .scale(scale: 0.74).combined(with: .opacity)
-                        ))
-            }
-        }
-        .overlay(alignment: .top) { scrubBubble(cellWidth: cellWidth) }
-        .simultaneousGesture(tabScrubGesture(cellWidth: cellWidth))
-    }
-
-    /// The scrubbed tab's name, above the finger that is covering the
-    /// tab itself. Never clear glass -- a word over the live feed --
-    /// and opaque under Reduce Transparency through the shared kit.
-    /// Hidden from accessibility: the tabs themselves are the
-    /// VoiceOver route, unchanged.
-    @ViewBuilder
-    private func scrubBubble(cellWidth: CGFloat) -> some View {
-        if let scrubbedTab, let logical = navigation.visibleTabs.firstIndex(of: scrubbedTab) {
-            Text(scrubbedTab.title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
-                .offset(x: TabBarScrub.bubbleOffsetX(
-                            visualIndex: TabBarScrub.visualIndex(
-                                logical: logical, count: navigation.visibleTabs.count,
-                                rightToLeft: layoutDirection == .rightToLeft),
-                            cellWidth: cellWidth, count: navigation.visibleTabs.count),
-                        y: -38)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
-
-    /// Long-press, then drag (find 411): an accelerator over the plain
-    /// tab buttons, never a replacement -- tap and VoiceOver reach
-    /// every tab exactly as before, and a quick touch never meets this
-    /// gesture at all because the long-press has not recognised.
-    /// Simultaneous, so the buttons and the capsule's Modules lift
-    /// keep their own arbitration; TabBarScrub decides once, at
-    /// recognition, whether this touch is a scrub at all, and a clear
-    /// upward drag hands the touch to the lift whole.
-    private func tabScrubGesture(cellWidth: CGFloat) -> some Gesture {
-        LongPressGesture(minimumDuration: TabBarScrub.longPressDuration,
-                         maximumDistance: 10)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
-            .onChanged { value in
-                guard case .second(true, let drag?) = value else { return }
-                let tabs = navigation.visibleTabs
-                if !scrubTouchDecided {
-                    scrubTouchDecided = true
-                    guard let start = TabBarScrub.index(
-                              atX: drag.startLocation.x, cellWidth: cellWidth,
-                              count: tabs.count,
-                              rightToLeft: layoutDirection == .rightToLeft),
-                          TabBarScrub.canBeginScrub(start: tabs[start],
-                                                          showsAccessory: showsAccessory,
-                                                          state: store.state)
-                    else {
-                        scrubTouchCancelled = true
-                        return
-                    }
-                    scrubReleaseSuppressed = true
-                    scrubSuppressionGeneration += 1
-                }
-                guard !scrubTouchCancelled else { return }
-                if TabBarScrub.yieldsToModulesLift(translation: drag.translation) {
-                    scrubTouchCancelled = true
-                    scrubbedTab = nil
-                    return
-                }
-                guard TabBarScrub.isInScrubBand(y: drag.location.y, height: barHeight),
-                      let index = TabBarScrub.index(
-                          atX: drag.location.x, cellWidth: cellWidth, count: tabs.count,
-                          rightToLeft: layoutDirection == .rightToLeft)
-                else {
-                    scrubbedTab = nil
-                    return
-                }
-                if scrubbedTab != tabs[index] {
-                    scrubbedTab = tabs[index]
-                    // The Focus scrub's crossing haptic, same meaning.
-                    barHaptic(.selection)
-                }
-            }
-            .onEnded { value in
-                // A fast flick can end without a final onChanged: judge
-                // the release translation by the same lift rule.
-                var cancelled = scrubTouchCancelled
-                if case .second(true, let drag?) = value,
-                   TabBarScrub.yieldsToModulesLift(translation: drag.translation) {
-                    cancelled = true
-                }
-                let target = cancelled ? nil : scrubbedTab
-                scrubbedTab = nil
-                scrubTouchDecided = false
-                scrubTouchCancelled = false
-                if let target,
-                   TabBarScrub.activates(scrubbed: target,
-                                               selected: navigation.selectedTab) {
-                    if target == .accessories {
-                        store.collapse()
-                        barHaptic(.selection)
-                        openDock()
-                    } else {
-                        select(target, custom: TabBarCustomization.shared, fromScrub: true)
-                    }
-                }
-                if scrubReleaseSuppressed {
-                    // The starting button's touch-up, if it fires at
-                    // all, lands with this release. A latch still set
-                    // a beat later belongs to a button the finger had
-                    // already left, and must not eat the next real tap.
-                    let generation = scrubSuppressionGeneration
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(180))
-                        if scrubSuppressionGeneration == generation {
-                            scrubReleaseSuppressed = false
-                        }
-                    }
-                }
-            }
-    }
-
-    @ViewBuilder
-    private func tabButton(_ tab: AppTab, cellWidth: CGFloat, badgeCounts: ModulaTabBarCounts) -> some View {
-        let custom = TabBarCustomization.shared
-        if tab == .accessories {
-            // §1.2a: Accessories never becomes the selected tab and never
-            // navigates — its tap opens the Modules Dock, the tappable
-            // equivalent of the capsule's swipe-up. It is labelled like
-            // every other cell; it simply never receives the pill, and
-            // VoiceOver hears a button that opens the Dock, not a tab.
-            Button {
-                // A scrub that began here owns this release (find 411).
-                if scrubReleaseSuppressed {
-                    scrubReleaseSuppressed = false
-                    return
-                }
-                store.collapse()
-                barHaptic(.selection)
-                openDock()
-            } label: {
-                tabCell(tab, selected: false, badge: .none, custom: custom, cellWidth: cellWidth)
-            }
-            .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
-            .accessibilityLabel(tab.title)
-            .accessibilityHint("Opens the Modules Dock")
-            .accessibilityIdentifier("tab.\(tab.rawValue)")
-        } else {
-            let selected = navigation.selectedTab == tab
-            let badge = ModulaTabBarBadgeKind.kind(count: badgeCounts.count(for: tab), style: custom.badgeStyle(for: tab))
-            Button {
-                select(tab, custom: custom)
-            } label: {
-                tabCell(tab, selected: selected, badge: badge, custom: custom, cellWidth: cellWidth)
-            }
-            .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
-            .modifier(HomeAccessoriesDoor(
-                enabled: tab == .home && showsAccessory,
-                isOpen: app.appearance.accessoryBar.presentation == .onDemand
-                    ? store.state == .tray : store.state == .accessories,
-                isTray: app.appearance.accessoryBar.presentation == .onDemand,
-                longPress: {
-                    homeReleaseSuppressed = true
-                    toggleAccessories()
-                },
-                toggle: { toggleAccessories() }
-            ))
-            .accessibilityLabel(tab.title)
-            .accessibilityValue(badgeAccessibilityValue(badge))
-            .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
-            .accessibilityIdentifier("tab.\(tab.rawValue)")
-        }
-    }
-
-    private func toggleAccessories() {
-        // The learned Home long-press, landing in the standing the
-        // user chose: the tray on demand, the region in Always show.
-        if app.appearance.accessoryBar.presentation == .onDemand {
-            store.toggleTray()
-        } else {
-            store.toggleAccessories()
-        }
-        barHaptic(.selection)
-    }
-
-    private func badgeAccessibilityValue(_ badge: ModulaTabBarBadgeKind) -> String {
-        switch badge {
-        case .none: ""
-        case .count(let count): "\(count) new"
-        case .dot: "New"
-        }
-    }
-
-    /// One cell, the same for every tab: icon over a small label, equal
-    /// width, one shared baseline. Selection moves only the inner pill
-    /// and the colours — no cell resizes, no label appears or disappears,
-    /// no icon jumps. The old horizontal selected label consumed another
-    /// tab's width and made the bar's geometry depend on selection and
-    /// localisation; that is the crammed feeling, removed.
-    ///
-    /// The selected label is primary, not accent: a user accent on glass
-    /// is not guaranteed contrast at 10 pt (the brand teal is not, in
-    /// light mode). The accent carries the icon; pill + weight + colour
-    /// together carry the state.
-    private func tabCell(_ tab: AppTab, selected: Bool, badge: ModulaTabBarBadgeKind,
-                         custom: TabBarCustomization, cellWidth: CGFloat) -> some View {
-        let labelSize = ShellTabBarMetrics.labelSize(for: dynamicTypeSize)
-        // Accessibility sizes on a narrow phone: five 13 pt labels cannot
-        // fit, so the selected tab keeps its word and the rest are icons
-        // — only there, with the label line still reserved so every icon
-        // stays on one baseline, and VoiceOver names complete.
-        let showsLabel = !dynamicTypeSize.isAccessibilitySize || selected || cellWidth >= 64
-        let boldText = legibilityWeight == .bold
-        // Find 411: where this cell stands to the scrubbing finger.
-        let scrubbed = scrubbedTab == tab
-        let scrubDistance: Int? = {
-            guard let scrubbedTab,
-                  let finger = navigation.visibleTabs.firstIndex(of: scrubbedTab),
-                  let mine = navigation.visibleTabs.firstIndex(of: tab) else { return nil }
-            return finger - mine
-        }()
-        // The user's labels choice, honoured live at last: off centres the
-        // icon in the same cell at the same height — targets never shrink
-        // because a label left, and VoiceOver names stay complete.
-        return VStack(spacing: 2) {
-            ZStack(alignment: .topTrailing) {
-                tabIcon(tab, selected: selected, custom: custom)
-                    // A per-tab colour the user chose wins over the neutral
-                    // treatment; the label stays primary/unselected, so the
-                    // word's contrast is never the tint's to spend.
-                    .foregroundStyle(custom.tint(for: tab).color
-                        ?? (selected ? app.appearance.liveAccent
-                                     : scrubbed ? Color.primary : unselectedColor))
-                    .frame(width: ShellTabBarMetrics.iconBox, height: ShellTabBarMetrics.iconBox)
-                // Anchored to the icon; a badge never moves the icon or label.
-                ModulaTabBarBadge(kind: badge, selected: selected)
-                    .offset(x: 10, y: -6)
-            }
-            if custom.showLabels {
-            Group {
-                if showsLabel {
-                    Text(tab.title)
-                        .font(.system(size: labelSize,
-                                      weight: selected ? (boldText ? .bold : .semibold)
-                                                       : (boldText ? .semibold : .medium)))
-                        .foregroundStyle(selected || scrubbed ? Color.primary : unselectedColor)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                } else {
-                    Color.clear
-                }
-            }
-            .frame(height: labelSize + 2)
-            }
-        }
-        // Labels have no descenders in most tab names: one point above
-        // mathematical centre is optical centre.
-        .offset(y: -1)
-        // Magnification is drawn, never laid out: the cell, its target
-        // and its neighbours keep their exact frames (find 411).
-        .scaleEffect(TabBarScrub.magnification(distance: scrubDistance,
-                                                     reduceMotion: reduceMotion))
-        .frame(width: cellWidth, height: barHeight)
-        .background {
-            ZStack {
-                // The shared thumb from the segmented-control home, inset to
-                // a pill inside the cell (52 pt tall at default type).
-                ModulaShellTabSelectionBackground(
-                    isSelected: selected,
-                    namespace: selectionThumb,
-                    horizontalStretch: selectionStretch
-                )
-                if scrubbed {
-                    // The finger's pill: a rim as well as a wash, so it
-                    // reads over bright media and beside the selected
-                    // pill, and never by colour alone.
-                    Capsule(style: .continuous)
-                        .fill(Color.primary.opacity(contrast == .increased ? 0.14 : 0.08))
-                        .overlay(Capsule(style: .continuous)
-                            .stroke(Color.primary.opacity(0.4), lineWidth: 1))
-                }
-            }
-            .padding(.horizontal, 2)
-            .padding(.vertical, 4)
-        }
-        .contentShape(Rectangle())
-    }
-
     @ViewBuilder
     private func tabIcon(_ tab: AppTab, selected: Bool, custom: TabBarCustomization) -> some View {
         if tab == .profile {
@@ -2916,28 +2074,6 @@ struct ExpandableTabBar: View {
         }
     }
 
-    private func triggerSelectionStretch(from oldTab: AppTab, to newTab: AppTab) {
-        guard !reduceMotion, oldTab != newTab else { return }
-        let tabs = navigation.visibleTabs
-        let distance: Int
-        if let fromIdx = tabs.firstIndex(of: oldTab), let toIdx = tabs.firstIndex(of: newTab) {
-            distance = abs(toIdx - fromIdx)
-        } else {
-            distance = 1
-        }
-        let peakStretch: CGFloat = min(1.12 + CGFloat(max(distance - 1, 0)) * 0.04, 1.22)
-        selectionStretchTask?.cancel()
-        withAnimation(.spring(response: 0.15, dampingFraction: 0.65)) {
-            selectionStretch = peakStretch
-        }
-        selectionStretchTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(105))
-            guard !Task.isCancelled else { return }
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.68)) {
-                selectionStretch = 1.0
-            }
-        }
-    }
 
     /// Tab selection with the reselect semantics PR #477 fixed, shared with
     /// the system path: re-tapping the selected tab pops to root / scrolls
@@ -2957,10 +2093,6 @@ struct ExpandableTabBar: View {
         // The release after a scrub is the scrub closing its own
         // gesture, not a tap on the tab it began on (find 411). The
         // scrub's own landing comes through with fromScrub set.
-        if !fromScrub, scrubReleaseSuppressed {
-            scrubReleaseSuppressed = false
-            return
-        }
         store.collapse()
         if navigation.selectedTab == tab {
             if !navigation.path(for: tab).isEmpty {
@@ -2981,6 +2113,32 @@ struct ExpandableTabBar: View {
     /// The Modules Dock, opened the same way `AccessoryModulesLift` opens
     /// it: the spatial full-body panel when spatial navigation is on, the
     /// installed-modules sheet otherwise.
+    private func settleModulesSwipe(delta: CGFloat, velocityY: CGFloat) {
+        if !navigation.spatialEnabled || reduceMotion {
+            if delta < -24 || velocityY < -250 {
+                openDock()
+                barHaptic(.contextOpen)
+            }
+            navigation.spatial.liveDockDrag = nil
+            return
+        }
+        let container = FullBodyPanelMath.interactionDistance(
+            containerHeight: UIScreen.main.bounds.height)
+        let opens = FullBodyPanelMath.settlesOpen(
+            progress: SpatialNavigationCoordinator.dockDragProgress(
+                translation: delta, container: container),
+            velocity: velocityY,
+            edge: .bottom,
+            startingOpen: false
+        )
+        navigation.spatial.dockReleaseVelocity = velocityY
+        if opens {
+            navigation.spatial.setDock(.open)
+            barHaptic(.contextOpen)
+        }
+        navigation.spatial.liveDockDrag = nil
+    }
+
     private func openDock() {
         if navigation.spatialEnabled {
             withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring) {
@@ -2989,94 +2147,6 @@ struct ExpandableTabBar: View {
         } else {
             PresentationCoordinator.present(.installedModules, in: navigation)
         }
-    }
-
-    // MARK: Identity circle (DESIGN §2.1)
-
-    /// A person, not a sixth tab: its own circular glass button, the
-    /// identity image centred with visible air around it, the Focus dot
-    /// on the image, and no chevron — a chevron adds no information a
-    /// person-shaped button does not already carry, and at the screen
-    /// edge it read as a third control. Tap opens the identity surface
-    /// (Dec 9, not relitigated); the swipe up that BEGINS here opens the
-    /// panel; the long-press goes straight to Focus by default (v2 —
-    /// Focus stops being two gestures deep), or to the panel, or off, as
-    /// the user chose in Custom navigation. All three live on this circle
-    /// alone, disjoint from the capsule's summon drag (§3 origin rule),
-    /// and sideways cycling stays refused: switching who you are acting
-    /// as is always a panel and a tap.
-    private func identityButton(diameter: CGFloat) -> some View {
-        ZStack {
-            capsuleAvatar(size: ShellTabBarMetrics.identityImage)
-            focusDot
-                // Centre on the image's lower-right 45° point, inside the
-                // button — never clipped by the screen edge.
-                .offset(x: ShellTabBarMetrics.identityImage * 0.354,
-                        y: ShellTabBarMetrics.identityImage * 0.354)
-        }
-        .frame(width: diameter, height: diameter)
-        .contentShape(Circle())
-        .onTapGesture {
-            store.collapse()
-            navigation.select(.profile)
-        }
-        .onLongPressGesture(minimumDuration: 0.45, maximumDistance: 10) {
-            switch app.appearance.accessoryBar.identityLongPress {
-            case .focus: store.openFocus()
-            case .panel: store.openPanel()
-            case .off: break
-            }
-        }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 14)
-                .onEnded { value in
-                    let dy = value.translation.height
-                    let dx = value.translation.width
-                    guard dy < -20, abs(dy) > abs(dx) else { return }
-                    store.openPanel()
-                }
-        )
-        .modulaGlass(in: Circle(), interactive: true, neverClear: true)
-        .overlay {
-            let isIdentitySelected = navigation.selectedTab == .profile
-            Circle()
-                .strokeBorder(
-                    isIdentitySelected
-                        ? AnyShapeStyle(app.appearance.liveAccent.opacity(0.85))
-                        : AnyShapeStyle(LinearGradient(
-                            colors: scheme == .dark
-                                ? [Color.white.opacity(contrast == .increased ? 0.34 : 0.22), Color.white.opacity(0.06)]
-                                : [Color.white.opacity(0.90), Color.black.opacity(contrast == .increased ? 0.16 : 0.08)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )),
-                    lineWidth: isIdentitySelected ? 1.75 : 0.75
-                )
-                .allowsHitTesting(false)
-        }
-        .shadow(
-            color: Color.black.opacity(scheme == .dark ? 0.32 : 0.10),
-            radius: 16,
-            x: 0,
-            y: 6
-        )
-        .modifier(ExpandableBarMorphID(id: "tab-bar-identity", active: !reduceMotion, namespace: glassMorph))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(capsuleAccessibilityLabel)
-        .accessibilityAction {
-            // Default action = the plain-tap behaviour.
-            store.collapse()
-            navigation.select(.profile)
-        }
-        .accessibilityAction(named: "Open identity panel") {
-            store.openPanel()
-        }
-        // Both named actions whatever the long-press choice is: turning a
-        // gesture off never strands Focus or the panel.
-        .accessibilityAction(named: "Open Focus") {
-            store.openFocus()
-        }
-        .accessibilityIdentifier("tabbar.identityCapsule")
     }
 
     private var capsuleAccessibilityLabel: String {
@@ -3089,6 +2159,50 @@ struct ExpandableTabBar: View {
     }
 
     /// The shared identity image (IdentityImageView), one resolution.
+    /// The detached identity circle's picture, edge to edge. The shared
+    /// tab-bar avatar image is drawn for the old system tab item with an
+    /// 8 % transparent inset and a white ring, which left a small picture
+    /// inside the circle; here the same photo (or initials) is drawn
+    /// straight into the circle instead.
+    @ViewBuilder
+    private func identityCircleFill(size: CGFloat) -> some View {
+        if let acting = store.actingIdentityName {
+            ModulaAvatar(initials: String(acting.prefix(1)).uppercased(),
+                         url: store.actingIdentityAvatarURL, size: size, name: acting)
+                .clipShape(Circle())
+        } else if let url = app.profile.ownProfile?.avatarURL {
+            ModulaRemoteImage(
+                url: url,
+                cacheKey: "avatar:\(url.path)",
+                maximumPixelSize: max(160, size * UIScreen.main.scale)
+            ) { phase in
+                switch phase {
+                case .success(let image):
+                    Image(uiImage: image).resizable().scaledToFill()
+                case .loading, .failure:
+                    identityInitialsFill(size: size)
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+        } else {
+            identityInitialsFill(size: size)
+        }
+    }
+
+    private func identityInitialsFill(size: CGFloat) -> some View {
+        ZStack {
+            Circle().fill(Color(hex: "#369CAA"))
+            Text(ProfileTabAvatarRenderer.initials(profile: app.profile.ownProfile, account: app.auth.account))
+                .font(.system(size: max(9, size * 0.36), weight: .semibold))
+                .foregroundStyle(.white)
+                .minimumScaleFactor(0.5)
+                .lineLimit(1)
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+
     private func capsuleAvatar(size: CGFloat) -> some View {
         IdentityImageView(actingName: store.actingIdentityName,
                           actingAvatarURL: store.actingIdentityAvatarURL,
@@ -3825,5 +2939,220 @@ private final class UITabBarArbiterGestureRecognizer: UIGestureRecognizer {
         trackedTouch = nil
         movedPastSlop = false
         smoothedVelocity = .zero
+    }
+}
+
+
+// MARK: - Native iOS 26 UITabBar Host
+
+/// Hosts a real UITabBar with default iOS 26 Liquid Glass appearance so the
+/// floating capsule, press-and-drag interactive lens, GPU refraction/chromatic
+/// dispersion, and shrink-settle into the resting pill all come directly from UIKit.
+/// The visible glass of a standalone iOS 26 UITabBar is its floating
+/// platter, not the bar's bounds: the platter is inset from both sides
+/// and is shorter than the bounds, sitting at their top (measured
+/// 21 pt side insets, 51 pt platter inside 72 pt bounds). The shell
+/// lays the identity circle and the folded button out against this
+/// platter, so bar, circle and folded button share its height and
+/// centre line, and the platter's own edges meet the screen margins.
+struct ModulaTabBarPlatter: Equatable {
+    var leadingInset: CGFloat = 0
+    var trailingInset: CGFloat = 0
+    var topInset: CGFloat = 0
+    var height: CGFloat = 0
+}
+
+final class ModulaPlatterReportingTabBar: UITabBar {
+    var onPlatter: ((ModulaTabBarPlatter) -> Void)?
+    private(set) var platterRect: CGRect?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        reportPlatter()
+    }
+
+    /// The platter is the bar's wide, capsule-shaped direct subview that
+    /// is shorter than the bar. Found by geometry, not by private name.
+    private func reportPlatter() {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let candidate = subviews
+            .filter { !$0.isHidden && $0.frame.width >= bounds.width * 0.5 && $0.frame.height >= 30 }
+            .max { $0.frame.width < $1.frame.width }
+        let rect: CGRect
+        if let candidate, candidate.frame.height < bounds.height - 0.5 || candidate.frame.width < bounds.width - 0.5 {
+            rect = candidate.frame
+        } else {
+            rect = bounds
+        }
+        platterRect = rect
+        let platter = ModulaTabBarPlatter(
+            leadingInset: max(0, rect.minX - bounds.minX),
+            trailingInset: max(0, bounds.maxX - rect.maxX),
+            topInset: max(0, rect.minY - bounds.minY),
+            height: rect.height
+        )
+        DispatchQueue.main.async { [weak self] in self?.onPlatter?(platter) }
+    }
+
+    /// Touches only land on the visible platter, so the bar's invisible
+    /// bounds (which extend into the gap and under the identity circle
+    /// once the bar is widened) never steal taps.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard let rect = platterRect else { return super.point(inside: point, with: event) }
+        return rect.insetBy(dx: -4, dy: -4).contains(point)
+    }
+}
+
+private struct ModulaSystemTabBarHost: UIViewRepresentable {
+    let tabs: [AppTab]
+    let selectedTab: AppTab
+    let badgeCounts: ModulaTabBarCounts
+    let custom: TabBarCustomization
+    let onSelectTab: (AppTab) -> Void
+    let onVerticalSwipeUp: () -> Void
+    /// Finger-following Modules Dock: translation (negative = up) while the finger moves.
+    var onVerticalDragChanged: (CGFloat) -> Void = { _ in }
+    /// Release: translation and vertical velocity, so the dock can settle open or closed.
+    var onVerticalDragEnded: (CGFloat, CGFloat) -> Void = { _, _ in }
+    var onVerticalDragCancelled: () -> Void = {}
+    var onPlatter: (ModulaTabBarPlatter) -> Void = { _ in }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> UITabBar {
+        let tabBar = ModulaPlatterReportingTabBar(frame: .zero)
+        tabBar.onPlatter = { [weak coordinator = context.coordinator] platter in
+            coordinator?.parent.onPlatter(platter)
+        }
+        tabBar.delegate = context.coordinator
+        tabBar.isTranslucent = true
+        tabBar.tintColor = .label
+        tabBar.unselectedItemTintColor = UIColor.label.withAlphaComponent(0.68)
+        tabBar.itemPositioning = .fill
+        tabBar.clipsToBounds = false
+        tabBar.insetsLayoutMarginsFromSafeArea = false
+
+        let verticalPan = UIPanGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleVerticalPan(_:))
+        )
+        verticalPan.cancelsTouchesInView = false
+        verticalPan.delaysTouchesBegan = false
+        verticalPan.delegate = context.coordinator
+        tabBar.addGestureRecognizer(verticalPan)
+
+        tabBar.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: "Open Modules Dock") { [weak coordinator = context.coordinator] _ in
+                coordinator?.parent.onVerticalSwipeUp()
+                return true
+            }
+        ]
+        syncItems(on: tabBar, coordinator: context.coordinator, force: true)
+        return tabBar
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITabBar, context: Context) -> CGSize? {
+        let width = proposal.width ?? 320
+        let fitted = uiView.sizeThatFits(CGSize(width: width, height: UIView.layoutFittingCompressedSize.height))
+        // Natural system height, without the home-indicator inset a
+        // standalone bar may report.
+        let height = min(max(fitted.height, 54), 72)
+        return CGSize(width: width, height: height)
+    }
+
+    func updateUIView(_ tabBar: UITabBar, context: Context) {
+        context.coordinator.parent = self
+        if let measured = tabBar as? ModulaPlatterReportingTabBar {
+            measured.onPlatter = { [weak coordinator = context.coordinator] platter in
+                coordinator?.parent.onPlatter(platter)
+            }
+        }
+        syncItems(on: tabBar, coordinator: context.coordinator, force: false)
+    }
+
+    private func syncItems(on tabBar: UITabBar, coordinator: Coordinator, force: Bool) {
+        let signature = tabs.map { tab -> String in
+            let count = tab == .accessories ? 0 : badgeCounts.count(for: tab)
+            return "\(tab.id)|\(custom.symbol(for: tab, selected: false))|\(custom.symbol(for: tab, selected: true))|\(count)"
+        }
+
+        if force || coordinator.lastSignature != signature {
+            coordinator.lastSignature = signature
+            let outlineCfg = UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)
+            let filledCfg = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
+            let items: [UITabBarItem] = tabs.enumerated().map { idx, tab in
+                let outlineImg = UIImage(
+                    systemName: custom.symbol(for: tab, selected: false),
+                    withConfiguration: outlineCfg
+                )
+                let filledImg = UIImage(
+                    systemName: custom.symbol(for: tab, selected: true),
+                    withConfiguration: filledCfg
+                )
+                let item = UITabBarItem(title: nil, image: outlineImg, selectedImage: filledImg)
+                item.tag = idx
+                item.accessibilityLabel = tab.title
+                item.accessibilityIdentifier = "modula.tabbar.\(tab.id)"
+                let count = tab == .accessories ? 0 : badgeCounts.count(for: tab)
+                item.badgeValue = count > 0 ? (count > 99 ? "99+" : "\(count)") : nil
+                return item
+            }
+            tabBar.setItems(items, animated: false)
+        }
+
+        if let selIdx = tabs.firstIndex(of: selectedTab),
+           let items = tabBar.items,
+           items.indices.contains(selIdx),
+           tabBar.selectedItem !== items[selIdx] {
+            tabBar.selectedItem = items[selIdx]
+        }
+    }
+
+    final class Coordinator: NSObject, UITabBarDelegate, UIGestureRecognizerDelegate {
+        var parent: ModulaSystemTabBarHost
+        var lastSignature: [String] = []
+        private var didTriggerSwipeUp = false
+
+        init(parent: ModulaSystemTabBarHost) {
+            self.parent = parent
+        }
+
+        func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+            guard parent.tabs.indices.contains(item.tag) else { return }
+            let tab = parent.tabs[item.tag]
+            parent.onSelectTab(tab)
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
+                  let view = pan.view else { return false }
+            let v = pan.velocity(in: view)
+            return v.y < -120 && abs(v.y) > abs(v.x) * 1.8
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        @objc func handleVerticalPan(_ pan: UIPanGestureRecognizer) {
+            guard let view = pan.view else { return }
+            let t = pan.translation(in: view)
+            let v = pan.velocity(in: view)
+            switch pan.state {
+            case .began, .changed:
+                parent.onVerticalDragChanged(min(0, t.y))
+            case .ended:
+                parent.onVerticalDragEnded(min(0, t.y), v.y)
+            case .cancelled, .failed:
+                parent.onVerticalDragCancelled()
+            default:
+                break
+            }
+        }
     }
 }

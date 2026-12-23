@@ -629,6 +629,9 @@ struct ModulaVideoSurface: View {
     /// aspect the player keeps, from the 1,280 px preview rather than
     /// the 480 px thumbnail. Stories/Reels keep their fill.
     var preservesAspect = false
+    /// Adaptive tab: Stories (and other full-screen viewers that are not
+    /// the feed or a post) never hand their video to the mini strip.
+    var allowsAdaptiveHandoff = true
     /// Find 418: the post's author declarations. Drawn over the video
     /// permanently -- not part of the chrome that fades, not gated on
     /// playback, captions or the data-saver tap -- so the AI label stays
@@ -643,7 +646,7 @@ struct ModulaVideoSurface: View {
     /// Last visible bucket, to tell leaving the screen from arriving.
     @State private var adaptiveLastBucket = 0
     private var controller: ModulaVideoPlaybackController { adoptedController ?? externalController ?? ownController }
-    private var adaptiveEligibleSurface: Bool { externalController == nil && !hostManagedPlayback }
+    private var adaptiveEligibleSurface: Bool { allowsAdaptiveHandoff && externalController == nil && !hostManagedPlayback }
 
     private func adaptiveHandOff() {
         guard adaptiveEligibleSurface else { return }
