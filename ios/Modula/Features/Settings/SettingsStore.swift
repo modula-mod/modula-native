@@ -1461,10 +1461,10 @@ enum TabBarPreset: String, CaseIterable, Identifiable {
         // capsule swipe-up plus the accessory bar's Modules context
         // remain doors either way; a preset just never strands the Dock.
         switch self {
-        case .social: [.home, .discover, .messages, .accessories, .activity]
-        case .creator: [.home, .reels, .drafts, .accessories, .activity]
-        case .messenger: [.home, .messages, .phone, .accessories, .activity]
-        case .minimal: [.home, .accessories, .activity]
+        case .social: [.home, .discover, .messages, .activity]
+        case .creator: [.home, .reels, .drafts, .activity]
+        case .messenger: [.home, .messages, .phone, .activity]
+        case .minimal: [.home, .activity]
         }
     }
 }

@@ -514,6 +514,8 @@
 		B6A6AE2B292755C9AEBA6A4F /* NodusContextBudget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A05D1CCD30E918E9BEC8E68 /* NodusContextBudget.swift */; };
 		B7E661790BD11DE3A721C204 /* ShellAccessory.swift in Sources */ = {isa = PBXBuildFile; fileRef = EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */; };
 		F7E100000000000000000002 /* ExpandableTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7E100000000000000000001 /* ExpandableTabBar.swift */; };
+		AD7AB00000000000000004 /* AdaptiveTabStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7AB00000000000000003 /* AdaptiveTabStrip.swift */; };
+		AD7AB00000000000000002 /* AdaptiveTabVideoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7AB00000000000000001 /* AdaptiveTabVideoStore.swift */; };
 		95CFBEDCF0B28DE0F40E21FC /* SearchOverlayHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6202CF0C2E13E2FA6E7E2FDD /* SearchOverlayHeader.swift */; };
 		F1A4D0853291497BA9A469FB /* QuickAccessSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17891DB169C242E1913665F6 /* QuickAccessSections.swift */; };
 		936F4EBCC4CFB7CBCF0A1554 /* ModulesDockSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = F134D9147A8AB50F7075003B /* ModulesDockSections.swift */; };
@@ -1792,6 +1794,8 @@
 		EB03DB7121ABD1E492F3AC7E /* IntelligenceProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceProvider.swift; path = Core/Intelligence/Contracts/IntelligenceProvider.swift; sourceTree = "<group>"; };
 		EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShellAccessory.swift; path = DesignSystem/ShellAccessory.swift; sourceTree = "<group>"; };
 		F7E100000000000000000001 /* ExpandableTabBar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExpandableTabBar.swift; path = DesignSystem/ExpandableTabBar.swift; sourceTree = "<group>"; };
+		AD7AB00000000000000003 /* AdaptiveTabStrip.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AdaptiveTabStrip.swift; path = DesignSystem/AdaptiveTabStrip.swift; sourceTree = "<group>"; };
+		AD7AB00000000000000001 /* AdaptiveTabVideoStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AdaptiveTabVideoStore.swift; path = DesignSystem/AdaptiveTabVideoStore.swift; sourceTree = "<group>"; };
 		6202CF0C2E13E2FA6E7E2FDD /* SearchOverlayHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchOverlayHeader.swift; path = DesignSystem/SearchOverlayHeader.swift; sourceTree = "<group>"; };
 		17891DB169C242E1913665F6 /* QuickAccessSections.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = QuickAccessSections.swift; path = DesignSystem/QuickAccessSections.swift; sourceTree = "<group>"; };
 		F134D9147A8AB50F7075003B /* ModulesDockSections.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulesDockSections.swift; path = DesignSystem/ModulesDockSections.swift; sourceTree = "<group>"; };
@@ -3060,6 +3064,8 @@
 				A5E0D5A04B04831431C46FFA /* ActivityScreen.swift */,
 				EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */,
 				F7E100000000000000000001 /* ExpandableTabBar.swift */,
+				AD7AB00000000000000003 /* AdaptiveTabStrip.swift */,
+				AD7AB00000000000000001 /* AdaptiveTabVideoStore.swift */,
 				6202CF0C2E13E2FA6E7E2FDD /* SearchOverlayHeader.swift */,
 				17891DB169C242E1913665F6 /* QuickAccessSections.swift */,
 				F134D9147A8AB50F7075003B /* ModulesDockSections.swift */,
@@ -4344,6 +4350,8 @@
 				22CC6AB6F1DCAECE01085714 /* ActivityScreen.swift in Sources */,
 				B7E661790BD11DE3A721C204 /* ShellAccessory.swift in Sources */,
 				F7E100000000000000000002 /* ExpandableTabBar.swift in Sources */,
+				AD7AB00000000000000004 /* AdaptiveTabStrip.swift in Sources */,
+				AD7AB00000000000000002 /* AdaptiveTabVideoStore.swift in Sources */,
 				95CFBEDCF0B28DE0F40E21FC /* SearchOverlayHeader.swift in Sources */,
 				F1A4D0853291497BA9A469FB /* QuickAccessSections.swift in Sources */,
 				936F4EBCC4CFB7CBCF0A1554 /* ModulesDockSections.swift in Sources */,

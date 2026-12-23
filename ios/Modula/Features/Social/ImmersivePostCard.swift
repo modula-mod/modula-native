@@ -722,6 +722,9 @@ struct ImmersivePostCard: View {
                     preservesAspect: true,
                     disclosures: post.disclosures
                 )
+                .environment(\.adaptiveVideoPost, AdaptiveVideoPostContext(
+                    postID: post.id, body: post.text,
+                    authorName: post.author?.displayName, authorHandle: post.author?.handle))
                 .frame(width: size.width, height: size.height)
             } else {
                 PostMediaAspectImage(attachment: attachment, displaySize: size,

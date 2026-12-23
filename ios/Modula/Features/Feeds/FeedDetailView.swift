@@ -580,6 +580,11 @@ struct FeedReelVideoCell: View {
                     immersive: true,
                     videoGravity: .resizeAspectFill
                 )
+                // Adaptive tab: the reel cell's own metadata for the mini strip.
+                .environment(\.adaptiveVideoPost, AdaptiveVideoPostContext(
+                    postID: reel.postID ?? reel.canonicalPost?.id ?? "",
+                    body: reel.caption,
+                    authorName: reel.creator.displayName, authorHandle: reel.creator.handle))
                 Button {
                     openReel()
                 } label: {
