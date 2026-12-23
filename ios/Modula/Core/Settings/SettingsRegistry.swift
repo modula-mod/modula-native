@@ -377,6 +377,7 @@ enum SettingsRegistry {
             item(.appearance(.interfaceShape), "Interface Shape", "Soft, balanced or precise", ModulaSystemSymbol.validated("rectangle.roundedtop", fallback: "rectangle"), .implemented, terms: ["shape"], anchor: "appearance.interfaceShape"),
             item(.appearance(.moduleBranding), "Module Branding", "How modules use their colour", "paintbrush", .implemented, terms: ["branding"], anchor: "appearance.moduleBranding"),
             item(.appearance(.tabBar), "Custom navigation", "Choose your tab bar destinations", "dock.rectangle", .implemented, terms: ["tab bar", "tabs", "navigation", "bottom bar", "customise", "customize"]),
+            item(.appearance(.engagement), "Engagement & Swipes", "Post action row, counts, order and swipe actions", "hand.thumbsup", .implemented, terms: ["engagement", "metrics", "counts", "hide counts", "like count", "action row", "post actions", "swipe", "swipe to share", "swipe to save", "swipe actions", "reorder actions"]),
             item(.appearance(.preview), "Appearance Preview", "Live contract preview", "rectangle.inset.filled", .implemented, terms: ["preview"]),
             item(.personalisation(.root), "Personalisation", "Recommendations, stories and captions", "slider.horizontal.3", .implemented, terms: ["personalisation", "personalization", "recommendations", "stories", "captions"]),
             item(.personalisation(.recommendations), "Recommendations", "Suggested people and modules", "sparkles", .implemented, terms: ["suggested", "recommendations"]),

@@ -897,6 +897,21 @@ struct GeneralBehaviourSettingsPage: View {
                 SettingsDivider()
                 ModulaToggleRow(title: "Swipe posts to save or share", symbol: "arrow.left.arrow.right", isOn: $postSwipeActions).settingsAnchor("gestures.postSwipeActions")
                 SettingsDivider()
+                Button { app.navigation.open(.settings(.appearance(.engagement))) } label: {
+                    HStack(spacing: 12) {
+                        SettingsIconTile(symbol: "hand.thumbsup")
+                        Text("Engagement & Swipes").foregroundStyle(.primary)
+                        Spacer(minLength: 8)
+                        Text("Swipe right: \(EngagementPreferences.shared.swipeRight.title) · left: \(EngagementPreferences.shared.swipeLeft.title)")
+                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .frame(minHeight: 52)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("settings.gestures.engagement")
+                SettingsDivider()
                 ModulaToggleRow(title: "Double-tap to like", symbol: "heart.fill", isOn: $doubleTapLike).settingsAnchor("settings.gestures.doubleTapLike")
                 SettingsDivider()
                 ModulaToggleRow(title: "Swipe to reply in chats", symbol: "arrowshape.turn.up.left.fill", isOn: $swipeReply).settingsAnchor("settings.gestures.swipeReply")

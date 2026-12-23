@@ -229,6 +229,8 @@ enum AppearanceSettingsRoute: String, CaseIterable, Codable, Hashable {
     case root, theme, darkStyle = "dark-style", accent, typography, fontFamily = "font-family", textSize = "text-size"
     /// Custom navigation: which destinations sit in the bottom tab bar.
     case tabBar = "tab-bar"
+    /// Engagement & Swipes: post action row and post swipe actions.
+    case engagement
     case appIcon = "app-icon", density, motion, haptics, contrastTransparency = "contrast-transparency"
     case iconStyle = "icon-style", interfaceShape = "interface-shape", moduleBranding = "module-branding"
     case preview
