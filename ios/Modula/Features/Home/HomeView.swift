@@ -1016,6 +1016,15 @@ struct HomeView: View {
         // the name out (2026-12-17).
         ModulaShellWordmark(brand: app.appearance.brandWordmark)
             .accessibilityAddTraits(.isHeader)
+            // While the launch intro is armed, report this wordmark's
+            // own frame: it is the wordmark flight's landing target,
+            // measured from the real layout instead of restated as
+            // constants in the splash (2026-12-25).
+            .background {
+                if app.launchWordmark.isArmed {
+                    LaunchWordmarkFrameReporter(landing: app.launchWordmark)
+                }
+            }
     }
 
     private var messagesAccessibilityLabel: String {

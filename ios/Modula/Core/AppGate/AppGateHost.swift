@@ -9,6 +9,10 @@ struct AppGateHost: View {
     var body: some View {
         ZStack {
             rootContent
+            // The launch intro owns the boot splash across the gate
+            // change, so its wordmark can fly onto the Home header
+            // instead of being swapped for it (Andrei, 2026-12-25).
+            LaunchIntroOverlay()
             if showPrivacyCover {
                 PrivacyCoverView()
             }
@@ -160,8 +164,11 @@ struct AppGateHost: View {
     private var otherLaunchContent: some View {
         switch app.gate.state {
         case .booting:
-            BootSplashView()
-                .transition(.opacity)
+            // Canvas only: LaunchIntroOverlay draws the splash. It has
+            // to own the wordmark across the gate change to fly it onto
+            // the header; a second wordmark here would double it.
+            // BootSplashView still serves the `.boot` route.
+            palette.canvas.ignoresSafeArea()
         case .signedOut:
             PreShellAuthHost()
         case .firstRun:
@@ -325,5 +332,276 @@ struct PreShellAuthHost: View {
             }
         }
         .accessibilityIdentifier("appgate.signed-out")
+    }
+}
+
+// MARK: - Launch intro wordmark flight
+
+/// The landing target for the launch intro's wordmark flight.
+///
+/// The Home header's wordmark reports its own frame — in window
+/// coordinates, from its own layout — here while the intro is armed.
+/// The boot splash reads it to fly its centred wordmark onto exactly
+/// that frame, so the launch reads as one motion into the app
+/// (Andrei, 2026-12-25: the logo appears, make it move to the top
+/// left, as it is). Nothing else consumes the frame, and the header
+/// reports only while armed: the intro disarms when it finishes, so
+/// the reporter costs nothing for the rest of the session.
+@MainActor @Observable
+final class LaunchWordmarkLanding {
+    /// The header wordmark's frame in window coordinates, or nil
+    /// until the shell's first layout reports it.
+    private(set) var headerFrame: CGRect?
+    private(set) var isArmed = true
+
+    func reportHeaderFrame(_ frame: CGRect) {
+        guard isArmed, frame.width > 0, frame.height > 0 else { return }
+        headerFrame = frame
+    }
+
+    func arm() {
+        headerFrame = nil
+        isArmed = true
+    }
+
+    func disarm() {
+        isArmed = false
+        headerFrame = nil
+    }
+}
+
+/// Attaches behind the Home header wordmark and reports its frame to
+/// the launch intro while the intro is armed. Renders nothing.
+struct LaunchWordmarkFrameReporter: View {
+    let landing: LaunchWordmarkLanding
+
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .onAppear { landing.reportHeaderFrame(proxy.frame(in: .global)) }
+                .onChange(of: proxy.frame(in: .global)) { _, frame in
+                    landing.reportHeaderFrame(frame)
+                }
+        }
+    }
+}
+
+/// The boot splash, owned across the gate change.
+///
+/// Until now the splash was the `.booting` branch itself: the moment
+/// the gate opened, the branch swapped and the centred wordmark was
+/// replaced by the header's — a cut, not a motion. This overlay is
+/// the splash from the first frame and stays over the shell the gate
+/// builds underneath; when the gate opens onto the shell, it flies
+/// its wordmark onto the header's own reported frame and only then
+/// crossfades away. At that moment the flying wordmark and the
+/// header's are the same asset on the same frame, so the handoff
+/// shows one logo throughout.
+///
+/// Every other destination keeps the old behaviour — a crossfade in
+/// place — and so do Reduce Motion and VoiceOver: the flight is
+/// decoration, and decoration does not move under them (the rule
+/// CinematicIntro follows). A followed link never waits behind it
+/// either: a pending destination skips the flight, as does any
+/// launch whose header never reports (a pushed route restored over
+/// Home, a surface without that header). The flight happens once
+/// per process; a later re-boot (Try Again) gets the plain splash.
+private struct LaunchIntroOverlay: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @Environment(\.colorScheme) private var scheme
+    @ModulaLivePalette private var palette
+
+    private enum Phase: Equatable {
+        case centred
+        case flying
+        case fading
+        case gone
+    }
+
+    @State private var phase: Phase = .centred
+    /// The splash was actually shown for this boot. The host can be
+    /// created after the gate has already resolved (warm paths), and
+    /// then there is nothing to hand off.
+    @State private var showedSplash = false
+    @State private var flightUsed = false
+    /// The centred wordmark's measured frame: the flight's start.
+    @State private var startFrame: CGRect?
+    /// The header's measured frame: the flight's destination.
+    @State private var flightTarget: CGRect?
+    /// The flying wordmark's centre and height, animated together.
+    @State private var flightCenter: CGPoint?
+    @State private var flightHeight: CGFloat = 28
+    @State private var slow = false
+
+    /// DEBUG screenshot harnesses drive the shell through --debug-
+    /// launch arguments and never show the gate; the intro stays out
+    /// of their way entirely.
+    private var isArmed: Bool {
+        #if DEBUG
+        return !ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--debug-") }
+        #else
+        return true
+        #endif
+    }
+
+    var body: some View {
+        Group {
+            if isArmed, phase != .gone {
+                splash
+            }
+        }
+        .task(id: app.gate.state) { await driveGateChange() }
+        .task(id: phase) { await runSpinnerTimer() }
+    }
+
+    private var splash: some View {
+        GeometryReader { proxy in
+            let origin = proxy.frame(in: .global).origin
+            ZStack {
+                palette.canvas.ignoresSafeArea()
+
+                if showsCentredWordmark {
+                    VStack(spacing: 22) {
+                        brandWordmark(height: 28)
+                            .background {
+                                GeometryReader { wordmarkProxy in
+                                    Color.clear
+                                        .onAppear { startFrame = wordmarkProxy.frame(in: .global) }
+                                        .onChange(of: wordmarkProxy.frame(in: .global)) { _, frame in
+                                            startFrame = frame
+                                        }
+                                }
+                            }
+                        ProgressView()
+                            .controlSize(.small)
+                            .opacity(slow ? 0.7 : 0)
+                    }
+                }
+
+                if let center = flightCenter, phase == .flying || phase == .fading {
+                    brandWordmark(height: flightHeight)
+                        .position(x: center.x - origin.x, y: center.y - origin.y)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .ignoresSafeArea()
+        .opacity(phase == .fading ? 0 : 1)
+        .accessibilityIdentifier("appgate.booting")
+        .accessibilityLabel("Starting Modula")
+    }
+
+    /// The centred stack shows during the boot itself, and during a
+    /// fade that never flew (the wordmark fades where it stands).
+    private var showsCentredWordmark: Bool {
+        phase == .centred || (phase == .fading && flightCenter == nil)
+    }
+
+    /// The wordmark the header will show, at an explicit height: the
+    /// same brand choice and the same traced assets as
+    /// `ModulaShellWordmark`. The shell component sizes itself; the
+    /// flight needs the height as a value so it can land on the
+    /// header's measured frame.
+    @ViewBuilder
+    private func brandWordmark(height: CGFloat) -> some View {
+        switch app.appearance.brandWordmark {
+        case .modula:
+            ModulaWordmark(height: height, onDark: scheme == .dark)
+        case .moliboos:
+            MoliboosWordmark(height: height)
+        }
+    }
+
+    // MARK: - Driving the gate change
+
+    private func driveGateChange() async {
+        switch app.gate.state {
+        case .booting:
+            if phase == .gone {
+                // A re-boot after the intro finished (Try Again): the
+                // plain splash again, and the header reports anew.
+                app.launchWordmark.arm()
+                flightTarget = nil
+                flightCenter = nil
+                startFrame = nil
+                phase = .centred
+            }
+            showedSplash = true
+        case .ready:
+            guard showedSplash else {
+                // The host arrived after the gate had already opened:
+                // no splash preceded this shell, so no handoff.
+                phase = .gone
+                return
+            }
+            guard phase == .centred else { return }
+            if await prepareFlight() {
+                await fly()
+            }
+            await fadeOut()
+        case .signedOut, .firstRun, .locked, .failed:
+            guard showedSplash else {
+                phase = .gone
+                return
+            }
+            guard phase == .centred || phase == .flying else { return }
+            await fadeOut()
+        }
+    }
+
+    /// Waits briefly for the header to report its frame and, if the
+    /// flight is permitted, stages its start. Returns whether to fly.
+    private func prepareFlight() async -> Bool {
+        guard !flightUsed, !reduceMotion, !voiceOverEnabled,
+              app.gate.pendingDestination == nil,
+              let start = startFrame else { return false }
+        // The shell is building under the still-opaque splash and its
+        // header reports within a frame or two. The wait is short and
+        // bounded — launch never waits on decoration.
+        for _ in 0..<45 {
+            if let target = app.launchWordmark.headerFrame {
+                flightTarget = target
+                flightCenter = CGPoint(x: start.midX, y: start.midY)
+                flightHeight = start.height
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+
+    private func fly() async {
+        guard let target = flightTarget else { return }
+        flightUsed = true
+        phase = .flying
+        // A hero move in the intro's own language: CinematicIntro's
+        // logo beat springs the same way, with a longer response for
+        // its longer journey.
+        withAnimation(.spring(response: 0.55, dampingFraction: 0.9)) {
+            flightCenter = CGPoint(x: target.midX, y: target.midY)
+            flightHeight = target.height
+        }
+        try? await Task.sleep(for: .milliseconds(700))
+    }
+
+    private func fadeOut() async {
+        guard phase != .fading, phase != .gone else { return }
+        withAnimation(.easeOut(duration: 0.28)) { phase = .fading }
+        try? await Task.sleep(for: .milliseconds(300))
+        phase = .gone
+        app.launchWordmark.disarm()
+    }
+
+    /// The spinner only fades in if boot is actually slow, as
+    /// BootSplashContent had it.
+    private func runSpinnerTimer() async {
+        slow = false
+        guard phase == .centred else { return }
+        try? await Task.sleep(for: .milliseconds(900))
+        guard phase == .centred else { return }
+        withAnimation(.easeIn(duration: 0.3)) { slow = true }
     }
 }

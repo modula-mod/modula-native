@@ -70,3 +70,41 @@ final class CinematicIntroTests: XCTestCase {
         XCTAssertNotNil(UIImage(named: "ModulaWordmark"))
     }
 }
+
+
+final class LaunchWordmarkLandingTests: XCTestCase {
+    @MainActor
+    func testReportsOnlyWhileArmed() {
+        let landing = LaunchWordmarkLanding()
+        XCTAssertTrue(landing.isArmed)
+        XCTAssertNil(landing.headerFrame)
+
+        let frame = CGRect(x: 16, y: 68, width: 93, height: 26)
+        landing.reportHeaderFrame(frame)
+        XCTAssertEqual(landing.headerFrame, frame)
+
+        landing.disarm()
+        XCTAssertFalse(landing.isArmed)
+        XCTAssertNil(landing.headerFrame, "Disarming clears the last report")
+
+        landing.reportHeaderFrame(frame)
+        XCTAssertNil(landing.headerFrame, "A disarmed landing takes no reports")
+
+        landing.arm()
+        XCTAssertTrue(landing.isArmed)
+        XCTAssertNil(landing.headerFrame, "Arming starts from no report")
+        landing.reportHeaderFrame(frame)
+        XCTAssertEqual(landing.headerFrame, frame)
+    }
+
+    @MainActor
+    func testEmptyFramesAreNotReports() {
+        let landing = LaunchWordmarkLanding()
+        landing.reportHeaderFrame(.zero)
+        XCTAssertNil(landing.headerFrame)
+        landing.reportHeaderFrame(CGRect(x: 0, y: 0, width: 10, height: 0))
+        XCTAssertNil(landing.headerFrame)
+        landing.reportHeaderFrame(CGRect(x: 0, y: 0, width: 0, height: 10))
+        XCTAssertNil(landing.headerFrame)
+    }
+}
