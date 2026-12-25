@@ -30,6 +30,9 @@ struct ArticleEditorView: View {
 
     @State private var showsPreview = false
     @State private var showsDrafts = false
+    /// A-N6: articles shared with the signed-in person (invitations
+    /// and co-authored articles), from the editor's footer.
+    @State private var showsShared = false
     /// Slice B: Moliboo desk, contents and chapters.
     @State private var showsWritingDesk = false
     @State private var scrollTargetID: String?
@@ -51,11 +54,41 @@ struct ArticleEditorView: View {
         ))
     }
 
+    /// A-N6: editing a published article on the server — the owner, or
+    /// an accepted co-author. The store runs in remote mode: Save goes
+    /// through PATCH with version locking, and owner-only powers
+    /// (publish, audience, delete) are not offered to a co-author.
+    init(
+        client: GreenfieldClient,
+        capabilities: PostBackendCapabilities,
+        remotePost: SocialPost,
+        remoteArticle: SocialArticle,
+        remoteVersion: Int?,
+        isOwner: Bool
+    ) {
+        self.client = client
+        self.capabilities = capabilities
+        let context = ArticleEditorContext(
+            post: remotePost, article: remoteArticle, version: remoteVersion, isOwner: isOwner
+        )
+        _store = State(initialValue: ArticleEditorStore(
+            draft: SocialArticleDraft.editing(postID: remotePost.id, audience: remotePost.audience, article: remoteArticle),
+            client: client, capabilities: capabilities, remoteContext: context.remoteContext
+        ))
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            modePicker
-            if let gate = store.publishGateMessage {
+            if !store.isRemoteEditing {
+                modePicker
+            }
+            if let remote = store.remoteContext {
+                remoteBanner(remote)
+                if let note = remote.unsupportedNote {
+                    gateBanner(note)
+                }
+            } else if let gate = store.publishGateMessage {
                 gateBanner(gate)
             }
             ScrollViewReader { proxy in
@@ -138,7 +171,26 @@ struct ArticleEditorView: View {
             }
             .modulaSheetStyle()
         }
+        .sheet(isPresented: $showsShared) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ArticleSharedWithYouSheet(capabilities: capabilities)
+                }
+            }
+            .modulaSheetStyle()
+        }
         .accessibilityIdentifier("article.editor")
+    }
+
+    /// A-N6: what remote editing means, stated where the person is
+    /// working — for a co-author, exactly which powers stay the
+    /// owner's (the server enforces the same split).
+    private func remoteBanner(_ remote: ArticleRemoteContext) -> some View {
+        gateBanner(
+            remote.isOwner
+                ? "You're editing the published article. Saving updates the live article."
+                : "You're a co-author of this article. You can edit its title, text and images — only the owner can publish it, change who can see it, or delete it."
+        )
     }
 
     // MARK: Chrome
@@ -146,27 +198,40 @@ struct ArticleEditorView: View {
     private var topBar: some View {
         HStack(spacing: ModulaSpacing.sm) {
             Button("Close") {
-                if store.draft.hasContent { store.saveDraft() }
+                if !store.isRemoteEditing, store.draft.hasContent { store.saveDraft() }
                 dismiss()
             }
             .accessibilityIdentifier("article.editor.close")
             Spacer()
-            Text(store.mode == .longPost ? "Long post" : "New article")
+            Text(store.isRemoteEditing ? "Edit article" : (store.mode == .longPost ? "Long post" : "New article"))
                 .font(.headline)
             Spacer()
             Button("Preview") { showsPreview = true }
                 .disabled(!store.draft.hasContent)
                 .accessibilityIdentifier("article.editor.preview")
-            Button(store.isPublishing ? "Publishing…" : "Publish") {
-                Task {
-                    await store.publish()
-                    if store.publishedPost != nil { dismiss() }
+            if store.isRemoteEditing {
+                Button(store.isPublishing ? "Saving…" : "Save changes") {
+                    Task {
+                        await store.saveRemoteChanges()
+                        if store.remoteSaved { dismiss() }
+                    }
                 }
+                .font(.headline)
+                .foregroundStyle(app.appearance.liveAccent)
+                .disabled(!store.isValid || store.isPublishing || store.accountChangedDuringPublish || store.remoteContext?.unsupportedNote != nil)
+                .accessibilityIdentifier("article.editor.saveChanges")
+            } else {
+                Button(store.isPublishing ? "Publishing…" : "Publish") {
+                    Task {
+                        await store.publish()
+                        if store.publishedPost != nil { dismiss() }
+                    }
+                }
+                .font(.headline)
+                .foregroundStyle(app.appearance.liveAccent)
+                .disabled(!store.isValid || store.isPublishing || store.accountChangedDuringPublish)
+                .accessibilityIdentifier("article.editor.publish")
             }
-            .font(.headline)
-            .foregroundStyle(app.appearance.liveAccent)
-            .disabled(!store.isValid || store.isPublishing || store.accountChangedDuringPublish)
-            .accessibilityIdentifier("article.editor.publish")
         }
         .padding(.horizontal, ModulaSpacing.lg)
         .padding(.vertical, ModulaSpacing.sm)
@@ -222,6 +287,15 @@ struct ArticleEditorView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("article.editor.error")
             }
+            if store.remoteConflict {
+                Button("Reload the latest version") {
+                    Task { await store.reloadRemoteArticle() }
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(app.appearance.liveAccent)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("article.editor.reloadLatest")
+            }
             HStack(spacing: ModulaSpacing.xs) {
                 // A time earned before the lock is hidden too: beside
                 // the not-saved-here copy it would read as the same
@@ -255,19 +329,26 @@ struct ArticleEditorView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("article.editor.drafts")
-                Button {
-                    // Only a real write earns the Saved time: on an
-                    // editor locked by an account change the save
-                    // writes nothing, and confirming it would invite
-                    // closing in the belief the previous account's
-                    // draft was kept here.
-                    if store.saveDraft() { draftSavedAt = Date() }
-                } label: {
-                    footerToolLabel("Save draft", systemImage: "square.and.arrow.down")
+                Button { showsShared = true } label: {
+                    footerToolLabel("Shared", systemImage: "person.2")
                 }
                 .buttonStyle(.plain)
-                .disabled(store.accountChangedDuringPublish)
-                .accessibilityIdentifier("article.editor.saveDraft")
+                .accessibilityIdentifier("article.editor.shared")
+                if !store.isRemoteEditing {
+                    Button {
+                        // Only a real write earns the Saved time: on an
+                        // editor locked by an account change the save
+                        // writes nothing, and confirming it would invite
+                        // closing in the belief the previous account's
+                        // draft was kept here.
+                        if store.saveDraft() { draftSavedAt = Date() }
+                    } label: {
+                        footerToolLabel("Save draft", systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.accountChangedDuringPublish)
+                    .accessibilityIdentifier("article.editor.saveDraft")
+                }
             }
         }
         .padding(.horizontal, ModulaSpacing.lg)
@@ -366,7 +447,9 @@ struct ArticleEditorView: View {
                 blockEditor(block).id(block.id)
             }
             addBlockMenu(after: nil)
-            audiencePicker
+            if !store.isRemoteEditing {
+                audiencePicker
+            }
             HStack(alignment: .top, spacing: ModulaSpacing.xs) {
                 Image(systemName: "info.circle")
                     .font(.caption)
@@ -382,7 +465,47 @@ struct ArticleEditorView: View {
 
     private var headerImageEditor: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            if let header = store.draft.headerImage, let image = store.images[header.id] {
+            if let header = store.draft.headerImage, store.images[header.id] == nil,
+               let remoteURL = header.remoteURLString.flatMap(URL.init(string:)) {
+                // A-N6: a published article's header, resolved by the
+                // server to a URL — shown as-is until it is replaced
+                // or removed here.
+                ModulaRemoteImage(url: remoteURL, cacheKey: "article-editor-header:\(header.id)", maximumPixelSize: 1_200) { phase in
+                    switch phase {
+                    case .success(let image):
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 180)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                    case .loading:
+                        RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                            .fill(Color.primary.opacity(0.06))
+                            .frame(height: 180)
+                    case .failure:
+                        EmptyView()
+                    }
+                }
+                TextField("Header image description (alt text)", text: Binding(
+                    get: { store.draft.headerImage?.altText ?? "" },
+                    set: { store.setAltText(imageID: header.id, text: $0) }
+                ))
+                .font(.caption)
+                .modulaWritingTools(.disabled)
+                .padding(.horizontal, ModulaSpacing.sm)
+                .padding(.vertical, ModulaSpacing.xs)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                HStack {
+                    Spacer()
+                    Button(role: .destructive) { store.clearHeaderImage() } label: {
+                        Label("Remove header image", systemImage: "trash")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .accessibilityLabel("Remove header image")
+                }
+            } else if let header = store.draft.headerImage, let image = store.images[header.id] {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -491,7 +614,44 @@ struct ArticleEditorView: View {
             case "divider":
                 Divider()
             case "image":
-                if let image = block.image, let uiImage = store.images[image.id] {
+                if let image = block.image, store.images[image.id] == nil,
+                   let remoteURL = image.remoteURLString.flatMap(URL.init(string:)) {
+                    // A-N6: a published article's image block, shown
+                    // from its resolved URL until replaced or removed.
+                    ModulaRemoteImage(url: remoteURL, cacheKey: "article-editor-block:\(image.id)", maximumPixelSize: 1_200) { phase in
+                        switch phase {
+                        case .success(let loaded):
+                            Image(uiImage: loaded)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: .infinity)
+                                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                        case .loading:
+                            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                                .fill(Color.primary.opacity(0.06))
+                                .frame(height: 160)
+                        case .failure:
+                            EmptyView()
+                        }
+                    }
+                    TextField("Image description (alt text)", text: Binding(
+                        get: { block.image?.altText ?? "" },
+                        set: { store.setAltText(imageID: image.id, text: $0) }
+                    ))
+                    .font(.caption)
+                    .modulaWritingTools(.disabled)
+                    .padding(.horizontal, ModulaSpacing.sm)
+                    .padding(.vertical, ModulaSpacing.xs)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                    HStack {
+                        Spacer()
+                        Button(role: .destructive) { store.clearBlockImage(blockID: block.id) } label: {
+                            Label("Remove image", systemImage: "trash")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .accessibilityLabel("Remove image")
+                    }
+                } else if let image = block.image, let uiImage = store.images[image.id] {
                     Image(uiImage: uiImage)
                         .resizable()
                         .scaledToFit()

@@ -50,6 +50,8 @@
 		F12A00000000000000000006 /* ArticleCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000005 /* ArticleCard.swift */; };
 		F12A00000000000000000008 /* ArticleEditorStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000007 /* ArticleEditorStore.swift */; };
 		F12A0000000000000000000A /* ArticleEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000009 /* ArticleEditorView.swift */; };
+		F12A0000000000000000000C /* ArticleCoAuthoring.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A0000000000000000000B /* ArticleCoAuthoring.swift */; };
+		F12A0000000000000000000E /* ArticleCoAuthoringViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A0000000000000000000D /* ArticleCoAuthoringViews.swift */; };
 		CB1214000000000000000002 /* ComposerWritingDesk.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1214000000000000000001 /* ComposerWritingDesk.swift */; };
 		838D878E1CDE4F0798B71159 /* PDFInlinePostUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02FB311CBAA4285B556D18C /* PDFInlinePostUITests.swift */; };
 		5EE15A11C0DE4A7E8B1A2D02 /* SidebarSwipeFreezeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EE15A11C0DE4A7E8B1A2D01 /* SidebarSwipeFreezeUITests.swift */; };
@@ -874,6 +876,7 @@
 		25EA647BD3BCA74641F9C9C0 /* Round45Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1564A0C625EA647BD3BCA746 /* Round45Tests.swift */; };
 		21DC01DAE871AA1CDDA023DC /* Round46Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFDCF77821DC01DAE871AA1C /* Round46Tests.swift */; };
 		EA2A9F28CD2E458EB373A252 /* Round47Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B92426EA2A9F28CD2E458E /* Round47Tests.swift */; };
+		A6C000000000000000000002 /* ArticleCoAuthoringTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6C000000000000000000001 /* ArticleCoAuthoringTests.swift */; };
 		3B4978F5223293ED4A9ED1A4 /* Round48Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D91DD82B3B4978F5223293ED /* Round48Tests.swift */; };
 		6D1856F7CDE52A3B7AAF58CF /* Round49Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE839CA46D1856F7CDE52A3B /* Round49Tests.swift */; };
 		BA5B2D4D93BF2221CBADAFBE /* Round50Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F77E5AB1BA5B2D4D93BF2221 /* Round50Tests.swift */; };
@@ -1088,6 +1091,8 @@
 		F12A00000000000000000005 /* ArticleCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleCard.swift; path = Features/Social/ArticleCard.swift; sourceTree = "<group>"; };
 		F12A00000000000000000007 /* ArticleEditorStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleEditorStore.swift; path = Features/Creation/Composer/ArticleEditorStore.swift; sourceTree = "<group>"; };
 		F12A00000000000000000009 /* ArticleEditorView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleEditorView.swift; path = Features/Creation/Composer/ArticleEditorView.swift; sourceTree = "<group>"; };
+		F12A0000000000000000000B /* ArticleCoAuthoring.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleCoAuthoring.swift; path = Features/Social/ArticleCoAuthoring.swift; sourceTree = "<group>"; };
+		F12A0000000000000000000D /* ArticleCoAuthoringViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleCoAuthoringViews.swift; path = Features/Social/ArticleCoAuthoringViews.swift; sourceTree = "<group>"; };
 		CB1214000000000000000001 /* ComposerWritingDesk.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ComposerWritingDesk.swift; path = Features/Creation/Composer/ComposerWritingDesk.swift; sourceTree = "<group>"; };
 		B02FB311CBAA4285B556D18C /* PDFInlinePostUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PDFInlinePostUITests.swift; sourceTree = "<group>"; };
 		5EE15A11C0DE4A7E8B1A2D01 /* SidebarSwipeFreezeUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SidebarSwipeFreezeUITests.swift; sourceTree = "<group>"; };
@@ -1904,6 +1909,7 @@
 		1564A0C625EA647BD3BCA746 /* Round45Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round45Tests.swift; path = Round45Tests.swift; sourceTree = "<group>"; };
 		CFDCF77821DC01DAE871AA1C /* Round46Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round46Tests.swift; path = Round46Tests.swift; sourceTree = "<group>"; };
 		A2B92426EA2A9F28CD2E458E /* Round47Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round47Tests.swift; path = Round47Tests.swift; sourceTree = "<group>"; };
+		A6C000000000000000000001 /* ArticleCoAuthoringTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleCoAuthoringTests.swift; path = ArticleCoAuthoringTests.swift; sourceTree = "<group>"; };
 		D91DD82B3B4978F5223293ED /* Round48Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round48Tests.swift; path = Round48Tests.swift; sourceTree = "<group>"; };
 		BE839CA46D1856F7CDE52A3B /* Round49Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round49Tests.swift; path = Round49Tests.swift; sourceTree = "<group>"; };
 		F77E5AB1BA5B2D4D93BF2221 /* Round50Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round50Tests.swift; path = Round50Tests.swift; sourceTree = "<group>"; };
@@ -2178,6 +2184,7 @@
 				1564A0C625EA647BD3BCA746 /* Round45Tests.swift */,
 				CFDCF77821DC01DAE871AA1C /* Round46Tests.swift */,
 				A2B92426EA2A9F28CD2E458E /* Round47Tests.swift */,
+				A6C000000000000000000001 /* ArticleCoAuthoringTests.swift */,
 				D91DD82B3B4978F5223293ED /* Round48Tests.swift */,
 				BE839CA46D1856F7CDE52A3B /* Round49Tests.swift */,
 				F77E5AB1BA5B2D4D93BF2221 /* Round50Tests.swift */,
@@ -2447,6 +2454,8 @@
 				F12A00000000000000000005 /* ArticleCard.swift */,
 				F12A00000000000000000007 /* ArticleEditorStore.swift */,
 				F12A00000000000000000009 /* ArticleEditorView.swift */,
+				F12A0000000000000000000B /* ArticleCoAuthoring.swift */,
+				F12A0000000000000000000D /* ArticleCoAuthoringViews.swift */,
 				CB1214000000000000000001 /* ComposerWritingDesk.swift */,
 				A03100000000000000000006 /* ContentPostCatalogView.swift */,
 				084039C8EE9493F07C7F4946 /* AppEnvironment.swift */,
@@ -3598,6 +3607,7 @@
 				25EA647BD3BCA74641F9C9C0 /* Round45Tests.swift in Sources */,
 				21DC01DAE871AA1CDDA023DC /* Round46Tests.swift in Sources */,
 				EA2A9F28CD2E458EB373A252 /* Round47Tests.swift in Sources */,
+				A6C000000000000000000002 /* ArticleCoAuthoringTests.swift in Sources */,
 				3B4978F5223293ED4A9ED1A4 /* Round48Tests.swift in Sources */,
 				6D1856F7CDE52A3B7AAF58CF /* Round49Tests.swift in Sources */,
 				BA5B2D4D93BF2221CBADAFBE /* Round50Tests.swift in Sources */,
@@ -3794,6 +3804,8 @@
 				F12A00000000000000000006 /* ArticleCard.swift in Sources */,
 				F12A00000000000000000008 /* ArticleEditorStore.swift in Sources */,
 				F12A0000000000000000000A /* ArticleEditorView.swift in Sources */,
+				F12A0000000000000000000C /* ArticleCoAuthoring.swift in Sources */,
+				F12A0000000000000000000E /* ArticleCoAuthoringViews.swift in Sources */,
 				CB1214000000000000000002 /* ComposerWritingDesk.swift in Sources */,
 				A03200000000000000000006 /* ContentPostCatalogView.swift in Sources */,
 				C5321327FFFE3ADE609BB112 /* AppEnvironment.swift in Sources */,

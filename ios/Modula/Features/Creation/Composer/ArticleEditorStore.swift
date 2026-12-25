@@ -31,16 +31,29 @@ final class ArticleEditorStore {
     private(set) var accountChangedDuringPublish = false
     var onPublished: ((SocialPost) -> Void)?
 
+    /// A-N6: non-nil when this editor edits a published article on the
+    /// server (its owner, or an accepted co-author) instead of a local
+    /// draft. Saving then goes through PATCH /v1/posts/:id/article
+    /// with expectedVersion locking — see saveRemoteChanges().
+    var remoteContext: ArticleRemoteContext?
+    var isRemoteEditing: Bool { remoteContext != nil }
+    /// The last remote save was refused because the article changed
+    /// after it was opened; the view offers a reload.
+    var remoteConflict = false
+    var remoteSaved = false
+
     init(
         draft: SocialArticleDraft? = nil,
         client: GreenfieldClient,
         capabilities: PostBackendCapabilities,
-        onPublished: ((SocialPost) -> Void)? = nil
+        onPublished: ((SocialPost) -> Void)? = nil,
+        remoteContext: ArticleRemoteContext? = nil
     ) {
         self.draft = draft ?? SocialArticleDraft.fresh(mode: .article)
         self.client = client
         self.capabilities = capabilities
         self.onPublished = onPublished
+        self.remoteContext = remoteContext
         loadDraftImages()
         // A draft restored with an unconfirmed attempt (the app died, or
         // the response was lost last time) says so before anyone edits
@@ -510,6 +523,96 @@ final class ArticleEditorStore {
                         + " The draft couldn't be saved on this device."
                     : "Couldn't publish, and the draft couldn't be saved on this device."
             }
+        }
+    }
+
+    // MARK: Remote editing (A-N6)
+
+    /// Saves edits to a published article: PATCH /v1/posts/:id/article
+    /// with the version the article was opened at. The server is the
+    /// rule-keeper — it accepts this from the owner and from accepted
+    /// co-authors, and refuses publish/audience/delete powers to
+    /// co-authors, which the editor mirrors by never offering them in
+    /// remote mode. A version refusal is a conflict, stated plainly,
+    /// with a reload of the latest version offered; nothing is
+    /// silently overwritten and nothing is retried behind the scenes.
+    func saveRemoteChanges() async {
+        guard let remote = remoteContext, !isPublishing, !accountChangedDuringPublish else { return }
+        publishError = nil
+        remoteSaved = false
+        if let note = remote.unsupportedNote {
+            publishError = note
+            return
+        }
+        if let problem = validationMessage {
+            publishError = problem
+            return
+        }
+        isPublishing = true
+        defer { isPublishing = false }
+        let capturedAccountID = await client.currentAccountID()
+        do {
+            try await uploadPendingImages(capturedAccountID: capturedAccountID)
+        } catch {
+            publishError = (error as? APIError)?.userFacingMessage
+                ?? "Couldn't upload the images. Nothing was saved."
+            return
+        }
+        var body: [String: JSONValue] = [
+            "title": .string(draft.title.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "body": .array(previewArticle.blocks.map { $0.jsonValue() })
+        ]
+        // Only an attachment id the server issued is sent back: a
+        // header that arrived as a resolved URL alone has none, and
+        // omitting the field leaves the published header untouched.
+        if let attachmentID = draft.headerImage?.remoteAttachmentID {
+            body["headerImageAttachmentId"] = .string(attachmentID)
+        }
+        if let version = remote.version {
+            body["expectedVersion"] = .number(Double(version))
+        }
+        do {
+            let value: JSONValue = try await client.authenticatedJSON(
+                "PATCH", path: "/v1/posts/\(remote.postID)/article", body: .object(body)
+            )
+            if let newVersion = ArticleCoAuthoring.version(from: value) {
+                remoteContext?.version = newVersion
+            }
+            remoteConflict = false
+            remoteSaved = true
+        } catch {
+            if ArticleCoAuthoring.isVersionConflict(error) {
+                remoteConflict = true
+                publishError = "This article changed since you opened it, so your copy is out of date. Reload the latest version, then make your changes again — nothing you wrote was saved over the newer version."
+            } else {
+                publishError = (error as? APIError)?.userFacingMessage
+                    ?? "Couldn't save your changes. Try again."
+            }
+        }
+    }
+
+    /// Throws away the local editing copy and loads the article's
+    /// latest version from the server (the conflict path's offer).
+    func reloadRemoteArticle() async {
+        guard let remote = remoteContext, !isPublishing else { return }
+        publishError = nil
+        isPublishing = true
+        defer { isPublishing = false }
+        do {
+            let value = try await client.authenticatedJSON("GET", path: "/v1/posts/\(remote.postID)/article")
+            guard let article = SocialArticle(json: value["article"] ?? value), !article.isSummaryOnly else {
+                throw APIError.invalidResponse
+            }
+            draft = SocialArticleDraft.editing(postID: remote.postID, audience: draft.audience, article: article)
+            remoteContext?.version = ArticleCoAuthoring.version(from: value)
+            remoteContext?.unsupportedKinds = ArticleCoAuthoring.unsupportedRemoteKinds(in: article)
+            images = [:]
+            loadDraftImages()
+            remoteConflict = false
+            remoteSaved = false
+        } catch {
+            publishError = (error as? APIError)?.userFacingMessage
+                ?? "Couldn't reload the latest version. Try again."
         }
     }
 

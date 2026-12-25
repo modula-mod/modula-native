@@ -156,6 +156,15 @@ struct ArticleReaderView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsShare = false
+    /// A-N6: the article's co-author list as the server states it
+    /// (fetched on open; the DTO's accepted byline is the fallback
+    /// until it lands), plus the sheets and state the collaboration
+    /// bar drives.
+    @State private var coAuthorPayload: ArticleCoAuthorsPayload?
+    @State private var showsCoAuthors = false
+    @State private var editorContext: ArticleEditorContext?
+    @State private var respondBusy = false
+    @State private var respondError: String?
     /// Device preference only — no account data, so it rightly survives an
     /// account switch (unlike reading positions, which are purged).
     @AppStorage(ArticleReaderTextScale.storageKey) private var storedTextScale: Double = 1.0
@@ -170,6 +179,14 @@ struct ArticleReaderView: View {
 
     private var textScale: CGFloat { ArticleReaderTextScale.validated(storedTextScale) }
     private var trust: ArticleReaderTrustContext { ArticleReaderTrustContext(post: post) }
+
+    /// A-N6: every co-author row the reader knows about — the fetched
+    /// list wins; before it lands (or if it fails) the article DTO's
+    /// own accepted rows are what the byline and role use.
+    private var allCoAuthors: [ArticleCoAuthor] { coAuthorPayload?.coAuthors ?? article.coAuthors }
+    private var acceptedCoAuthors: [ArticleCoAuthor] { allCoAuthors.filter(\.isAccepted) }
+    private var viewerRole: ArticleViewerRole { app.articleViewerRole(for: post, coAuthors: allCoAuthors) }
+    private var coAuthorRepository: ArticleCoAuthorRepository { ArticleCoAuthorRepository(client: app.client) }
 
     init(post: SocialPost, article: SocialArticle, localImages: [String: UIImage] = [:]) {
         self.post = post
@@ -224,6 +241,25 @@ struct ArticleReaderView: View {
         }
         .background(Color(.systemBackground))
         .task { await loadFullArticleIfNeeded() }
+        .task { await loadCoAuthors() }
+        .sheet(isPresented: $showsCoAuthors) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ArticleCoAuthorsSheet(post: post, isOwner: viewerRole == .owner)
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(item: $editorContext) { context in
+            ArticleEditorView(
+                client: app.client,
+                capabilities: app.postActions.capabilities,
+                remotePost: context.post,
+                remoteArticle: context.article,
+                remoteVersion: context.version,
+                isOwner: context.isOwner
+            )
+        }
         .onDisappear { model.savePosition() }
         .animation(motion, value: model.chromeVisible)
         .modulaSensoryFeedback(.success, trigger: model.copiedTick)
@@ -258,6 +294,100 @@ struct ArticleReaderView: View {
         parts.append(ActivityRelativeTime.string(from: post.createdAt))
         if trust.isEdited { parts.append("Edited") }
         return parts.joined(separator: " · ")
+    }
+
+    // MARK: Co-authoring (A-N6)
+
+    /// The viewer's own business with this article, and nothing else:
+    /// an invitee gets the invitation with Accept / Decline (there is
+    /// no notification type for this — see ArticleCoAuthoring.swift);
+    /// the owner and accepted co-authors get the co-author list and
+    /// the editor. Publish, audience and delete controls do not exist
+    /// in the reader for anyone; in the editor they are owner-only.
+    @ViewBuilder
+    private var collaborationBar: some View {
+        if viewerRole == .invited {
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                Text("\(post.author?.displayName ?? "The author") invited you to co-author this article.")
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                if let respondError {
+                    Text(respondError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+                HStack(spacing: ModulaSpacing.sm) {
+                    Button("Decline") { Task { await respondToInvitation(accept: false) } }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.red)
+                        .disabled(respondBusy)
+                    Button("Accept") { Task { await respondToInvitation(accept: true) } }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(app.appearance.liveAccent)
+                        .disabled(respondBusy)
+                        .accessibilityIdentifier("article.reader.invitation.accept")
+                    if respondBusy { ProgressView() }
+                }
+            }
+            .padding(ModulaSpacing.sm)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+            .accessibilityIdentifier("article.reader.invitation")
+        } else if viewerRole.canEditArticle {
+            HStack(spacing: ModulaSpacing.sm) {
+                Button {
+                    showsCoAuthors = true
+                } label: {
+                    Label("Co-authors", systemImage: "person.2")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(app.appearance.liveAccent)
+                .accessibilityIdentifier("article.reader.coauthors")
+                Button {
+                    Task { await openRemoteEditor() }
+                } label: {
+                    Label("Edit article", systemImage: "pencil")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(app.appearance.liveAccent)
+                .accessibilityIdentifier("article.reader.edit")
+            }
+        }
+    }
+
+    private func loadCoAuthors() async {
+        guard app.auth.isSignedIn, post.kind == .article else { return }
+        if let payload = try? await coAuthorRepository.coAuthors(postID: post.id) {
+            coAuthorPayload = payload
+        }
+    }
+
+    private func respondToInvitation(accept: Bool) async {
+        respondError = nil
+        respondBusy = true
+        defer { respondBusy = false }
+        do {
+            guard let own = allCoAuthors.first(where: { app.isViewer($0.profile) }) else {
+                throw APIError.invalidResponse
+            }
+            try await coAuthorRepository.respond(postID: post.id, coAuthorID: own.id, accept: accept)
+            await loadCoAuthors()
+        } catch {
+            respondError = (error as? APIError)?.userFacingMessage ?? "Couldn't answer that invitation. Try again."
+        }
+    }
+
+    private func openRemoteEditor() async {
+        do {
+            let full = try await coAuthorRepository.fullArticle(postID: post.id)
+            editorContext = ArticleEditorContext(
+                post: post, article: full.article, version: full.version,
+                isOwner: viewerRole == .owner
+            )
+        } catch {
+            respondError = (error as? APIError)?.userFacingMessage ?? "Couldn't open the editor. Try again."
+        }
     }
 
     // MARK: Header
@@ -360,6 +490,10 @@ struct ArticleReaderView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("article.reader.byline")
             }
+            if !acceptedCoAuthors.isEmpty {
+                ArticleBylineView(owner: post.author, coAuthors: acceptedCoAuthors.map(\.profile), avatarSize: 26)
+            }
+            collaborationBar
             Text(article.readingLabel)
                 .font(.caption)
                 .foregroundStyle(.secondary)
