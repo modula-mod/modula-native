@@ -156,6 +156,7 @@ struct ArticleReaderView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsShare = false
+    @State private var showsArticleEditor = false
     /// Device preference only — no account data, so it rightly survives an
     /// account switch (unlike reading positions, which are purged).
     @AppStorage(ArticleReaderTextScale.storageKey) private var storedTextScale: Double = 1.0
@@ -170,6 +171,16 @@ struct ArticleReaderView: View {
 
     private var textScale: CGFloat { ArticleReaderTextScale.validated(storedTextScale) }
     private var trust: ArticleReaderTrustContext { ArticleReaderTrustContext(post: post) }
+
+    /// Edit entry point (A-N1): the author alone — the same primary
+    /// ownership the post edit path requires — and only once the full
+    /// article (with its version) has loaded, because the PATCH needs
+    /// that version as expectedVersion.
+    private var canEditArticle: Bool {
+        post.kind == .article
+            && app.postActions.capabilities.articleEdit
+            && app.postOwnership(for: post).canEditOrDelete
+    }
 
     init(post: SocialPost, article: SocialArticle, localImages: [String: UIImage] = [:]) {
         self.post = post
@@ -237,6 +248,37 @@ struct ArticleReaderView: View {
                 }
             }
             .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsArticleEditor) {
+            Group {
+                if let version = article.version {
+                    let conversion = ArticleEditDraftBuilder.convert(
+                        article: article,
+                        audience: post.audience ?? ModulaPreferences.creatorDefaultAudience.greenfieldValue
+                    )
+                    ArticleEditorView(
+                        client: app.client,
+                        capabilities: app.postActions.capabilities,
+                        draft: conversion.draft,
+                        editing: ArticleEditorStore.EditingContext(
+                            postID: post.id, version: version,
+                            preservedBlocks: conversion.preservedBlocks,
+                            originalHeaderAttachmentID: article.headerImageAttachmentId,
+                            originalHadHeader: article.headerImage != nil,
+                            onUpdated: { updated in
+                                article = updated
+                                model.replaceArticle(updated)
+                            }
+                        )
+                    )
+                } else {
+                    ContentUnavailableView(
+                        "Article still loading",
+                        systemImage: "doc.text",
+                        description: Text("The full article has not loaded yet, so there is no version to edit against.")
+                    )
+                }
+            }
         }
         .sheet(isPresented: $showsShare) {
             Group {
@@ -555,6 +597,11 @@ struct ArticleReaderView: View {
                         .accessibilityLabel("Contents")
                         .accessibilityIdentifier("article.reader.contents")
                         .disabled(article.headings.isEmpty)
+                    if canEditArticle {
+                        Button { showsArticleEditor = true } label: { Image(systemName: "pencil") }
+                            .accessibilityLabel("Edit article")
+                            .accessibilityIdentifier("article.reader.edit")
+                    }
                     Button { showsShare = true } label: { Image(systemName: "square.and.arrow.up") }
                         .accessibilityLabel("Share article")
                         .accessibilityIdentifier("article.reader.share")

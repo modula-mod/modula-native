@@ -183,6 +183,28 @@ extension [SocialArticleSpan] {
     }
 }
 
+extension [SocialArticleSpan] {
+    /// The editor's light markup for these spans (**bold**, _italic_),
+    /// so a published article opened in the editor keeps the formatting
+    /// the editor can represent. Bold wins when a span is both bold and
+    /// italic (the markup parser has no nesting). Spans carrying a link,
+    /// underline or strikethrough are NOT representable — callers must
+    /// preserve those blocks verbatim rather than round-trip them
+    /// through the editor (see ArticleEditDraftBuilder).
+    var editorMarkup: String {
+        map { span in
+            if span.bold { return "**\(span.text)**" }
+            if span.italic { return "_\(span.text)_" }
+            return span.text
+        }.joined()
+    }
+
+    /// Whether every span survives the editor's markup round-trip.
+    var isEditorRepresentable: Bool {
+        allSatisfy { $0.link == nil && !$0.underline && !$0.strikethrough }
+    }
+}
+
 // MARK: - Blocks
 
 enum SocialArticleBlock: Hashable, Sendable {
@@ -368,6 +390,17 @@ struct SocialArticle: Hashable, Sendable {
     let summaryExcerpt: String?
     let summaryReadingMinutes: Int?
     let summaryWordCount: Int?
+    /// Full-article DTO only (GET /v1/posts/:postId/article): the article
+    /// row's optimistic-locking version, sent back as `expectedVersion`
+    /// on PATCH /v1/posts/:postId/article. Nil on feed summaries, which
+    /// carry no version.
+    let version: Int?
+    /// The header image's attachment id, when the DTO lets us derive it
+    /// (find 226's imageUrls map, matched against headerImageUrl). The
+    /// DTO carries only the resolved URL, so this stays nil when it
+    /// cannot be derived — an edit then omits the header field and the
+    /// server keeps the existing header image.
+    let headerImageAttachmentId: String?
 
     var plainText: String {
         blocks.map(\.plainText).filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -424,7 +457,7 @@ struct SocialArticle: Hashable, Sendable {
         self.init(title: title, subtitle: subtitle, headerImage: headerImage, blocks: blocks, summaryExcerpt: nil, summaryReadingMinutes: nil, summaryWordCount: nil)
     }
 
-    init(title: String, subtitle: String?, headerImage: SocialPostMedia?, blocks: [SocialArticleBlock], summaryExcerpt: String?, summaryReadingMinutes: Int?, summaryWordCount: Int?) {
+    init(title: String, subtitle: String?, headerImage: SocialPostMedia?, blocks: [SocialArticleBlock], summaryExcerpt: String?, summaryReadingMinutes: Int?, summaryWordCount: Int?, version: Int? = nil, headerImageAttachmentId: String? = nil) {
         self.title = title
         self.subtitle = subtitle
         self.headerImage = headerImage
@@ -432,6 +465,8 @@ struct SocialArticle: Hashable, Sendable {
         self.summaryExcerpt = summaryExcerpt
         self.summaryReadingMinutes = summaryReadingMinutes
         self.summaryWordCount = summaryWordCount
+        self.version = version
+        self.headerImageAttachmentId = headerImageAttachmentId
     }
 
     /// Single-paragraph article built from long-post text (no article object
@@ -458,6 +493,17 @@ struct SocialArticle: Hashable, Sendable {
             }
         }
         let blocks = rawBlocks.compactMap { SocialArticleBlock(json: $0, imageUrls: imageUrls) }
+        // The header's attachment id: explicit on a nested header object,
+        // otherwise derived from find 226's map by matching the resolved
+        // header URL. Nil when neither works — never guessed.
+        var headerAttachmentID: String? = nil
+        if let headerObject = value["headerImage"] ?? value["header_image"] ?? value["coverImage"] {
+            headerAttachmentID = headerObject["attachmentId"]?.string ?? headerObject["attachment_id"]?.string
+                ?? headerObject["id"]?.string
+        }
+        if headerAttachmentID == nil, let headerURLString = value["headerImageUrl"]?.string {
+            headerAttachmentID = imageUrls.first(where: { $0.value == headerURLString })?.key
+        }
         let summaryExcerpt = value["excerpt"]?.string
         guard !title.isEmpty || !blocks.isEmpty || summaryExcerpt != nil else { return nil }
         var headerImage: SocialPostMedia? = nil
@@ -514,7 +560,9 @@ struct SocialArticle: Hashable, Sendable {
             blocks: blocks,
             summaryExcerpt: summaryExcerpt,
             summaryReadingMinutes: value["readingTimeMinutes"]?.int,
-            summaryWordCount: value["wordCount"]?.int
+            summaryWordCount: value["wordCount"]?.int,
+            version: value["version"]?.int,
+            headerImageAttachmentId: headerAttachmentID
         )
     }
 
@@ -527,7 +575,14 @@ struct SocialArticle: Hashable, Sendable {
             "body": .array(blocks.map { $0.jsonValue() })
         ]
         if let headerImage {
-            object["headerImageAttachmentId"] = .string(headerImage.id)
+            // The real attachment id, never the reader's "header"
+            // placeholder id: an article decoded from headerImageUrl
+            // alone has no known attachment id, and sending the
+            // placeholder would be refused — omit the field instead.
+            let attachmentID = headerImageAttachmentId ?? headerImage.id
+            if attachmentID != "header" {
+                object["headerImageAttachmentId"] = .string(attachmentID)
+            }
         }
         return .object(object)
     }
