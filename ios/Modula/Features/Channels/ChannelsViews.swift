@@ -933,11 +933,87 @@ struct ChannelDetailView: View {
                 }
                 headerActions(channel)
                     .padding(.top, 16)
+                if channel.isFollowing, !channel.isOwner, let preference = channel.notificationPreference {
+                    notificationControls(channel, preference: preference)
+                        .padding(.top, 16)
+                }
                 about(channel)
                     .padding(.top, 18)
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.bottom, 20)
+        }
+    }
+
+    /// A follower's notification control: their level for this channel
+    /// plus a separate mute toggle, exactly as the server holds them.
+    /// Shown only while following and only when the server stated a
+    /// preference — the owner and non-followers have none (the server
+    /// 403s them), so they never see a control that cannot work.
+    /// Notifications are in-app only; the copy never promises push.
+    private func notificationControls(_ channel: BroadcastChannel, preference: ChannelNotificationPreference) -> some View {
+        let busy = store.notificationBusyIDs.contains(channel.id)
+        return VStack(alignment: .leading, spacing: 8) {
+            Menu {
+                Section("Notifications in the app") {
+                    ForEach(ChannelNotificationLevel.allCases, id: \.self) { level in
+                        Button {
+                            if let block = app.channelsMutationBlock {
+                                explainBlock(block)
+                            } else {
+                                Task { await store.updateNotificationPreference(channelID: channel.id, level: level) }
+                            }
+                        } label: {
+                            if preference.level == level {
+                                Label(level.title, systemImage: "checkmark")
+                            } else {
+                                Text(level.title)
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Button {
+                        if let block = app.channelsMutationBlock {
+                            explainBlock(block)
+                        } else {
+                            Task { await store.updateNotificationPreference(channelID: channel.id, muted: !preference.muted) }
+                        }
+                    } label: {
+                        Label(
+                            preference.muted ? "Unmute this channel" : "Mute this channel",
+                            systemImage: preference.muted ? "bell" : "bell.slash"
+                        )
+                    }
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: preference.muted ? "bell.slash" : "bell")
+                    Text(preference.muted ? "Notifications muted" : "Notifications: \(preference.level.title)")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if busy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
+                .contentShape(Capsule())
+                .background(Color.primary.opacity(0.05), in: Capsule())
+                .overlay(Capsule().stroke(Color.primary.opacity(0.16), lineWidth: 1))
+            }
+            .disabled(busy)
+            .accessibilityLabel("Notifications for \(channel.title): \(preference.muted ? "muted" : preference.level.title)")
+            .accessibilityIdentifier("channels.notifications")
+            Text("In the app only. Highlights means pinned, polls and media only. Muting silences this channel without changing your level.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

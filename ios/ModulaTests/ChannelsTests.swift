@@ -28,6 +28,11 @@ final class ChannelsTests: XCTestCase {
             "messageCount": .number(3),
             "followed": .bool(true),
             "owned": .bool(false),
+            "notificationPreference": .object([
+                "channelId": .string("chan-1"),
+                "level": .string("highlights"),
+                "muted": .bool(true),
+            ]),
             "version": .number(2),
             "createdAt": .string("2026-12-04T10:00:00Z"),
             "updatedAt": .string("2026-12-05T10:00:00Z"),
@@ -100,6 +105,48 @@ final class ChannelsTests: XCTestCase {
         XCTAssertEqual(channel?.isOwner, false)
         XCTAssertEqual(channel?.version, 2)
         XCTAssertNotNil(channel?.createdAt)
+        XCTAssertEqual(
+            channel?.notificationPreference,
+            ChannelNotificationPreference(channelId: "chan-1", level: .highlights, muted: true)
+        )
+    }
+
+    func testNotificationPreferenceDecodingPresentNullAndInvalid() {
+        // Null on the channel DTO (not following) stays nil — no invented default.
+        var object: [String: JSONValue] = [:]
+        if case .object(let dict) = channelValue() { object = dict }
+        object["notificationPreference"] = .null
+        XCTAssertNil(BroadcastChannel(json: .object(object))?.notificationPreference)
+        // Absent entirely (older server) also stays nil.
+        object.removeValue(forKey: "notificationPreference")
+        XCTAssertNil(BroadcastChannel(json: .object(object))?.notificationPreference)
+        // An unknown level is not a preference the client may guess at.
+        object["notificationPreference"] = .object([
+            "channelId": .string("chan-1"), "level": .string("sometimes"), "muted": .bool(false),
+        ])
+        XCTAssertNil(BroadcastChannel(json: .object(object))?.notificationPreference)
+        // The standalone preference (GET answer) decodes, and an embedded
+        // one without a channel id falls back to the channel it rode on.
+        let standalone = ChannelNotificationPreference(json: .object([
+            "channelId": .string("chan-9"), "level": .string("none"), "muted": .bool(false),
+        ]))
+        XCTAssertEqual(standalone, ChannelNotificationPreference(channelId: "chan-9", level: .none, muted: false))
+        let embedded = ChannelNotificationPreference(
+            json: .object(["level": .string("all"), "muted": .bool(false)]),
+            fallbackChannelID: "chan-1"
+        )
+        XCTAssertEqual(embedded, ChannelNotificationPreference(channelId: "chan-1", level: .all, muted: false))
+        XCTAssertNil(ChannelNotificationPreference(json: .object(["level": .string("all"), "muted": .bool(false)])))
+    }
+
+    func testNotificationLevelCopyExplainsHighlightsWithoutPromisingPush() {
+        XCTAssertEqual(ChannelNotificationLevel.all.title, "All announcements")
+        XCTAssertEqual(ChannelNotificationLevel.highlights.title, "Highlights only")
+        XCTAssertEqual(ChannelNotificationLevel.none.title, "None")
+        XCTAssertEqual(ChannelNotificationLevel.highlights.detail, "Pinned, polls and media only")
+        for level in ChannelNotificationLevel.allCases {
+            XCTAssertFalse(level.detail.lowercased().contains("push"), "in-app only at this stage")
+        }
     }
 
     func testNullOwnerHandleAndEmptyDescriptionStayNil() {
@@ -752,6 +799,110 @@ final class ChannelsTests: XCTestCase {
         XCTAssertNil(store.actionError)
     }
 
+    // MARK: - Notification preference (server PR #669 contract)
+
+    @MainActor
+    func testNotificationLevelUpdateSendsOnlyTheLevelAndTakesTheServerAnswer() async {
+        let fake = FakeChannelsRepository()
+        let preference = ChannelNotificationPreference(channelId: "chan-1", level: .all, muted: false)
+        let channel = BroadcastChannel(id: "chan-1", title: "News", isFollowing: true,
+                                       notificationPreference: preference, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        fake.notificationResult = ChannelNotificationPreference(channelId: "chan-1", level: .highlights, muted: false)
+        await store.updateNotificationPreference(channelID: "chan-1", level: .highlights)
+        XCTAssertEqual(fake.notificationUpdateCalls, 1)
+        // Partial update: the level went out, muted was not restated.
+        XCTAssertEqual(fake.lastNotificationLevel, .highlights)
+        XCTAssertEqual(fake.lastNotificationMuted, nil)
+        XCTAssertEqual(store.channel(id: "chan-1")?.notificationPreference, fake.notificationResult)
+        XCTAssertNil(store.actionError)
+    }
+
+    @MainActor
+    func testNotificationMuteSendsOnlyMutedAndKeepsTheLevel() async {
+        let fake = FakeChannelsRepository()
+        let preference = ChannelNotificationPreference(channelId: "chan-1", level: .highlights, muted: false)
+        let channel = BroadcastChannel(id: "chan-1", title: "News", isFollowing: true,
+                                       notificationPreference: preference, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        fake.notificationResult = ChannelNotificationPreference(channelId: "chan-1", level: .highlights, muted: true)
+        await store.updateNotificationPreference(channelID: "chan-1", muted: true)
+        XCTAssertEqual(fake.lastNotificationLevel, nil)
+        XCTAssertEqual(fake.lastNotificationMuted, true)
+        // Muting silences; unmuting later restores this same level.
+        XCTAssertEqual(store.channel(id: "chan-1")?.notificationPreference?.level, .highlights)
+        XCTAssertEqual(store.channel(id: "chan-1")?.notificationPreference?.muted, true)
+    }
+
+    @MainActor
+    func testNotificationUpdateFailureRollsBackToThePreviousPreference() async {
+        let fake = FakeChannelsRepository()
+        let preference = ChannelNotificationPreference(channelId: "chan-1", level: .all, muted: false)
+        let channel = BroadcastChannel(id: "chan-1", title: "News", isFollowing: true,
+                                       notificationPreference: preference, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        fake.notificationError = .rejected(403, "FORBIDDEN")
+        await store.updateNotificationPreference(channelID: "chan-1", level: .none)
+        XCTAssertEqual(store.channel(id: "chan-1")?.notificationPreference, preference)
+        XCTAssertEqual(store.actionError, "Only followers can set notifications for this channel.")
+    }
+
+    @MainActor
+    func testNotificationUpdateIsRefusedForOwnerNonFollowerAndMissingPreference() async {
+        let fake = FakeChannelsRepository()
+        fake.notificationResult = ChannelNotificationPreference(channelId: "chan-1", level: .none, muted: false)
+        let preference = ChannelNotificationPreference(channelId: "chan-1", level: .all, muted: false)
+
+        let owner = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true,
+                                     notificationPreference: preference, version: 1)
+        let ownerStore = await seededStore(fake, channel: owner)
+        await ownerStore.updateNotificationPreference(channelID: "chan-1", level: .none)
+
+        let stranger = BroadcastChannel(id: "chan-1", title: "News", isFollowing: false,
+                                        notificationPreference: preference, version: 1)
+        let strangerStore = await seededStore(fake, channel: stranger)
+        await strangerStore.updateNotificationPreference(channelID: "chan-1", muted: true)
+
+        let noPreference = BroadcastChannel(id: "chan-1", title: "News", isFollowing: true, version: 1)
+        let noPrefStore = await seededStore(fake, channel: noPreference)
+        await noPrefStore.updateNotificationPreference(channelID: "chan-1", level: .none)
+
+        XCTAssertEqual(fake.notificationUpdateCalls, 0)
+    }
+
+    @MainActor
+    func testUnfollowClearsThePreferenceAndFailedUnfollowRestoresIt() async {
+        let fake = FakeChannelsRepository()
+        let preference = ChannelNotificationPreference(channelId: "chan-1", level: .highlights, muted: true)
+        let channel = BroadcastChannel(id: "chan-1", title: "News", followerCount: 42, isFollowing: true,
+                                       notificationPreference: preference, version: 1)
+        let store = await seededStore(fake, channel: channel)
+
+        fake.followError = .rejected(500, "INTERNAL")
+        await store.toggleFollow(channel)
+        XCTAssertEqual(store.channel(id: "chan-1")?.isFollowing, true)
+        XCTAssertEqual(store.channel(id: "chan-1")?.notificationPreference, preference)
+
+        fake.followError = nil
+        fake.followResult = ChannelFollowState(channelId: "chan-1", followed: false, followerCount: 41)
+        await store.toggleFollow(store.channel(id: "chan-1")!)
+        XCTAssertEqual(store.channel(id: "chan-1")?.isFollowing, false)
+        XCTAssertNil(store.channel(id: "chan-1")?.notificationPreference)
+    }
+
+    @MainActor
+    func testFollowAppliesThePreferenceTheServerRestates() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "News", followerCount: 42, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        let preference = ChannelNotificationPreference(channelId: "chan-1", level: .all, muted: false)
+        fake.followResult = ChannelFollowState(
+            channelId: "chan-1", followed: true, followerCount: 43, notificationPreference: preference
+        )
+        await store.toggleFollow(channel)
+        XCTAssertEqual(store.channel(id: "chan-1")?.notificationPreference, preference)
+    }
+
 }
 
 /// Scripted repository: pages by `filter|cursor`, one result or error per
@@ -817,6 +968,27 @@ final class FakeChannelsRepository: ChannelsRepository, @unchecked Sendable {
         try await follow(channelID: channelID)
     }
 
+    var notificationResult: ChannelNotificationPreference?
+    var notificationError: APIError?
+    var notificationUpdateCalls = 0
+    var lastNotificationLevel: ChannelNotificationLevel?
+    var lastNotificationMuted: Bool?
+
+    func notificationPreference(channelID: String) async throws -> ChannelNotificationPreference {
+        if let notificationError { throw notificationError }
+        guard let notificationResult else { throw APIError.invalidResponse }
+        return notificationResult
+    }
+
+    func updateNotificationPreference(channelID: String, level: ChannelNotificationLevel?, muted: Bool?) async throws -> ChannelNotificationPreference {
+        notificationUpdateCalls += 1
+        lastNotificationLevel = level
+        lastNotificationMuted = muted
+        if let notificationError { throw notificationError }
+        guard let notificationResult else { throw APIError.invalidResponse }
+        return notificationResult
+    }
+
     func posts(channelID: String, cursor: String?) async throws -> ChannelPostsPage {
         guard let page = postsPages["\(channelID)|\(cursor ?? "")"] else { throw APIError.invalidResponse }
         return page
@@ -870,4 +1042,142 @@ final class ChannelSheetPolicyTests: XCTestCase {
         XCTAssertTrue(ChannelSheetPolicy.composerDirty(text: "Hello", pollOptions: ["", ""]))
         XCTAssertTrue(ChannelSheetPolicy.composerDirty(text: "", pollOptions: ["", "Yes"]))
     }
+}
+
+// MARK: - Notification preference repository, over a stub transport
+
+/// Pins the real request shapes for the PR #669 preference endpoints:
+/// GET and PUT on /v1/channels/:id/notification-preference, the PUT a
+/// partial update that sends only the field being changed. No network
+/// leaves the process.
+final class ChannelNotificationRepositoryTests: XCTestCase {
+    override func tearDown() {
+        ChannelNotifyRouterProtocol.handler = nil
+        ChannelNotifyRouterProtocol.requests = []
+        super.tearDown()
+    }
+
+    private func makeSignedInRepository() async throws -> GreenfieldChannelsRepository {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ChannelNotifyRouterProtocol.self]
+        let client = GreenfieldClient(
+            baseURL: URL(string: "https://chan-notify-\(UUID().uuidString.prefix(8)).modula.test")!,
+            transport: URLSession(configuration: configuration)
+        )
+        _ = try await client.signIn(email: "owner@modula.test", password: "unused-sign-in-password")
+        return GreenfieldChannelsRepository(client: client)
+    }
+
+    private static var tokens: String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let access = formatter.string(from: Date().addingTimeInterval(900))
+        let refresh = formatter.string(from: Date().addingTimeInterval(86_400))
+        return #"{"ok":true,"data":{"accessToken":"access-1","refreshToken":"refresh-1","sessionId":"s","accessExpiresAt":"\#(access)","refreshExpiresAt":"\#(refresh)"}}"#
+    }
+
+    private static let me = #"{"ok":true,"data":{"accountId":"acct-1","primaryHandle":"me","status":"active","email":"owner@modula.test"}}"#
+
+    func testGetNotificationPreferenceRequestAndDecoding() async throws {
+        ChannelNotifyRouterProtocol.handler = { request in
+            switch (request.httpMethod ?? "", request.url?.path ?? "") {
+            case ("POST", "/v1/sessions"): return (200, Self.tokens)
+            case ("GET", "/v1/accounts/me"): return (200, Self.me)
+            case ("GET", "/v1/channels/chan-1/notification-preference"):
+                return (200, #"{"ok":true,"data":{"channelId":"chan-1","level":"highlights","muted":false}}"#)
+            default: return (404, #"{"ok":false,"error":{"code":"NOT_FOUND","message":"no route"}}"#)
+            }
+        }
+        let repository = try await makeSignedInRepository()
+        let preference = try await repository.notificationPreference(channelID: "chan-1")
+        XCTAssertEqual(preference, ChannelNotificationPreference(channelId: "chan-1", level: .highlights, muted: false))
+        let get = ChannelNotifyRouterProtocol.requests.first { $0.method == "GET" && $0.path.hasSuffix("notification-preference") }
+        XCTAssertNotNil(get)
+        XCTAssertTrue(get?.authorization.hasPrefix("Bearer ") ?? false)
+    }
+
+    func testPutNotificationPreferenceIsAPartialUpdate() async throws {
+        nonisolated(unsafe) var putBodies: [JSONValue] = []
+        ChannelNotifyRouterProtocol.handler = { request in
+            switch (request.httpMethod ?? "", request.url?.path ?? "") {
+            case ("POST", "/v1/sessions"): return (200, Self.tokens)
+            case ("GET", "/v1/accounts/me"): return (200, Self.me)
+            case ("PUT", "/v1/channels/chan-1/notification-preference"):
+                if let body = channelNotifyBodyJSON(request) { putBodies.append(body) }
+                return (200, #"{"ok":true,"data":{"channelId":"chan-1","level":"highlights","muted":true}}"#)
+            default: return (404, #"{"ok":false,"error":{"code":"NOT_FOUND","message":"no route"}}"#)
+            }
+        }
+        let repository = try await makeSignedInRepository()
+
+        let byLevel = try await repository.updateNotificationPreference(channelID: "chan-1", level: .highlights, muted: nil)
+        XCTAssertEqual(byLevel.level, .highlights)
+        XCTAssertEqual(putBodies.count, 1)
+        XCTAssertEqual(putBodies.first?["level"]?.string, "highlights")
+        XCTAssertNil(putBodies.first?["muted"], "a level change must not restate muted")
+
+        let byMute = try await repository.updateNotificationPreference(channelID: "chan-1", level: nil, muted: true)
+        XCTAssertEqual(byMute.muted, true)
+        XCTAssertEqual(putBodies.count, 2)
+        XCTAssertEqual(putBodies.last?["muted"]?.bool, true)
+        XCTAssertNil(putBodies.last?["level"], "a mute toggle must not restate the level")
+
+        // The static body builder the repository sends, pinned directly.
+        XCTAssertEqual(
+            GreenfieldChannelsRepository.notificationPreferenceUpdateBody(level: .none, muted: nil),
+            ["level": .string("none")]
+        )
+        XCTAssertEqual(
+            GreenfieldChannelsRepository.notificationPreferenceUpdateBody(level: nil, muted: false),
+            ["muted": .bool(false)]
+        )
+    }
+}
+
+private final class ChannelNotifyRouterProtocol: URLProtocol, @unchecked Sendable {
+    struct RecordedRequest {
+        let method: String
+        let path: String
+        let authorization: String
+    }
+
+    nonisolated(unsafe) static var handler: ((URLRequest) -> (Int, String))?
+    nonisolated(unsafe) static var requests: [RecordedRequest] = []
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.requests.append(RecordedRequest(
+            method: request.httpMethod ?? "",
+            path: request.url?.path ?? "",
+            authorization: request.value(forHTTPHeaderField: "Authorization") ?? ""
+        ))
+        let (status, body) = Self.handler?(request) ?? (500, "{}")
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+private func channelNotifyBodyJSON(_ request: URLRequest) -> JSONValue? {
+    var data = request.httpBody
+    if data == nil, let stream = request.httpBodyStream {
+        stream.open(); defer { stream.close() }
+        var buffer = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let n = stream.read(&chunk, maxLength: chunk.count)
+            if n <= 0 { break }
+            buffer.append(chunk, count: n)
+        }
+        data = buffer
+    }
+    return data.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
 }

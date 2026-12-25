@@ -74,6 +74,7 @@ final class ChannelsStore {
     private(set) var pendingPolls: [String: PendingChannelPoll] = [:]
     private(set) var actionError: String?
     private(set) var followBusyIDs: Set<String> = []
+    private(set) var notificationBusyIDs: Set<String> = []
     private(set) var reactBusyIDs: Set<String> = []
     private(set) var voteBusyIDs: Set<String> = []
     private(set) var deleteBusyIDs: Set<String> = []
@@ -312,15 +313,20 @@ final class ChannelsStore {
         let generation = generation
         let wasFollowing = current.isFollowing
         let previousCount = current.followerCount
+        let previousPreference = current.notificationPreference
         mutateEverywhere(channel.id) {
             $0.isFollowing = !wasFollowing
             $0.followerCount = max(0, previousCount + (wasFollowing ? -1 : 1))
+            // Unfollowing ends the preference with the follow; the
+            // control disappears with it and a rollback restores both.
+            if wasFollowing { $0.notificationPreference = nil }
         }
         // A deep-linked channel may be in no list and not yet in detail.
         if self.channel(id: channel.id) == nil {
             var optimistic = current
             optimistic.isFollowing = !wasFollowing
             optimistic.followerCount = max(0, previousCount + (wasFollowing ? -1 : 1))
+            if wasFollowing { optimistic.notificationPreference = nil }
             detailChannels[channel.id] = optimistic
         }
         do {
@@ -333,6 +339,15 @@ final class ChannelsStore {
             mutateEverywhere(channel.id) {
                 $0.isFollowing = state.followed
                 $0.followerCount = state.followerCount
+                if state.followed {
+                    // The server restates the preference on follow; when
+                    // it does, its version wins over the local copy.
+                    if let preference = state.notificationPreference {
+                        $0.notificationPreference = preference
+                    }
+                } else {
+                    $0.notificationPreference = nil
+                }
             }
             invalidate(.followed)
         } catch {
@@ -340,8 +355,48 @@ final class ChannelsStore {
             mutateEverywhere(channel.id) {
                 $0.isFollowing = wasFollowing
                 $0.followerCount = previousCount
+                $0.notificationPreference = previousPreference
             }
             actionError = Self.friendlyMessage(for: error, notFound: Self.channelUnavailable)
+        }
+    }
+
+    // MARK: - Notification preference
+
+    /// Optimistic, like follow and reactions: the new level or mute state
+    /// shows at once, the server's returned preference replaces it exactly
+    /// on success, and a failure rolls back to the preference that was
+    /// there before. Followers only — the server 403s everyone else, and
+    /// a channel whose preference the server never stated has nothing
+    /// honest to update, so this is a no-op until one arrives.
+    func updateNotificationPreference(channelID: String, level: ChannelNotificationLevel? = nil, muted: Bool? = nil) async {
+        guard level != nil || muted != nil else { return }
+        guard !notificationBusyIDs.contains(channelID) else { return }
+        guard let current = self.channel(id: channelID),
+              current.isFollowing, !current.isOwner,
+              let previous = current.notificationPreference else { return }
+        var optimistic = previous
+        if let level { optimistic.level = level }
+        if let muted { optimistic.muted = muted }
+        guard optimistic != previous else { return }
+        notificationBusyIDs.insert(channelID)
+        defer { notificationBusyIDs.remove(channelID) }
+        let generation = generation
+        mutateEverywhere(channelID) { $0.notificationPreference = optimistic }
+        do {
+            let saved = try await repository.updateNotificationPreference(
+                channelID: channelID, level: level, muted: muted
+            )
+            guard generation == self.generation else { return }
+            mutateEverywhere(channelID) { $0.notificationPreference = saved }
+        } catch {
+            guard generation == self.generation else { return }
+            mutateEverywhere(channelID) { $0.notificationPreference = previous }
+            actionError = Self.friendlyMessage(
+                for: error,
+                notFound: Self.channelUnavailable,
+                forbidden: "Only followers can set notifications for this channel."
+            )
         }
     }
 
@@ -656,6 +711,7 @@ final class ChannelsStore {
         pendingPolls = [:]
         actionError = nil
         followBusyIDs = []
+        notificationBusyIDs = []
         reactBusyIDs = []
         voteBusyIDs = []
         deleteBusyIDs = []
