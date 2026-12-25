@@ -22,6 +22,13 @@ protocol ChannelsRepository: Sendable {
     func deleteChannel(id: String) async throws
     func follow(channelID: String) async throws -> ChannelFollowState
     func unfollow(channelID: String) async throws -> ChannelFollowState
+    /// The viewer's notification preference for a channel they follow.
+    /// The server answers 403 for owners and non-followers, 404 when the
+    /// channel is not visible to the viewer.
+    func notificationPreference(channelID: String) async throws -> ChannelNotificationPreference
+    /// Partial update: only the fields passed are sent, and the server
+    /// answers the full preference after the write.
+    func updateNotificationPreference(channelID: String, level: ChannelNotificationLevel?, muted: Bool?) async throws -> ChannelNotificationPreference
     func posts(channelID: String, cursor: String?) async throws -> ChannelPostsPage
     func postText(channelID: String, text: String) async throws -> ChannelPost
     /// Attaches a poll to an already-posted message. A 409 ("already has a
@@ -128,8 +135,45 @@ actor GreenfieldChannelsRepository: ChannelsRepository {
         return ChannelFollowState(
             channelId: value["channelId"]?.string ?? channelID,
             followed: followed,
-            followerCount: max(0, count)
+            followerCount: max(0, count),
+            notificationPreference: value["notificationPreference"].flatMap {
+                ChannelNotificationPreference(json: $0, fallbackChannelID: channelID)
+            }
         )
+    }
+
+    func notificationPreference(channelID: String) async throws -> ChannelNotificationPreference {
+        try await requirePrimarySession()
+        let value = try await client.authenticatedJSON(
+            "GET",
+            path: "/v1/channels/\(Self.pathEscaped(channelID))/notification-preference"
+        )
+        guard let preference = ChannelNotificationPreference(json: value, fallbackChannelID: channelID) else {
+            throw APIError.invalidResponse
+        }
+        return preference
+    }
+
+    func updateNotificationPreference(channelID: String, level: ChannelNotificationLevel?, muted: Bool?) async throws -> ChannelNotificationPreference {
+        try await requirePrimarySession()
+        let value = try await client.authenticatedJSON(
+            "PUT",
+            path: "/v1/channels/\(Self.pathEscaped(channelID))/notification-preference",
+            body: .object(Self.notificationPreferenceUpdateBody(level: level, muted: muted))
+        )
+        guard let preference = ChannelNotificationPreference(json: value, fallbackChannelID: channelID) else {
+            throw APIError.invalidResponse
+        }
+        return preference
+    }
+
+    /// The PUT body is a partial update by contract: a level change must
+    /// not restate `muted`, and a mute toggle must not restate `level`.
+    static func notificationPreferenceUpdateBody(level: ChannelNotificationLevel?, muted: Bool?) -> [String: JSONValue] {
+        var body: [String: JSONValue] = [:]
+        if let level { body["level"] = .string(level.rawValue) }
+        if let muted { body["muted"] = .bool(muted) }
+        return body
     }
 
     func posts(channelID: String, cursor: String?) async throws -> ChannelPostsPage {

@@ -14,8 +14,10 @@ import Foundation
 //   GET    /v1/channels/:id
 //   PATCH  /v1/channels/:id                    { title?, description?, expectedVersion }
 //   DELETE /v1/channels/:id
-//   POST   /v1/channels/:id/follow             -> { channelId, followed, followerCount }
-//   DELETE /v1/channels/:id/follow             -> same
+//   POST   /v1/channels/:id/follow             -> { channelId, followed, followerCount, notificationPreference }
+//   DELETE /v1/channels/:id/follow             -> same (notificationPreference null)
+//   GET    /v1/channels/:id/notification-preference -> { channelId, level, muted } (followers only)
+//   PUT    /v1/channels/:id/notification-preference { level?, muted? } -> same (partial update)
 //   GET    /v1/channels/:id/messages?limit=&cursor=
 //   POST   /v1/channels/:id/messages           { kind, text?, media? }
 //   DELETE /v1/channels/:id/messages/:messageId
@@ -36,9 +38,15 @@ import Foundation
 //   preserves whatever the server holds.
 //   Channel art is generated on device from the stable channel id; it is
 //   not an uploaded cover and no cover field exists.
-// - Channels are always public. There is no private channel, no search,
-//   no unread state, no mute and no channel notifications on the server,
-//   so none is offered.
+// - Channels are always public. There is no private channel, no search
+//   and no unread state, so none is offered.
+// - Per-channel notification preferences are the server contract of
+//   modula-latest PR #669 (migration 193): a follower picks a level
+//   (all / highlights / none) and can mute the channel, which silences
+//   it without changing the level. Owners and non-followers have no
+//   preference — the server answers 403 — so the UI offers the control
+//   to followers only. Notifications are in-app only at this stage;
+//   nothing here promises push notifications.
 // - Reacting and voting need following the channel (the owner counts);
 //   the server answers 403 otherwise. Blocks and owner mutes hide a
 //   channel behind the same 404 as a deleted one.
@@ -151,6 +159,10 @@ struct BroadcastChannel: Identifiable, Hashable, Sendable {
     var messageCount: Int
     var isFollowing: Bool
     var isOwner: Bool
+    /// The viewer's per-channel notification preference, as the server
+    /// states it. Nil when the viewer is not following (the owner and
+    /// non-followers have no preference) — never invented locally.
+    var notificationPreference: ChannelNotificationPreference?
     /// Server row version, required as `expectedVersion` on edit.
     var version: Int
     let createdAt: Date?
@@ -166,6 +178,7 @@ struct BroadcastChannel: Identifiable, Hashable, Sendable {
         messageCount: Int = 0,
         isFollowing: Bool = false,
         isOwner: Bool = false,
+        notificationPreference: ChannelNotificationPreference? = nil,
         version: Int = 0,
         createdAt: Date? = nil
     ) {
@@ -179,6 +192,7 @@ struct BroadcastChannel: Identifiable, Hashable, Sendable {
         self.messageCount = messageCount
         self.isFollowing = isFollowing
         self.isOwner = isOwner
+        self.notificationPreference = notificationPreference
         self.version = version
         self.createdAt = createdAt
     }
@@ -204,6 +218,9 @@ struct BroadcastChannel: Identifiable, Hashable, Sendable {
             messageCount: max(0, value["messageCount"]?.int ?? 0),
             isFollowing: value["followed"]?.bool ?? false,
             isOwner: value["owned"]?.bool ?? false,
+            notificationPreference: value["notificationPreference"].flatMap {
+                ChannelNotificationPreference(json: $0, fallbackChannelID: id)
+            },
             version: value["version"]?.int ?? 0,
             createdAt: SocialPayloadDecoder.decodeDate(value["createdAt"]?.string)
         )
@@ -222,6 +239,61 @@ struct ChannelFollowState: Hashable, Sendable {
     let channelId: String
     let followed: Bool
     let followerCount: Int
+    /// The viewer's notification preference after the follow change, as
+    /// the server states it (null when not following).
+    var notificationPreference: ChannelNotificationPreference? = nil
+}
+
+/// How much of a channel's activity notifies a follower, in the app.
+/// `all` = every announcement; `highlights` = pinned, poll and media
+/// announcements only; `none` = never. Server values, exactly.
+enum ChannelNotificationLevel: String, CaseIterable, Hashable, Sendable {
+    case all
+    case highlights
+    case none
+
+    var title: String {
+        switch self {
+        case .all: "All announcements"
+        case .highlights: "Highlights only"
+        case .none: "None"
+        }
+    }
+
+    /// One line so the choice is informed, in the menu itself.
+    var detail: String {
+        switch self {
+        case .all: "Every announcement in the app"
+        case .highlights: "Pinned, polls and media only"
+        case .none: "No notifications from this channel"
+        }
+    }
+}
+
+/// A follower's per-channel notification preference (server PR #669).
+/// `muted` is separate from `level` on purpose: muting silences the
+/// channel, and unmuting restores whatever level was chosen.
+struct ChannelNotificationPreference: Hashable, Sendable {
+    let channelId: String
+    var level: ChannelNotificationLevel
+    var muted: Bool
+
+    init(channelId: String, level: ChannelNotificationLevel, muted: Bool) {
+        self.channelId = channelId
+        self.level = level
+        self.muted = muted
+    }
+
+    /// Decodes the preference object. A missing channel id falls back to
+    /// the channel the preference arrived on; an unknown level or a
+    /// non-boolean `muted` makes the whole value nil rather than a guess.
+    init?(json value: JSONValue, fallbackChannelID: String? = nil) {
+        guard let level = value["level"]?.string.flatMap(ChannelNotificationLevel.init(rawValue:)),
+              let muted = value["muted"]?.bool else { return nil }
+        let channelId = value["channelId"]?.string ?? fallbackChannelID
+        guard let channelId, !channelId.isEmpty else { return nil }
+        self.init(channelId: channelId, level: level, muted: muted)
+    }
 }
 
 enum ChannelPostKind: String, Hashable, Sendable {
