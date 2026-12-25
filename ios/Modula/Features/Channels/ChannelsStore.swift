@@ -436,6 +436,37 @@ final class ChannelsStore {
         }
     }
 
+    /// Uploads one picked/recorded media item. Nil on failure, with the
+    /// reason in `actionError`: nothing is posted, and the caller keeps
+    /// the local item and the caption so the owner can retry — the draft
+    /// is never lost to an upload failure.
+    func uploadMedia(_ prepared: PreparedMedia, kind: ChannelMediaKind) async -> ChannelMediaAttachment? {
+        let generation = generation
+        do {
+            let attachment = try await repository.uploadMedia(prepared, kind: kind)
+            guard generation == self.generation else { return nil }
+            return attachment
+        } catch {
+            guard generation == self.generation else { return nil }
+            actionError = Self.friendlyMessage(for: error, notFound: Self.channelUnavailable)
+            return nil
+        }
+    }
+
+    func postMedia(channelID: String, caption: String, media: ChannelMediaAttachment) async -> Bool {
+        let generation = generation
+        do {
+            let post = try await repository.postMedia(channelID: channelID, caption: caption, media: media)
+            guard generation == self.generation else { return false }
+            insertPost(post, channelID: channelID)
+            return true
+        } catch {
+            guard generation == self.generation else { return false }
+            actionError = Self.friendlyMessage(for: error, notFound: Self.channelUnavailable)
+            return false
+        }
+    }
+
     /// Two server calls, one announcement. If the message lands and the
     /// poll does not, the poll stays pending against that exact message —
     /// retrying attaches, it never posts the question again.
