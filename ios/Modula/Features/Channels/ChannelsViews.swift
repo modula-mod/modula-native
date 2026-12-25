@@ -1,6 +1,8 @@
 import SwiftUI
 import AVFoundation
 import AVKit
+import PhotosUI
+import UniformTypeIdentifiers
 
 // Broadcast channels: list, channel page, composer, create, edit.
 // Followers react and vote but cannot reply: there is no reply composer,
@@ -16,9 +18,9 @@ import AVKit
 // What is still deliberately not offered, because the server does not have
 // it or it is not production-real: private channels, server search (the
 // list filter says it only filters what is loaded), unread, mute, channel
-// notifications, members, pinning, sharing, saving, and uploading
-// photo/video/voice announcements (a media message that already exists
-// still renders). There is no cover field, owner name or owner avatar in
+// notifications, members, pinning, sharing and saving. Media announcements
+// (photo / video / voice) ARE offered: they upload through the shared
+// attachments pipeline, the same one posts and web use. There is no cover field, owner name or owner avatar in
 // the DTO: the art is generated on device from the stable channel id and
 // the page says so. No decorative blur on the content surfaces; the shared
 // control's selection indicators do not travel under Reduce Motion.
@@ -52,8 +54,8 @@ enum ChannelSheetPolicy {
         trimmed(title) != trimmed(originalTitle) || trimmed(description) != trimmed(originalDescription)
     }
 
-    static func composerDirty(text: String, pollOptions: [String]) -> Bool {
-        !trimmed(text).isEmpty || pollOptions.contains { !trimmed($0).isEmpty }
+    static func composerDirty(text: String, pollOptions: [String], hasMedia: Bool = false) -> Bool {
+        hasMedia || !trimmed(text).isEmpty || pollOptions.contains { !trimmed($0).isEmpty }
     }
 
     private static func trimmed(_ value: String) -> String {
@@ -2219,15 +2221,22 @@ struct ChannelEditView: View {
     }
 }
 
-// MARK: - Composer (owner only, text and polls)
+// MARK: - Composer (owner only: text, one media item, or a poll)
+//
+// One announcement is exactly one of those three, because that is the
+// server's message model: a poll attaches to a text message, and a media
+// message carries one media item. The single kind picker below is what
+// enforces that — media and poll can never be combined in one post.
 
 enum ChannelComposerKind: String, Hashable, CaseIterable {
     case text
+    case media
     case poll
 
     var title: String {
         switch self {
         case .text: "Announcement"
+        case .media: "Media"
         case .poll: "Poll"
         }
     }
@@ -2235,7 +2244,50 @@ enum ChannelComposerKind: String, Hashable, CaseIterable {
     var symbol: String {
         switch self {
         case .text: "text.quote"
+        case .media: "photo.on.rectangle"
         case .poll: "chart.bar"
+        }
+    }
+}
+
+/// One picked or recorded item, held locally until it uploads. Kept in
+/// the sheet's state across failures: an upload or post failure never
+/// clears it (or the caption), so retrying is always possible.
+private struct ChannelPickedMedia: Identifiable {
+    let id: String
+    let kind: ChannelMediaKind
+    let prepared: PreparedMedia
+    /// Photo bytes, kept only so the chosen photo can be previewed.
+    var photoData: Data? = nil
+
+    var label: String {
+        switch kind {
+        case .photo: "Photo"
+        case .video: "Video"
+        case .voice: "Voice note"
+        }
+    }
+
+    var durationLabel: String? {
+        guard let duration = prepared.duration else { return nil }
+        return ChannelVideoView.durationLabel(duration)
+    }
+}
+
+/// A picked video as a real file copy, because the picker's own file is
+/// only lent for the import (same rule as the posts composer).
+private struct ChannelPickedVideoFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { video in
+            SentTransferredFile(video.url)
+        } importing: { received in
+            let copy = FileManager.default.temporaryDirectory
+                .appendingPathComponent("channel-video-\(UUID().uuidString)")
+                .appendingPathExtension(received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension)
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return ChannelPickedVideoFile(url: copy)
         }
     }
 }
@@ -2255,23 +2307,37 @@ struct ChannelComposerSheet: View {
     /// only ways forward are retrying the attach or keeping the text.
     @State private var attachFailed = false
     @State private var confirmsDiscard = false
+    /// The one media item for a media announcement, and the upload it
+    /// produced. A failed post keeps the upload, so the retry posts the
+    /// same attachment instead of uploading the file twice; picking a
+    /// different item clears the upload.
+    @State private var pickedMedia: ChannelPickedMedia?
+    @State private var uploadedMedia: ChannelMediaAttachment?
+    @State private var photoItem: PhotosPickerItem?
+    @State private var videoItem: PhotosPickerItem?
+    @State private var isPreparingMedia = false
+    @StateObject private var voiceRecorder = ModulaVoiceRecorder()
 
     private var store: ChannelsStore { app.channels }
     private var trimmedText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var textLimit: Int { kind == .poll ? 200 : 5000 }
 
     private var canPost: Bool {
-        guard !isPosting, !attachFailed else { return false }
+        guard !isPosting, !attachFailed, !isPreparingMedia else { return false }
         switch kind {
         case .text:
             return !trimmedText.isEmpty && trimmedText.count <= 5000
+        case .media:
+            // The caption is optional; the item is not. One item only —
+            // the picker is replaced by the item once one is chosen.
+            return pickedMedia != nil && trimmedText.count <= 5000
         case .poll:
             return draftForPosting.isValid
         }
     }
 
     private var isDirty: Bool {
-        ChannelSheetPolicy.composerDirty(text: text, pollOptions: pollDraft.options)
+        ChannelSheetPolicy.composerDirty(text: text, pollOptions: pollDraft.options, hasMedia: pickedMedia != nil)
     }
 
     private var draftForPosting: ChannelPollDraft {
@@ -2298,7 +2364,7 @@ struct ChannelComposerSheet: View {
                 }
                 .padding(.vertical, 4)
             }
-            Section(kind == .poll ? "Poll" : "Announcement") {
+            Section(kind == .poll ? "Poll" : (kind == .media ? "Media announcement" : "Announcement")) {
                 // A picker inside the form rather than page navigation,
                 // so the shared capsule, not text tabs.
                 ModulaSegmentedControl(
@@ -2314,7 +2380,7 @@ struct ChannelComposerSheet: View {
                     .accessibilityIdentifier("channels.composer.public")
                 TextEditor(text: $text)
                     .frame(minHeight: 90)
-                    .accessibilityLabel(kind == .poll ? "Poll question" : "Announcement")
+                    .accessibilityLabel(kind == .poll ? "Poll question" : (kind == .media ? "Caption (optional)" : "Announcement"))
                     .accessibilityIdentifier("channels.composer.text")
                 Text("\(trimmedText.count)/\(textLimit)")
                     .font(.caption)
@@ -2324,12 +2390,8 @@ struct ChannelComposerSheet: View {
             if kind == .poll {
                 pollEditor.disabled(attachFailed)
             }
-            Section {
-                // Said plainly instead of offering pickers whose uploads
-                // followers could not actually open.
-                Text("Announcements and polls for now. Photo, video and voice announcements are not offered yet, because uploaded channel media is not reliably readable by followers.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if kind == .media {
+                mediaEditor.disabled(attachFailed || isPosting)
             }
             if attachFailed {
                 Section("Your poll did not attach") {
@@ -2394,6 +2456,154 @@ struct ChannelComposerSheet: View {
         }
     }
 
+    // MARK: Media picking, recording and preview
+
+    private var mediaEditor: some View {
+        Section("Media") {
+            if let picked = pickedMedia {
+                if picked.kind == .photo, let data = picked.photoData, let image = UIImage(data: data) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                HStack(spacing: 10) {
+                    Image(systemName: picked.kind == .photo ? "photo" : (picked.kind == .video ? "video" : "waveform"))
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(picked.label)
+                            .font(.subheadline.weight(.semibold))
+                        if let duration = picked.durationLabel {
+                            Text(duration)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button("Remove", role: .destructive) {
+                        pickedMedia = nil
+                        uploadedMedia = nil
+                    }
+                    .accessibilityIdentifier("channels.composer.media.remove")
+                }
+                Text("One photo, video or voice note per announcement. The text above becomes its caption.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 16) {
+                    PhotosPicker(selection: $photoItem, matching: .images) {
+                        Label("Photo", systemImage: "photo")
+                    }
+                    .accessibilityIdentifier("channels.composer.media.photo")
+                    PhotosPicker(selection: $videoItem, matching: .videos) {
+                        Label("Video", systemImage: "video")
+                    }
+                    .accessibilityIdentifier("channels.composer.media.video")
+                }
+                if voiceRecorder.isRecording {
+                    ModulaRecordingPill(recorder: voiceRecorder, cancelProgress: 0)
+                    HStack(spacing: 16) {
+                        Button("Stop", systemImage: "stop.circle") {
+                            if let note = voiceRecorder.finish() { useVoiceNote(note) }
+                        }
+                        .accessibilityIdentifier("channels.composer.media.voiceStop")
+                        Button("Cancel recording", role: .destructive) { voiceRecorder.cancel() }
+                    }
+                } else if voiceRecorder.review == nil && voiceRecorder.failure == nil {
+                    Button("Record voice note", systemImage: "mic") {
+                        Task { await voiceRecorder.start() }
+                    }
+                    .accessibilityIdentifier("channels.composer.media.voiceRecord")
+                }
+                ModulaVoiceRecorderStrip(recorder: voiceRecorder, useTitle: "Use voice note") { note in
+                    useVoiceNote(note)
+                }
+                Text("One photo, video or voice note per announcement — a poll can't be added to a media announcement. The text above becomes its caption.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if isPreparingMedia {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Preparing media…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .onChange(of: photoItem) { _, item in
+            guard let item else { return }
+            photoItem = nil
+            Task { await loadPhoto(item) }
+        }
+        .onChange(of: videoItem) { _, item in
+            guard let item else { return }
+            videoItem = nil
+            Task { await loadVideo(item) }
+        }
+    }
+
+    private func setPicked(_ picked: ChannelPickedMedia) {
+        pickedMedia = picked
+        uploadedMedia = nil
+        postError = nil
+    }
+
+    private func loadPhoto(_ item: PhotosPickerItem) async {
+        isPreparingMedia = true
+        defer { isPreparingMedia = false }
+        guard let data = try? await item.loadTransferable(type: Data.self) else {
+            postError = "That photo could not be read. Your caption is still here — try another photo."
+            return
+        }
+        let type = item.supportedContentTypes.first(where: { $0.conforms(to: .image) }) ?? .jpeg
+        let mimeType = type.preferredMIMEType ?? "image/jpeg"
+        let ext = type.preferredFilenameExtension ?? "jpg"
+        let id = UUID().uuidString
+        setPicked(ChannelPickedMedia(
+            id: id, kind: .photo,
+            prepared: PreparedMedia(id: id, kind: .image, data: data, mimeType: mimeType, filename: "Photo.\(ext)", altText: ""),
+            photoData: data
+        ))
+    }
+
+    private func loadVideo(_ item: PhotosPickerItem) async {
+        isPreparingMedia = true
+        defer { isPreparingMedia = false }
+        guard let picked = try? await item.loadTransferable(type: ChannelPickedVideoFile.self) else {
+            postError = "That video could not be read. Your caption is still here — try another video."
+            return
+        }
+        let type = item.supportedContentTypes.first(where: { $0.conforms(to: .movie) }) ?? .mpeg4Movie
+        let mimeType = type.preferredMIMEType ?? "video/mp4"
+        let byteCount = (try? picked.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let duration = try? await AVURLAsset(url: picked.url).load(.duration).seconds
+        let id = UUID().uuidString
+        setPicked(ChannelPickedMedia(
+            id: id, kind: .video,
+            prepared: PreparedMedia(
+                id: id, kind: .video, fileURL: picked.url, mimeType: mimeType,
+                filename: "Video.\(type.preferredFilenameExtension ?? "mp4")", altText: "",
+                byteCount: byteCount, checksum: nil, width: nil, height: nil,
+                duration: duration, pageCount: nil
+            )
+        ))
+    }
+
+    private func useVoiceNote(_ note: ModulaVoiceNote) {
+        let byteCount = (try? note.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let id = UUID().uuidString
+        setPicked(ChannelPickedMedia(
+            id: id, kind: .voice,
+            prepared: PreparedMedia(
+                id: id, kind: .audio, fileURL: note.fileURL, mimeType: "audio/mp4",
+                filename: "Voice note.m4a", altText: "",
+                byteCount: byteCount, checksum: nil, width: nil, height: nil,
+                duration: TimeInterval(note.durationMs) / 1000, pageCount: nil
+            )
+        ))
+    }
+
     private var pollEditor: some View {
         Section("Poll options") {
             ForEach(pollDraft.options.indices, id: \.self) { index in
@@ -2452,6 +2662,31 @@ struct ChannelComposerSheet: View {
                 dismiss()
             } else {
                 postError = store.actionError ?? "Could not post. Try again."
+                store.clearActionError()
+            }
+        case .media:
+            // Upload first, then post — two steps, one retry story. A
+            // failure at either step leaves this sheet exactly as it was
+            // (caption and picked item intact); a failed post also keeps
+            // the finished upload, so the retry does not upload twice.
+            let attachment: ChannelMediaAttachment
+            if let uploadedMedia {
+                attachment = uploadedMedia
+            } else if let pickedMedia {
+                guard let uploaded = await store.uploadMedia(pickedMedia.prepared, kind: pickedMedia.kind) else {
+                    postError = store.actionError ?? "Could not upload. Your caption and media are still here — try again."
+                    store.clearActionError()
+                    return
+                }
+                self.uploadedMedia = uploaded
+                attachment = uploaded
+            } else {
+                return
+            }
+            if await store.postMedia(channelID: channel.id, caption: trimmedText, media: attachment) {
+                dismiss()
+            } else {
+                postError = store.actionError ?? "Could not post. Your caption and media are still here — try again."
                 store.clearActionError()
             }
         case .poll:

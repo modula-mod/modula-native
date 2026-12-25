@@ -201,6 +201,104 @@ final class ChannelsTests: XCTestCase {
         XCTAssertNil(ChannelPost(json: .object(["text": .string("No id")])))
     }
 
+    // MARK: - Media announcements (composer payload, 2026-12-25)
+
+    private func mediaAttachment(
+        kind: ChannelMediaKind = .photo,
+        url: String = "https://api.example.invalid/v1/attachments/att-1/content",
+        mimeType: String? = "image/jpeg",
+        duration: Int? = nil
+    ) -> ChannelMediaAttachment {
+        ChannelMediaAttachment(kind: kind, url: URL(string: url)!, mimeType: mimeType, durationSeconds: duration)
+    }
+
+    func testMediaPayloadBuildsTheServerShapePerKind() {
+        // Photo: kind matches media.kind, caption is the text, no duration.
+        let photo = ChannelMessagePayload.mediaBody(caption: "  Sunset over the harbour  ", media: mediaAttachment())
+        XCTAssertEqual(photo?["kind"], .string("photo"))
+        XCTAssertEqual(photo?["text"], .string("Sunset over the harbour"))
+        XCTAssertEqual(photo?["media"]?["kind"], .string("photo"))
+        XCTAssertEqual(photo?["media"]?["url"], .string("https://api.example.invalid/v1/attachments/att-1/content"))
+        XCTAssertEqual(photo?["media"]?["mimeType"], .string("image/jpeg"))
+        XCTAssertNil(photo?["media"]?["durationSeconds"])
+        XCTAssertNil(photo?["poll"])
+
+        // Video: duration rides along in whole seconds.
+        let video = ChannelMessagePayload.mediaBody(
+            caption: "Clip", media: mediaAttachment(kind: .video, mimeType: "video/mp4", duration: 42)
+        )
+        XCTAssertEqual(video?["kind"], .string("video"))
+        XCTAssertEqual(video?["media"]?["durationSeconds"], .number(42))
+
+        // Voice: duration is required, and an empty caption omits `text`
+        // entirely — the server treats a present string as a real caption.
+        let voice = ChannelMessagePayload.mediaBody(
+            caption: "   ", media: mediaAttachment(kind: .voice, mimeType: "audio/mp4", duration: 7)
+        )
+        XCTAssertEqual(voice?["kind"], .string("voice"))
+        XCTAssertNil(voice?["text"])
+        XCTAssertEqual(voice?["media"]?["durationSeconds"], .number(7))
+
+        // Text bodies never carry media; the two shapes stay exclusive.
+        let text = ChannelMessagePayload.textBody(text: "Hello")
+        XCTAssertEqual(text["kind"], .string("text"))
+        XCTAssertNil(text["media"])
+    }
+
+    func testMediaPayloadRefusesMediaTheServerWouldRefuse() {
+        // Not HTTPS (or carrying credentials): followers must be able to
+        // open the link, and the server refuses it outright.
+        XCTAssertNil(ChannelMessagePayload.mediaBody(caption: "", media: mediaAttachment(url: "http://example.invalid/p.jpg")))
+        XCTAssertNil(ChannelMessagePayload.mediaBody(caption: "", media: mediaAttachment(url: "https://user:pw@example.invalid/p.jpg")))
+        // A photo cannot carry a duration; a voice note cannot post without one.
+        XCTAssertNil(ChannelMessagePayload.mediaBody(caption: "", media: mediaAttachment(duration: 3)))
+        XCTAssertNil(ChannelMessagePayload.mediaBody(caption: "", media: mediaAttachment(kind: .voice, mimeType: "audio/mp4")))
+        // The mime type must match the kind's family.
+        XCTAssertNil(ChannelMessagePayload.mediaBody(caption: "", media: mediaAttachment(mimeType: "video/mp4")))
+        XCTAssertNil(ChannelMessagePayload.mediaBody(
+            caption: "", media: mediaAttachment(kind: .video, mimeType: "video/mp4", duration: 3601)
+        ))
+        XCTAssertNotNil(mediaAttachment(url: "http://example.invalid/p.jpg").validationError)
+        XCTAssertTrue(mediaAttachment().isValid)
+    }
+
+    func testMediaDurationRoundsToWholeServerSeconds() {
+        XCTAssertEqual(ChannelMediaAttachment.durationSeconds(from: 0.4), 1)
+        XCTAssertEqual(ChannelMediaAttachment.durationSeconds(from: 12.4), 12)
+        XCTAssertEqual(ChannelMediaAttachment.durationSeconds(from: 12.6), 13)
+        XCTAssertNil(ChannelMediaAttachment.durationSeconds(from: nil))
+        XCTAssertNil(ChannelMediaAttachment.durationSeconds(from: 0))
+    }
+
+    func testPostedMediaDecodesBackIntoWhatFollowersRender() {
+        // The round trip that matters: what the composer posts is what a
+        // follower's timeline decodes — kind, URL, mime and duration all
+        // survive, for every media kind.
+        for (kind, mime, duration, expectedPostKind, expectedMediaKind) in [
+            (ChannelMediaKind.photo, "image/jpeg", nil, ChannelPostKind.photo, "image"),
+            (.video, "video/mp4", 42, ChannelPostKind.video, "video"),
+            (.voice, "audio/mp4", 7, ChannelPostKind.voiceNote, "audio"),
+        ] as [(ChannelMediaKind, String, Int?, ChannelPostKind, String)] {
+            let body = ChannelMessagePayload.mediaBody(
+                caption: "Caption", media: mediaAttachment(kind: kind, mimeType: mime, duration: duration)
+            )
+            XCTAssertNotNil(body)
+            // The server echoes the stored fields back in the message DTO.
+            let post = ChannelPost(json: .object([
+                "id": .string("m1"), "channelId": .string("chan-1"),
+                "kind": body!["kind"]!, "text": body!["text"]!, "media": body!["media"]!,
+            ]))
+            XCTAssertEqual(post?.kind, expectedPostKind)
+            XCTAssertEqual(post?.text, "Caption")
+            XCTAssertEqual(post?.media.count, 1)
+            XCTAssertEqual(post?.media.first?.kind, expectedMediaKind)
+            XCTAssertEqual(post?.media.first?.mimeType, mime)
+            XCTAssertEqual(post?.media.first?.url?.absoluteString,
+                           "https://api.example.invalid/v1/attachments/att-1/content")
+            XCTAssertEqual(post?.media.first?.duration, duration.map(Double.init))
+        }
+    }
+
     // MARK: - Reactions and poll drafts
 
     func testReactionTypesMatchSharedServerSet() {
@@ -663,6 +761,78 @@ final class ChannelsTests: XCTestCase {
     }
 
     @MainActor
+    func testPostMediaInsertsTheMediaAnnouncementWithItsCaption() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+        let media = mediaAttachment(kind: .video, mimeType: "video/mp4", duration: 42)
+        fake.postMediaResult = ChannelPost(
+            id: "m1", channelID: "chan-1", text: "Watch this", kind: .video,
+            media: [SocialPostMedia(id: "m1-media", url: media.url, altText: nil, kind: "video",
+                                    aspectRatio: nil, mimeType: "video/mp4", duration: 42)]
+        )
+        let posted = await store.postMedia(channelID: "chan-1", caption: "Watch this", media: media)
+        XCTAssertTrue(posted)
+        XCTAssertEqual(fake.postMediaCalls, 1)
+        XCTAssertEqual(fake.lastPostMediaCaption, "Watch this")
+        XCTAssertEqual(fake.lastPostMedia, media)
+        // A media announcement is not a text post and carries no poll:
+        // the two server shapes stay mutually exclusive.
+        XCTAssertEqual(fake.postTextCalls, 0)
+        let post = store.postsState(for: "chan-1").posts.first
+        XCTAssertEqual(post?.kind, .video)
+        XCTAssertEqual(post?.media.first?.url, media.url)
+        XCTAssertNil(post?.poll)
+        XCTAssertEqual(store.channel(id: "chan-1")?.messageCount, 1)
+    }
+
+    @MainActor
+    func testUploadFailurePostsNothingAndReportsTheError() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+        // The upload failing must not lose or post anything: the store
+        // surfaces the error and the composer (which holds the caption
+        // and the picked item) stays open for a retry.
+        fake.uploadError = .rejected(500, "INTERNAL")
+        let prepared = PreparedMedia(id: "local-1", kind: .image, data: Data([0xFF, 0xD8]),
+                                     mimeType: "image/jpeg", filename: "Photo.jpg", altText: "")
+        let uploaded = await store.uploadMedia(prepared, kind: .photo)
+        XCTAssertNil(uploaded)
+        XCTAssertNotNil(store.actionError)
+        XCTAssertEqual(fake.uploadCalls, 1)
+        XCTAssertEqual(fake.postMediaCalls, 0)
+        XCTAssertTrue(store.postsState(for: "chan-1").posts.isEmpty)
+
+        // And a retry after the failure can still succeed.
+        store.clearActionError()
+        fake.uploadError = nil
+        fake.uploadResult = mediaAttachment()
+        let retried = await store.uploadMedia(prepared, kind: .photo)
+        XCTAssertEqual(retried, mediaAttachment())
+        XCTAssertEqual(fake.uploadCalls, 2)
+    }
+
+    @MainActor
+    func testPostMediaFailureReportsTheErrorAndInsertsNothing() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+        fake.postMediaError = .rejected(500, "INTERNAL")
+        let posted = await store.postMedia(channelID: "chan-1", caption: "Caption", media: mediaAttachment())
+        XCTAssertFalse(posted)
+        XCTAssertNotNil(store.actionError)
+        XCTAssertTrue(store.postsState(for: "chan-1").posts.isEmpty)
+        XCTAssertEqual(store.channel(id: "chan-1")?.messageCount, 0)
+    }
+
+    @MainActor
     func testResetForAccountChangeClearsEverything() async {
         let fake = FakeChannelsRepository()
         let channel = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true, version: 1)
@@ -770,6 +940,14 @@ final class FakeChannelsRepository: ChannelsRepository, @unchecked Sendable {
     var lastExpectedVersion: Int?
     var postTextResult: ChannelPost?
     var postTextCalls = 0
+    var postMediaResult: ChannelPost?
+    var postMediaError: APIError?
+    var postMediaCalls = 0
+    var lastPostMediaCaption: String?
+    var lastPostMedia: ChannelMediaAttachment?
+    var uploadResult: ChannelMediaAttachment?
+    var uploadError: APIError?
+    var uploadCalls = 0
     var attachQueue: [Result<ChannelPollUpdate, APIError>] = []
     var attachCalls = 0
     var reactionResult: ChannelPost?
@@ -828,6 +1006,22 @@ final class FakeChannelsRepository: ChannelsRepository, @unchecked Sendable {
         return postTextResult
     }
 
+    func postMedia(channelID: String, caption: String, media: ChannelMediaAttachment) async throws -> ChannelPost {
+        postMediaCalls += 1
+        lastPostMediaCaption = caption
+        lastPostMedia = media
+        if let postMediaError { throw postMediaError }
+        guard let postMediaResult else { throw APIError.invalidResponse }
+        return postMediaResult
+    }
+
+    func uploadMedia(_ prepared: PreparedMedia, kind: ChannelMediaKind) async throws -> ChannelMediaAttachment {
+        uploadCalls += 1
+        if let uploadError { throw uploadError }
+        guard let uploadResult else { throw APIError.invalidResponse }
+        return uploadResult
+    }
+
     func attachPoll(channelID: String, postID: String, draft: ChannelPollDraft) async throws -> ChannelPollUpdate {
         attachCalls += 1
         guard !attachQueue.isEmpty else { throw APIError.invalidResponse }
@@ -869,5 +1063,8 @@ final class ChannelSheetPolicyTests: XCTestCase {
         XCTAssertFalse(ChannelSheetPolicy.composerDirty(text: " ", pollOptions: ["", "  "]))
         XCTAssertTrue(ChannelSheetPolicy.composerDirty(text: "Hello", pollOptions: ["", ""]))
         XCTAssertTrue(ChannelSheetPolicy.composerDirty(text: "", pollOptions: ["", "Yes"]))
+        // A picked media item with an empty caption is still a draft
+        // worth protecting from a swipe-dismiss.
+        XCTAssertTrue(ChannelSheetPolicy.composerDirty(text: "", pollOptions: ["", ""], hasMedia: true))
     }
 }
