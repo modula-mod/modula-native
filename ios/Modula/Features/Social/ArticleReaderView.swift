@@ -143,6 +143,32 @@ enum ArticleReaderTextScale {
     }
 }
 
+/// A-N3: what the reader may offer beyond reading, decided from the post
+/// DTO and the surface the reader was opened from — never guessed.
+/// The editor preview renders this same reader with a stub post
+/// (ArticleEditorStore.previewPost: author nil, counts empty, local
+/// images attached), so nothing here may treat a preview as a live post.
+enum ArticleReaderActions {
+    /// Reactions and comments are post-generic machinery keyed by post
+    /// id — the feed card and the post detail run them for article posts
+    /// through PostActionController and PostCommentsView with no kind
+    /// check anywhere — so the reader footer can run them too, but only
+    /// for a real published post, never for the editor's preview stub.
+    static func engagementOffered(post: SocialPost, hasLocalPreviewImages: Bool) -> Bool {
+        post.author != nil && !hasLocalPreviewImages
+    }
+
+    /// Follow-the-author is offered only to a signed-in reader looking at
+    /// someone else's article. Ownership is the app's one resolution
+    /// (AppEnvironment.postOwnership), so an article by the reader, an
+    /// identity they act as, or a page they hold a role on never offers
+    /// it — and neither does an author with no handle to follow.
+    static func followOffered(post: SocialPost, ownership: PostOwnership, signedIn: Bool) -> Bool {
+        guard signedIn, !ownership.isOwn, let author = post.author else { return false }
+        return !author.handle.isEmpty
+    }
+}
+
 struct ArticleReaderView: View {
     let post: SocialPost
     /// Starts as the feed summary when the post came from a feed; the full
@@ -156,6 +182,8 @@ struct ArticleReaderView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsShare = false
+    @State private var showsComments = false
+    @State private var followBusy = false
     /// Device preference only — no account data, so it rightly survives an
     /// account switch (unlike reading positions, which are purged).
     @AppStorage(ArticleReaderTextScale.storageKey) private var storedTextScale: Double = 1.0
@@ -249,6 +277,43 @@ struct ArticleReaderView: View {
             }
             .modulaSheetStyle()
         }
+        .sheet(isPresented: $showsComments) {
+            Group {
+                PostCommentsSheet(postID: post.id, commentCount: livePost.replyCount, postAuthorID: post.author?.id)
+            }
+            .modulaSheetStyle()
+        }
+        // Follow state comes from the author's own profile session — the
+        // same store the profile surface reads and writes — loaded here
+        // only when the control could actually be offered.
+        .task(id: post.author?.handle) {
+            guard showsFollowAuthor, let author = post.author else { return }
+            await app.profile.loadIfNeeded(
+                .handle(author.handle),
+                handleHint: author.handle,
+                accountHandle: app.auth.account?.primaryHandle,
+                catalogue: app.catalogue.products)
+        }
+    }
+
+    /// The store's current copy of this post, so the footer's counts and
+    /// reaction state follow an action taken here (or anywhere else).
+    private var livePost: SocialPost { app.posts.resolved(post) }
+
+    private var engagementOffered: Bool {
+        ArticleReaderActions.engagementOffered(post: post, hasLocalPreviewImages: !localImages.isEmpty)
+    }
+
+    private var showsFollowAuthor: Bool {
+        ArticleReaderActions.followOffered(
+            post: post, ownership: app.postOwnership(for: post), signedIn: app.auth.isSignedIn)
+    }
+
+    /// The author's loaded profile, once the session lands; the follow
+    /// control renders only from this, so it never shows a guessed state.
+    private var authorProfile: ModulaProfile? {
+        guard let author = post.author, !author.handle.isEmpty else { return nil }
+        return app.profile.session(for: .handle(author.handle), handleHint: author.handle).profile
     }
 
     /// @handle · time · Edited, each part only when the DTO carries it.
@@ -353,6 +418,7 @@ struct ArticleReaderView: View {
                             .accessibilityIdentifier("article.reader.byline")
                     }
                     Spacer(minLength: 0)
+                    followAuthorButton
                 }
             } else {
                 Text(bylineContext)
@@ -491,16 +557,104 @@ struct ArticleReaderView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
+    // MARK: Follow the author
+
+    /// Follow/Following for the article's author, in the byline row. Runs
+    /// through ProfileStore exactly as the profile surface does (optimistic
+    /// state, server copy wins, failure reverts), and renders only once
+    /// the author's real follow state has loaded.
+    @ViewBuilder
+    private var followAuthorButton: some View {
+        if showsFollowAuthor, let author = post.author, let profile = authorProfile {
+            Button {
+                Task { await toggleAuthorFollow(profile) }
+            } label: {
+                Group {
+                    if followBusy {
+                        ProgressView().controlSize(.small)
+                    } else if profile.isFollowing {
+                        Label("Following", systemImage: "checkmark")
+                    } else {
+                        Text("Follow")
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(minHeight: ModulaLayout.minimumTouch)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(profile.isFollowing ? Color.primary : Color.white)
+            .background(
+                profile.isFollowing ? Color.primary.opacity(0.08) : app.appearance.liveAccent,
+                in: Capsule())
+            .disabled(followBusy)
+            .accessibilityLabel(profile.isFollowing
+                ? "Following \(author.displayName). Tap to unfollow"
+                : "Follow \(author.displayName)")
+            .accessibilityIdentifier("article.reader.followAuthor")
+        }
+    }
+
+    /// The feed card's exact reaction path (SharedFeedPostCard.onLike):
+    /// ingest, toggle through PostActionController, then sync the
+    /// visible engagement so every surface agrees.
+    private func toggleReaction() async {
+        let current = app.posts.resolved(post)
+        if !current.liked { app.actingActor.celebrateEngagement(.like) }
+        app.postActions.ingest(current)
+        await app.postActions.toggleLike(current)
+        app.home.syncVisibleEngagement()
+    }
+
+    private func toggleAuthorFollow(_ profile: ModulaProfile) async {
+        guard !followBusy else { return }
+        followBusy = true
+        defer { followBusy = false }
+        let identity = ProfileIdentity.handle(profile.handle)
+        if profile.isFollowing {
+            await app.profile.unfollow(identity: identity, handleHint: profile.handle)
+        } else {
+            await app.profile.follow(
+                identity: identity, handleHint: profile.handle, signedIn: app.auth.isSignedIn)
+            app.actingActor.celebrateEngagement(.follow)
+        }
+    }
+
+    // MARK: Footer
+
     private var footer: some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+        let live = livePost
+        return VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Divider()
             HStack(spacing: ModulaSpacing.md) {
-                Label("\(post.likeCount) reactions", systemImage: "heart")
-                Label("\(post.replyCount) comments", systemImage: "text.bubble")
-                Label("\(post.repostCount) reposts", systemImage: "repeat")
+                if engagementOffered {
+                    // The same post-generic machinery the feed card runs:
+                    // reactions through PostActionController, comments
+                    // through PostCommentsSheet, both keyed by post id.
+                    Button {
+                        Task { await toggleReaction() }
+                    } label: {
+                        Label("\(live.likeCount) reactions",
+                              systemImage: live.liked || live.viewerReaction != nil ? "heart.fill" : "heart")
+                    }
+                    .accessibilityIdentifier("article.reader.react")
+                    Button {
+                        showsComments = true
+                    } label: {
+                        Label("\(live.replyCount) comments", systemImage: "text.bubble")
+                    }
+                    .accessibilityIdentifier("article.reader.comments")
+                } else {
+                    Label("\(live.likeCount) reactions", systemImage: "heart")
+                    Label("\(live.replyCount) comments", systemImage: "text.bubble")
+                }
+                Label("\(live.repostCount) reposts", systemImage: "repeat")
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
+            .buttonStyle(.plain)
             Button("Copy article link") {
                 PostSharing.ifPublic(post, app: app) { server in
                     UIPasteboard.general.string = server.shareURL.absoluteString
@@ -703,6 +857,14 @@ private struct ArticleShareSheet: View {
     let article: SocialArticle
     var onDone: (Bool) -> Void
     @Environment(AppEnvironment.self) private var app
+    @State private var qrCode: ArticleQRCode?
+
+    /// A server-verified public article link, ready to show as a code.
+    struct ArticleQRCode: Identifiable {
+        let id = UUID()
+        let title: String
+        let url: URL
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -710,6 +872,30 @@ private struct ArticleShareSheet: View {
                 id: post.id, authorName: post.author?.displayName,
                 excerpt: article.title.isEmpty ? post.text : article.title,
                 hasMedia: !post.media.isEmpty))
+            Button {
+                // The same checked gate as Copy Link (PostSharing.access
+                // names the QR explicitly): the code encodes only the
+                // link from the server copy, and only when that copy is
+                // public. Anything else explains itself and encodes
+                // nothing.
+                PostSharing.ifPublic(post, app: app, otherwise: { access in
+                    if let reason = access.reason {
+                        app.navigation.flash(reason, symbol: "qrcode")
+                    }
+                }) { server in
+                    let title = ModulaRichText.plainText(article.title)
+                    qrCode = ArticleQRCode(
+                        title: title.isEmpty ? "Article" : title,
+                        url: server.shareURL)
+                }
+            } label: {
+                Label("Show QR code", systemImage: "qrcode")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 20)
+            .accessibilityIdentifier("article.reader.showQR")
             if !article.plainText.isEmpty {
                 Button {
                     // Checked at the tap, against the server copy; a
@@ -728,5 +914,64 @@ private struct ArticleShareSheet: View {
                 .padding(.bottom, 8)
             }
         }
+        .sheet(item: $qrCode) { code in
+            Group {
+                ModulaSheet(sizing: .content()) {
+                    ArticleQRCodeView(title: code.title, url: code.url)
+                }
+            }
+            .modulaSheetStyle()
+        }
+    }
+}
+
+// MARK: - QR code (A-N3)
+
+/// The article's public link as a QR code, rendered on-device with the
+/// app's shared branded QR (ModulaQRMatrix over CoreImage's
+/// CIQRCodeGenerator, the same renderer the identity and call codes
+/// use). The title and the link itself sit alongside the code, so what
+/// the code opens is never a mystery.
+private struct ArticleQRCodeView: View {
+    let title: String
+    let url: URL
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: ModulaSpacing.md) {
+            ModulaSheetHeader("Article QR code", subtitle: "Scan to open this article in modula")
+            if let matrix = ModulaQRMatrix.make(url.absoluteString) {
+                ModulaBrandedQRCode(matrix: matrix, accent: app.appearance.liveAccent) {
+                    Image(systemName: "doc.richtext")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(app.appearance.liveAccent)
+                }
+                .frame(width: 232, height: 232)
+                .padding(20)
+                .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(.white))
+                .accessibilityLabel("QR code for \(title)")
+            } else {
+                Text("This link could not be turned into a QR code.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Text(title)
+                .font(.headline)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(url.absoluteString)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
+            Button("Done") { dismiss() }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(app.appearance.liveAccent)
+                .accessibilityIdentifier("article.qr.done")
+        }
+        .padding(.horizontal, ModulaSpacing.lg)
+        .padding(.bottom, ModulaSpacing.lg)
+        .accessibilityIdentifier("article.qr")
     }
 }
