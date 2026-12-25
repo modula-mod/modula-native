@@ -404,8 +404,10 @@ struct LaunchWordmarkFrameReporter: View {
 /// CinematicIntro follows). A followed link never waits behind it
 /// either: a pending destination skips the flight, as does any
 /// launch whose header never reports (a pushed route restored over
-/// Home, a surface without that header). The flight happens once
-/// per process; a later re-boot (Try Again) gets the plain splash.
+/// Home, a surface without that header). The flight happens at most
+/// once per process, on the first launch that reaches the shell: a
+/// re-boot after a failed first boot can still use it; a re-boot
+/// after a completed flight gets the plain splash and fade.
 private struct LaunchIntroOverlay: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -426,6 +428,12 @@ private struct LaunchIntroOverlay: View {
     /// then there is nothing to hand off.
     @State private var showedSplash = false
     @State private var flightUsed = false
+    /// Whether a destination was pending at any point during this
+    /// boot, latched. It cannot be read at the `.ready` transition
+    /// itself: refreshLaunchState takes the destination in the same
+    /// call that opens the gate, so by the time the overlay runs the
+    /// gate's own property is already clear again.
+    @State private var hadPendingDestination = false
     /// The centred wordmark's measured frame: the flight's start.
     @State private var startFrame: CGRect?
     /// The header's measured frame: the flight's destination.
@@ -454,6 +462,9 @@ private struct LaunchIntroOverlay: View {
         }
         .task(id: app.gate.state) { await driveGateChange() }
         .task(id: phase) { await runSpinnerTimer() }
+        .onChange(of: app.gate.pendingDestination) { _, pending in
+            if pending != nil { hadPendingDestination = true }
+        }
     }
 
     private var splash: some View {
@@ -521,19 +532,28 @@ private struct LaunchIntroOverlay: View {
         switch app.gate.state {
         case .booting:
             if phase == .gone {
-                // A re-boot after the intro finished (Try Again): the
-                // plain splash again, and the header reports anew.
+                // A re-boot after the intro finished: the splash
+                // again, the flight state cleared, the header
+                // reporting anew.
                 app.launchWordmark.arm()
                 flightTarget = nil
                 flightCenter = nil
                 startFrame = nil
+                hadPendingDestination = false
                 phase = .centred
             }
+            // Snapshot pending-ness now, while it can still be seen:
+            // a destination restored at launch is already sitting in
+            // the gate, and one that arrives mid-boot is latched by
+            // the onChange above.
+            if app.gate.pendingDestination != nil { hadPendingDestination = true }
             showedSplash = true
         case .ready:
             guard showedSplash else {
                 // The host arrived after the gate had already opened:
-                // no splash preceded this shell, so no handoff.
+                // no splash preceded this shell, so no handoff — and
+                // nothing for the header to report to any more.
+                app.launchWordmark.disarm()
                 phase = .gone
                 return
             }
@@ -544,6 +564,7 @@ private struct LaunchIntroOverlay: View {
             await fadeOut()
         case .signedOut, .firstRun, .locked, .failed:
             guard showedSplash else {
+                app.launchWordmark.disarm()
                 phase = .gone
                 return
             }
@@ -556,7 +577,7 @@ private struct LaunchIntroOverlay: View {
     /// flight is permitted, stages its start. Returns whether to fly.
     private func prepareFlight() async -> Bool {
         guard !flightUsed, !reduceMotion, !voiceOverEnabled,
-              app.gate.pendingDestination == nil,
+              !hadPendingDestination,
               let start = startFrame else { return false }
         // The shell is building under the still-opaque splash and its
         // header reports within a frame or two. The wait is short and
