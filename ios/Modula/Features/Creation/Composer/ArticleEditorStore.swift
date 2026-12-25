@@ -31,16 +31,45 @@ final class ArticleEditorStore {
     private(set) var accountChangedDuringPublish = false
     var onPublished: ((SocialPost) -> Void)?
 
+    /// Editing an already-published article (A-N1): when set, the
+    /// editor's Publish button becomes Save changes and talks to
+    /// PATCH /v1/posts/:postId/article instead of POST /v1/posts.
+    struct EditingContext {
+        let postID: String
+        var version: Int
+        /// Blocks the editor cannot represent (lists, code, images and
+        /// text carrying links / underline / strikethrough), kept
+        /// verbatim at their original positions on save — never
+        /// silently rewritten or dropped.
+        var preservedBlocks: [(index: Int, block: SocialArticleBlock)]
+        let originalHeaderAttachmentID: String?
+        let originalHadHeader: Bool
+        var onUpdated: ((SocialArticle) -> Void)?
+    }
+
+    private(set) var editing: EditingContext?
+    var isUpdating = false
+    var updateError: String?
+    /// True when the server refused a save because the article changed
+    /// after this editor loaded it (expectedVersion mismatch, 409).
+    var updateConflict = false
+    var updatedArticle: SocialArticle?
+
+    var isEditing: Bool { editing != nil }
+    var hasPreservedBlocks: Bool { !(editing?.preservedBlocks.isEmpty ?? true) }
+
     init(
         draft: SocialArticleDraft? = nil,
         client: GreenfieldClient,
         capabilities: PostBackendCapabilities,
-        onPublished: ((SocialPost) -> Void)? = nil
+        onPublished: ((SocialPost) -> Void)? = nil,
+        editing: EditingContext? = nil
     ) {
         self.draft = draft ?? SocialArticleDraft.fresh(mode: .article)
         self.client = client
         self.capabilities = capabilities
         self.onPublished = onPublished
+        self.editing = editing
         loadDraftImages()
         // A draft restored with an unconfirmed attempt (the app died, or
         // the response was lost last time) says so before anyone edits
@@ -68,10 +97,16 @@ final class ArticleEditorStore {
     var articleCharCount: Int {
         draft.title.count + draft.subtitle.count
             + draft.blocks.reduce(0) { $0 + $1.text.count }
+            + (editing?.preservedBlocks.reduce(0) { $0 + $1.block.plainText.count } ?? 0)
     }
 
     var articleImageCount: Int {
-        draft.blocks.reduce(0) { $0 + ($1.image == nil ? 0 : 1) } + (draft.headerImage == nil ? 0 : 1)
+        let preservedImages = (editing?.preservedBlocks ?? []).filter {
+            if case .image = $0.block { return true }
+            return false
+        }.count
+        return draft.blocks.reduce(0) { $0 + ($1.image == nil ? 0 : 1) }
+            + (draft.headerImage == nil ? 0 : 1) + preservedImages
     }
 
     var validationMessage: String? {
@@ -94,7 +129,8 @@ final class ArticleEditorStore {
             block.kind != "divider"
                 && (!block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || block.image != nil)
         }
-        if !hasBody { return "Add at least one paragraph to your article." }
+        let hasPreserved = !(editing?.preservedBlocks.isEmpty ?? true)
+        if !hasBody && !hasPreserved { return "Add at least one paragraph to your article." }
         return nil
     }
 
@@ -102,17 +138,20 @@ final class ArticleEditorStore {
 
     var publishLabel: String { mode == .longPost ? "Publish long post" : "Publish article" }
 
-    /// Honest gate: the server type has shipped in the backend (server PR
-    /// 363, migration 156) but the capabilities flags stay off until the
-    /// production deploy carrying it lands. Same pattern as the poll flag —
-    /// the editor stays fully usable (compose, preview, save draft) and says
-    /// so instead of failing against a server that does not have the type
-    /// yet.
+    /// Honest gate: publishing shipped in the backend (server PR 363,
+    /// migration 156) and Step 0 (2026-12-25) verified it live in
+    /// production, so both flags are on and this returns nil in the
+    /// shipped configuration. The gate remains the one truthful place a
+    /// future capability change would speak from — it must never claim
+    /// the server isn't live when it is.
     var publishGateMessage: String? {
-        if mode == .longPost {
-            return capabilities.longPostPublish ? nil : "Long posts aren’t live on the server yet. Your draft is saved on this device."
+        if editing != nil {
+            return capabilities.articleEdit ? nil : "Editing a published article isn't available right now. You can still save your changes as a draft on this device."
         }
-        return capabilities.articlePublish ? nil : "Articles aren’t live on the server yet. Your draft is saved on this device."
+        if mode == .longPost {
+            return capabilities.longPostPublish ? nil : "Long posts can't be published right now. Your draft is saved on this device."
+        }
+        return capabilities.articlePublish ? nil : "Articles can't be published right now. Your draft is saved on this device."
     }
 
     // MARK: Preview
@@ -513,6 +552,126 @@ final class ArticleEditorStore {
         }
     }
 
+    // MARK: Edit a published article (A-N1)
+
+    /// Saves changes to a published article via
+    /// PATCH /v1/posts/:postId/article with the version this editor
+    /// loaded as `expectedVersion`. New images upload first, exactly
+    /// like publish. A version conflict is reported as a conflict —
+    /// the user's copy is out of date and they are offered a reload —
+    /// never overwritten silently and never dressed up as success.
+    func updateArticle() async {
+        guard var context = editing, !isUpdating, !accountChangedDuringPublish else { return }
+        updateError = nil
+        updateConflict = false
+        if let problem = validationMessage {
+            updateError = problem
+            return
+        }
+        guard capabilities.articleEdit else {
+            updateError = "Editing a published article isn't available right now."
+            return
+        }
+        isUpdating = true
+        defer { isUpdating = false }
+        let capturedAccountID = await client.currentAccountID()
+        do {
+            try await uploadPendingImages(capturedAccountID: capturedAccountID)
+        } catch {
+            updateError = (error as? APIError)?.userFacingMessage
+                ?? "Couldn't upload your images, so nothing was saved."
+            return
+        }
+        guard ArticlePublishIdentity.accountStillCurrent(
+            capturedAccountID: capturedAccountID,
+            currentAccountID: await client.currentAccountID()
+        ) else {
+            accountChangedDuringPublish = true
+            updateError = "The account changed while saving, so nothing was saved. Close this editor."
+            return
+        }
+        var body: [String: JSONValue] = [
+            "expectedVersion": .number(Double(context.version)),
+            "title": .string(draft.title),
+            "body": .array(mergedBodyJSON())
+        ]
+        if let header = draft.headerImage {
+            // A newly uploaded or derived attachment id is sent. An
+            // unchanged header whose id could not be derived is
+            // omitted, which the server reads as "keep the header".
+            if let remote = header.remoteAttachmentID {
+                body["headerImageAttachmentId"] = .string(remote)
+            }
+        } else if context.originalHadHeader {
+            body["headerImageAttachmentId"] = .null
+        }
+        do {
+            let value: JSONValue = try await client.authenticatedJSON(
+                "PATCH", path: "/v1/posts/\(context.postID)/article", body: .object(body)
+            )
+            guard let updated = SocialArticle(json: value["article"] ?? value), !updated.isSummaryOnly else {
+                throw APIError.invalidResponse
+            }
+            context.version = updated.version ?? context.version + 1
+            editing = context
+            updatedArticle = updated
+            context.onUpdated?(updated)
+        } catch {
+            if ArticlePublishIdentity.isArticleVersionConflict(error) {
+                updateConflict = true
+                updateError = "This article has changed since you opened it, so your copy is out of date. Reload the latest version to see what's live — nothing you typed has been saved to the server, and reloading will replace what's in this editor."
+            } else {
+                updateError = (error as? APIError)?.userFacingMessage
+                    ?? "Couldn't save your changes. Try again."
+            }
+        }
+    }
+
+    /// Replaces the editor's contents with the server's current
+    /// version of the article (the conflict path's reload offer).
+    func reloadLatestArticle() async {
+        guard let context = editing, !isUpdating else { return }
+        isUpdating = true
+        defer { isUpdating = false }
+        do {
+            let value: JSONValue = try await client.authenticatedJSON(
+                "GET", path: "/v1/posts/\(context.postID)/article"
+            )
+            guard let full = SocialArticle(json: value["article"] ?? value),
+                  !full.isSummaryOnly, let version = full.version else {
+                throw APIError.invalidResponse
+            }
+            let conversion = ArticleEditDraftBuilder.convert(article: full, audience: draft.audience)
+            var newDraft = conversion.draft
+            newDraft.id = draft.id
+            draft = newDraft
+            loadDraftImages()
+            editing = EditingContext(
+                postID: context.postID, version: version,
+                preservedBlocks: conversion.preservedBlocks,
+                originalHeaderAttachmentID: full.headerImageAttachmentId,
+                originalHadHeader: full.headerImage != nil,
+                onUpdated: context.onUpdated
+            )
+            updateConflict = false
+            updateError = nil
+            updatedArticle = full
+        } catch {
+            updateError = (error as? APIError)?.userFacingMessage
+                ?? "Couldn't reload the latest version. Your edits are still here."
+        }
+    }
+
+    /// The full body for a PATCH: the editor's blocks in order, with
+    /// preserved blocks re-inserted at their original positions.
+    private func mergedBodyJSON() -> [JSONValue] {
+        var json = previewArticle.blocks.map { $0.jsonValue() }
+        for entry in (editing?.preservedBlocks ?? []).sorted(by: { $0.index < $1.index }) {
+            json.insert(entry.block.jsonValue(), at: min(entry.index, json.count))
+        }
+        return json
+    }
+
     /// The wire body without the idempotency key: exactly what the
     /// attempt fingerprint is taken over.
     private func publishPayload() -> [String: JSONValue] {
@@ -694,6 +853,21 @@ enum ArticlePublishIdentity {
     /// Confirmed not published: local pre-flight (unconfigured,
     /// unauthenticated, secure storage, step-up) and the remaining 4xx
     /// refusals, which the server answered without acting.
+    /// Whether an error is the article version conflict: the server's
+    /// CONFLICT domain error (409) from PATCH /v1/posts/:id/article
+    /// when `expectedVersion` no longer matches the article row.
+    static func isArticleVersionConflict(_ error: Error) -> Bool {
+        guard let api = error as? APIError else { return false }
+        switch api {
+        case .rejected(let status, let code),
+             .dependencyRejected(let status, let code, _),
+             .reasonRejected(let status, let code, _):
+            return status == 409 || code == "CONFLICT"
+        default:
+            return false
+        }
+    }
+
     static func outcomeIsUnknown(_ error: Error) -> Bool {
         guard let api = error as? APIError else { return true }
         switch api {
@@ -705,5 +879,66 @@ enum ArticlePublishIdentity {
         case .unconfigured, .unauthenticated, .secureStorage, .stepUpRequired:
             return false
         }
+    }
+}
+
+// MARK: - Published article -> editor draft (A-N1)
+
+/// Converts a published article (from GET /v1/posts/:postId/article)
+/// into an editor draft plus the blocks the editor cannot represent.
+/// Representable blocks (paragraph / heading / quote with bold and
+/// italic only, dividers) become editable draft blocks. Everything
+/// else — lists, code, images, and text carrying a link, underline or
+/// strikethrough — is preserved verbatim and re-inserted at its
+/// original position on save, so opening an article in the editor can
+/// never silently rewrite or drop a part of it. The editor says so
+/// when an article has preserved parts.
+enum ArticleEditDraftBuilder {
+    struct Conversion {
+        var draft: SocialArticleDraft
+        var preservedBlocks: [(index: Int, block: SocialArticleBlock)]
+    }
+
+    static func convert(article: SocialArticle, audience: String) -> Conversion {
+        var draftBlocks: [SocialArticleDraft.ArticleDraftBlock] = []
+        var preserved: [(index: Int, block: SocialArticleBlock)] = []
+        for (index, block) in article.blocks.enumerated() {
+            switch block {
+            case .paragraph(let spans) where spans.isEditorRepresentable:
+                draftBlocks.append(SocialArticleDraft.ArticleDraftBlock(
+                    id: UUID().uuidString, kind: "paragraph", text: spans.editorMarkup, image: nil))
+            case .heading(let level, let spans) where spans.isEditorRepresentable:
+                draftBlocks.append(SocialArticleDraft.ArticleDraftBlock(
+                    id: UUID().uuidString, kind: "heading\(level)", text: spans.editorMarkup, image: nil))
+            case .quote(let spans) where spans.isEditorRepresentable:
+                draftBlocks.append(SocialArticleDraft.ArticleDraftBlock(
+                    id: UUID().uuidString, kind: "quote", text: spans.editorMarkup, image: nil))
+            case .divider:
+                draftBlocks.append(SocialArticleDraft.ArticleDraftBlock(
+                    id: UUID().uuidString, kind: "divider", text: "", image: nil))
+            default:
+                preserved.append((index: index, block: block))
+            }
+        }
+        if draftBlocks.isEmpty && preserved.isEmpty {
+            draftBlocks.append(SocialArticleDraft.ArticleDraftBlock(
+                id: UUID().uuidString, kind: "paragraph", text: "", image: nil))
+        }
+        let header: SocialArticleDraft.ArticleDraftImage? = article.headerImage.map { media in
+            SocialArticleDraft.ArticleDraftImage(
+                id: article.headerImageAttachmentId ?? media.id,
+                fileName: nil,
+                altText: media.altText ?? "",
+                remoteAttachmentID: article.headerImageAttachmentId,
+                remoteURLString: media.url?.absoluteString,
+                mimeType: nil
+            )
+        }
+        let draft = SocialArticleDraft(
+            id: UUID().uuidString, mode: .article, longPostText: "",
+            title: article.title, subtitle: "", headerImage: header,
+            blocks: draftBlocks, audience: audience, updatedAt: Date()
+        )
+        return Conversion(draft: draft, preservedBlocks: preserved)
     }
 }
