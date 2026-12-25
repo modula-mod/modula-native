@@ -16,7 +16,7 @@ import AVKit
 // What is still deliberately not offered, because the server does not have
 // it or it is not production-real: private channels, server search (the
 // list filter says it only filters what is loaded), unread, mute, channel
-// notifications, members, pinning, sharing, saving, and uploading
+// notifications, members, sharing, saving, and uploading
 // photo/video/voice announcements (a media message that already exists
 // still renders). There is no cover field, owner name or owner avatar in
 // the DTO: the art is generated on device from the stable channel id and
@@ -1164,6 +1164,13 @@ struct ChannelDetailView: View {
                         onDelete: { postToDelete = $0 }
                     )
                     .onAppear {
+                        // Record the view once per announcement per
+                        // session (the store keeps the set); silent on
+                        // failure, and guests / non-primary identities
+                        // send nothing — the server refuses both.
+                        if app.channelsMutationBlock == nil {
+                            Task { await store.recordView(channelID: channelID, postID: post.id) }
+                        }
                         if post.id == state.posts.last?.id {
                             Task { await store.loadMorePosts(channelID) }
                         }
@@ -1329,6 +1336,13 @@ struct ChannelPostRow: View {
                     }
                 }
                 Spacer(minLength: 4)
+                if post.isPinned {
+                    Label("Pinned", systemImage: "pin.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(app.appearance.liveAccent)
+                        .labelStyle(.titleAndIcon)
+                        .accessibilityIdentifier("channels.post.pinned.\(post.id)")
+                }
                 if post.kind != .text {
                     Label(post.kind.title, systemImage: post.kind.symbol)
                         .font(.caption.weight(.medium))
@@ -1337,6 +1351,20 @@ struct ChannelPostRow: View {
                 }
                 if channel.isOwner && app.channelsMutationBlock == nil {
                     Menu {
+                        Button {
+                            Task {
+                                await store.setPinned(
+                                    channelID: channel.id, postID: post.id, pinned: !post.isPinned
+                                )
+                            }
+                        } label: {
+                            Label(
+                                post.isPinned ? "Unpin announcement" : "Pin announcement",
+                                systemImage: post.isPinned ? "pin.slash" : "pin"
+                            )
+                        }
+                        .disabled(store.pinBusyIDs.contains(post.id))
+                        .accessibilityIdentifier("channels.post.pin.\(post.id)")
                         if pollIsOpen && post.pollVersion != nil {
                             Button {
                                 confirmCancelPoll = true
@@ -1376,6 +1404,16 @@ struct ChannelPostRow: View {
                     ChannelPollView(channelID: channel.id, post: post, poll: poll, canInteract: canInteract)
                 }
                 reactionRow
+                // The server sends a view count only to the announcement's
+                // author (the channel owner); for everyone else the field
+                // is null and nothing renders here.
+                if let viewCount = post.viewCount {
+                    Label(ChannelViewCountPresentation.label(for: viewCount), systemImage: "eye")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("\(ChannelViewCountPresentation.label(for: viewCount)) on this announcement")
+                        .accessibilityIdentifier("channels.post.views.\(post.id)")
+                }
             }
             .padding(.leading, indent)
             .padding(.top, 10)

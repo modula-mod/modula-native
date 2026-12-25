@@ -23,6 +23,17 @@ import Foundation
 //   POST   /v1/channels/:id/messages/:messageId/poll       { question?, options, closesAt }
 //   GET    /v1/channels/:id/messages/:messageId/poll
 //   POST   /v1/channels/:id/messages/:messageId/poll/vote  { optionId }
+//   POST   /v1/channels/:id/messages/:messageId/pin        -> full message, pinnedAt set
+//   DELETE /v1/channels/:id/messages/:messageId/pin        -> full message, pinnedAt null
+//   POST   /v1/channels/:id/messages/:messageId/view       -> { channelId, messageId, viewed, counted, viewCount }
+//
+// Pin and view contracts come from server PRs modula-latest #665 (pin,
+// migration 191) and #663 (view counts, migration 192), built against
+// their stated contracts: one pin per channel (pinning another
+// announcement replaces it), the message list returns the pinned
+// announcement first, and `viewCount` is populated only for the message
+// author (the channel owner) — it is null for everyone else, and the UI
+// shows a count only where the server sent one.
 //
 // Truths the UI must not paper over:
 // - A channel DTO carries ownerActorId + ownerHandle (nullable) and NO
@@ -379,8 +390,18 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
     var pollAllowsVoteChanges: Bool
     var reactions: [ChannelReactionCount]
     var viewerReaction: String?
+    /// When this announcement was pinned, or nil. One pin per channel:
+    /// the server replaces the previous pin when another announcement is
+    /// pinned, and its list returns the pinned announcement first.
+    var pinnedAt: Date?
+    /// How many people have viewed this announcement. The server sends
+    /// this only to the message author (the channel owner); it is nil
+    /// for every other reader and the UI renders nothing then.
+    var viewCount: Int?
     let version: Int
     let createdAt: Date?
+
+    var isPinned: Bool { pinnedAt != nil }
 
     var totalReactions: Int { reactions.reduce(0) { $0 + max($1.count, 0) } }
 
@@ -432,6 +453,8 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
         pollAllowsVoteChanges: Bool = true,
         reactions: [ChannelReactionCount] = [],
         viewerReaction: String? = nil,
+        pinnedAt: Date? = nil,
+        viewCount: Int? = nil,
         version: Int = 0,
         createdAt: Date? = nil
     ) {
@@ -449,6 +472,8 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
         self.pollAllowsVoteChanges = pollAllowsVoteChanges
         self.reactions = reactions
         self.viewerReaction = viewerReaction
+        self.pinnedAt = pinnedAt
+        self.viewCount = viewCount
         self.version = version
         self.createdAt = createdAt
     }
@@ -481,6 +506,8 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
             pollAllowsVoteChanges: pollUpdate?.allowsVoteChanges ?? true,
             reactions: Self.reactionCounts(from: value["reactions"], viewerReaction: viewerReaction),
             viewerReaction: viewerReaction,
+            pinnedAt: SocialPayloadDecoder.decodeDate(value["pinnedAt"]?.string),
+            viewCount: value["viewCount"]?.int.map { max(0, $0) },
             version: value["version"]?.int ?? 0,
             createdAt: SocialPayloadDecoder.decodeDate(value["createdAt"]?.string)
         )
@@ -538,6 +565,28 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
 struct ChannelPostsPage: Sendable {
     var items: [ChannelPost]
     var nextCursor: String?
+}
+
+/// The server's answer to recording a view (server PR #663). `counted`
+/// is true only on the viewer's first view of the announcement.
+/// `viewCount` follows the same rule as the message DTO: a number only
+/// for the message author (the channel owner), null for everyone else.
+struct ChannelMessageViewResult: Hashable, Sendable {
+    let channelId: String
+    let messageId: String
+    let viewed: Bool
+    let counted: Bool
+    let viewCount: Int?
+}
+
+/// How an owner-facing view count reads. Pure, so the wording is pinned
+/// in tests; a count is only ever formatted from a number the server
+/// actually sent — nil never reaches this.
+enum ChannelViewCountPresentation {
+    static func label(for viewCount: Int) -> String {
+        let count = max(0, viewCount)
+        return "\(count.formatted(.number)) \(count == 1 ? "view" : "views")"
+    }
 }
 
 /// Poll draft for a channel announcement. Same rules as the server's post

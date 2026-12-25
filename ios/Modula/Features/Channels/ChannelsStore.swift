@@ -77,6 +77,12 @@ final class ChannelsStore {
     private(set) var reactBusyIDs: Set<String> = []
     private(set) var voteBusyIDs: Set<String> = []
     private(set) var deleteBusyIDs: Set<String> = []
+    private(set) var pinBusyIDs: Set<String> = []
+
+    /// Announcements this session has already recorded a view for. The
+    /// server dedupes views permanently; this set is about traffic —
+    /// at most one view request per announcement per session.
+    @ObservationIgnored private var recordedViewIDs: Set<String> = []
 
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var epochs: [String: Int] = [:]
@@ -521,6 +527,95 @@ final class ChannelsStore {
         }
     }
 
+    // MARK: - Pin and views
+
+    /// Optimistic pin / unpin, following the reaction pattern: flip
+    /// locally, let the server's returned message win, restore the whole
+    /// snapshot on failure. Pinning is single-pin per channel, so the
+    /// optimistic flip clears any other announcement's pin and moves
+    /// the newly pinned one to the top — the order the server's list
+    /// returns. Unpinning clears the pin and refetches the list on
+    /// success, because the announcement's place in newest-first order
+    /// is the server's to state, not the client's to guess.
+    func setPinned(channelID: String, postID: String, pinned: Bool) async {
+        guard !pinBusyIDs.contains(postID) else { return }
+        var state = postsState(for: channelID)
+        guard let index = state.posts.firstIndex(where: { $0.id == postID }) else { return }
+        guard state.posts[index].isPinned != pinned else { return }
+        pinBusyIDs.insert(postID)
+        defer { pinBusyIDs.remove(postID) }
+        let generation = generation
+        let previous = state.posts
+        if pinned {
+            for i in state.posts.indices { state.posts[i].pinnedAt = nil }
+            state.posts[index].pinnedAt = Date()
+            state.posts = Self.pinnedFirst(state.posts)
+        } else {
+            state.posts[index].pinnedAt = nil
+        }
+        postsByChannel[channelID] = state
+        do {
+            let updated = pinned
+                ? try await repository.pinMessage(channelID: channelID, postID: postID)
+                : try await repository.unpinMessage(channelID: channelID, postID: postID)
+            guard generation == self.generation else { return }
+            var state = postsState(for: channelID)
+            if let index = state.posts.firstIndex(where: { $0.id == postID }) {
+                state.posts[index].pinnedAt = updated.pinnedAt
+                state.posts[index].viewCount = updated.viewCount
+            }
+            if pinned {
+                // The returned message is the only pin now; no other row
+                // may keep a stale pin from before the replacement.
+                for i in state.posts.indices where state.posts[i].id != postID {
+                    state.posts[i].pinnedAt = nil
+                }
+                state.posts = Self.pinnedFirst(state.posts)
+            }
+            postsByChannel[channelID] = state
+            if !pinned {
+                await refreshPosts(channelID)
+            }
+        } catch {
+            guard generation == self.generation else { return }
+            var state = postsState(for: channelID)
+            state.posts = previous
+            postsByChannel[channelID] = state
+            actionError = Self.friendlyMessage(
+                for: error,
+                notFound: "That announcement is not available any more.",
+                forbidden: pinned
+                    ? "Only the channel owner can pin an announcement."
+                    : "Only the channel owner can unpin an announcement."
+            )
+        }
+    }
+
+    /// Stable partition: pinned announcements first, everything else in
+    /// its existing (server) order.
+    private static func pinnedFirst(_ posts: [ChannelPost]) -> [ChannelPost] {
+        posts.filter { $0.isPinned } + posts.filter { !$0.isPinned }
+    }
+
+    /// Fire-and-forget view recording, in the spirit of the reels view
+    /// caller: once per announcement per session, every failure silent,
+    /// and reading never waits on it. When the server counts this view
+    /// and sends the owner their updated count, that number replaces
+    /// the one on screen — it is only ever sent to the author, so a
+    /// follower's row gains no count from this.
+    func recordView(channelID: String, postID: String) async {
+        let key = "\(channelID)|\(postID)"
+        guard !recordedViewIDs.contains(key) else { return }
+        recordedViewIDs.insert(key)
+        let generation = generation
+        guard let result = try? await repository.recordView(channelID: channelID, postID: postID) else { return }
+        guard generation == self.generation, result.counted, let viewCount = result.viewCount else { return }
+        var state = postsState(for: channelID)
+        guard let index = state.posts.firstIndex(where: { $0.id == postID }) else { return }
+        state.posts[index].viewCount = viewCount
+        postsByChannel[channelID] = state
+    }
+
     // MARK: - React and vote
 
     func toggleReaction(channelID: String, postID: String, type: String) async {
@@ -659,6 +754,8 @@ final class ChannelsStore {
         reactBusyIDs = []
         voteBusyIDs = []
         deleteBusyIDs = []
+        pinBusyIDs = []
+        recordedViewIDs = []
     }
 
     static let channelUnavailable =

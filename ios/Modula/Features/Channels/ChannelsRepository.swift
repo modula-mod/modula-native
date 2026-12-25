@@ -30,6 +30,17 @@ protocol ChannelsRepository: Sendable {
     /// can never duplicate the message or the poll.
     func attachPoll(channelID: String, postID: String, draft: ChannelPollDraft) async throws -> ChannelPollUpdate
     func deleteMessage(channelID: String, postID: String) async throws
+    /// Pins this announcement (server PR #665). One pin per channel:
+    /// pinning replaces any previous pin. Owner only on the server. The
+    /// server returns the full updated message, with `pinnedAt` set.
+    func pinMessage(channelID: String, postID: String) async throws -> ChannelPost
+    /// Removes this announcement's pin (server PR #665). Idempotent on
+    /// the server. The returned message has `pinnedAt` null.
+    func unpinMessage(channelID: String, postID: String) async throws -> ChannelPost
+    /// Records that the signed-in viewer saw this announcement (server
+    /// PR #663). Best-effort by design: callers treat every failure as
+    /// silent, because reading must never depend on it.
+    func recordView(channelID: String, postID: String) async throws -> ChannelMessageViewResult
     /// Sets the viewer's reaction (`nil` clears it). The server returns the
     /// full updated message, which is the source of truth for the counts.
     func setReaction(channelID: String, postID: String, type: String?) async throws -> ChannelPost
@@ -186,6 +197,44 @@ actor GreenfieldChannelsRepository: ChannelsRepository {
             "DELETE",
             path: "/v1/channels/\(Self.pathEscaped(channelID))/messages/\(Self.pathEscaped(postID))",
             body: nil
+        )
+    }
+
+    func pinMessage(channelID: String, postID: String) async throws -> ChannelPost {
+        try await requirePrimarySession()
+        let value = try await client.authenticatedJSON(
+            "POST",
+            path: "/v1/channels/\(Self.pathEscaped(channelID))/messages/\(Self.pathEscaped(postID))/pin",
+            body: nil
+        )
+        guard let post = ChannelPost(json: value, channelID: channelID) else { throw APIError.invalidResponse }
+        return post
+    }
+
+    func unpinMessage(channelID: String, postID: String) async throws -> ChannelPost {
+        try await requirePrimarySession()
+        let value = try await client.authenticatedJSON(
+            "DELETE",
+            path: "/v1/channels/\(Self.pathEscaped(channelID))/messages/\(Self.pathEscaped(postID))/pin",
+            body: nil
+        )
+        guard let post = ChannelPost(json: value, channelID: channelID) else { throw APIError.invalidResponse }
+        return post
+    }
+
+    func recordView(channelID: String, postID: String) async throws -> ChannelMessageViewResult {
+        try await requirePrimarySession()
+        let value = try await client.authenticatedJSON(
+            "POST",
+            path: "/v1/channels/\(Self.pathEscaped(channelID))/messages/\(Self.pathEscaped(postID))/view",
+            body: nil
+        )
+        return ChannelMessageViewResult(
+            channelId: value["channelId"]?.string ?? channelID,
+            messageId: value["messageId"]?.string ?? postID,
+            viewed: value["viewed"]?.bool ?? false,
+            counted: value["counted"]?.bool ?? false,
+            viewCount: value["viewCount"]?.int.map { max(0, $0) }
         )
     }
 

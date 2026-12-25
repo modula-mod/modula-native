@@ -162,6 +162,49 @@ final class ChannelsTests: XCTestCase {
         XCTAssertNil(post?.poll)
     }
 
+    func testDecodesPinnedAtAndOwnerViewCount() {
+        let post = ChannelPost(json: .object([
+            "id": .string("p8"),
+            "channelId": .string("chan-1"),
+            "kind": .string("text"),
+            "text": .string("Pinned news."),
+            "pinnedAt": .string("2026-12-25T10:30:00Z"),
+            "viewCount": .number(123),
+        ]))
+        XCTAssertEqual(post?.isPinned, true)
+        XCTAssertNotNil(post?.pinnedAt)
+        XCTAssertEqual(post?.viewCount, 123)
+    }
+
+    func testNullAndAbsentPinAndViewCountStayNil() {
+        let explicitNulls = ChannelPost(json: .object([
+            "id": .string("p9"),
+            "kind": .string("text"),
+            "text": .string("Ordinary."),
+            "pinnedAt": .null,
+            "viewCount": .null,
+        ]))
+        XCTAssertEqual(explicitNulls?.isPinned, false)
+        XCTAssertNil(explicitNulls?.pinnedAt)
+        // Null is the follower case: no count exists to show, and nil
+        // must never be dressed up as zero.
+        XCTAssertNil(explicitNulls?.viewCount)
+
+        let absent = ChannelPost(json: .object([
+            "id": .string("p10"),
+            "kind": .string("text"),
+            "text": .string("Older server, no new fields."),
+        ]))
+        XCTAssertEqual(absent?.isPinned, false)
+        XCTAssertNil(absent?.viewCount)
+    }
+
+    func testViewCountLabelWording() {
+        XCTAssertEqual(ChannelViewCountPresentation.label(for: 0), "0 views")
+        XCTAssertEqual(ChannelViewCountPresentation.label(for: 1), "1 view")
+        XCTAssertEqual(ChannelViewCountPresentation.label(for: 42), "42 views")
+    }
+
     func testExistingMediaStillDecodesForRendering() {
         let audio = ChannelPost(json: .object([
             "id": .string("p3"),
@@ -752,6 +795,131 @@ final class ChannelsTests: XCTestCase {
         XCTAssertNil(store.actionError)
     }
 
+    @MainActor
+    func testPinMovesAnnouncementToTopAndServerMessageWins() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        let newer = ChannelPost(id: "p2", channelID: "chan-1", text: "Newer")
+        let older = ChannelPost(id: "p1", channelID: "chan-1", text: "Older")
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [newer, older], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+
+        let pinDate = Date(timeIntervalSince1970: 1_767_000_000)
+        fake.pinResult = ChannelPost(id: "p1", channelID: "chan-1", text: "Older", pinnedAt: pinDate, viewCount: 9)
+        await store.setPinned(channelID: "chan-1", postID: "p1", pinned: true)
+        XCTAssertEqual(fake.pinCalls, 1)
+        let posts = store.postsState(for: "chan-1").posts
+        XCTAssertEqual(posts.map(\.id), ["p1", "p2"], "the pinned announcement surfaces first")
+        XCTAssertEqual(posts.first?.pinnedAt, pinDate, "the server's pinnedAt replaces the optimistic guess")
+        XCTAssertEqual(posts.first?.viewCount, 9)
+        XCTAssertEqual(posts.last?.isPinned, false)
+    }
+
+    @MainActor
+    func testPinningAnotherAnnouncementReplacesThePin() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        let pinDate = Date(timeIntervalSince1970: 1_767_000_000)
+        let pinned = ChannelPost(id: "p1", channelID: "chan-1", text: "Pinned", pinnedAt: pinDate)
+        let other = ChannelPost(id: "p2", channelID: "chan-1", text: "Other")
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [pinned, other], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+
+        fake.pinResult = ChannelPost(id: "p2", channelID: "chan-1", text: "Other", pinnedAt: pinDate)
+        await store.setPinned(channelID: "chan-1", postID: "p2", pinned: true)
+        let posts = store.postsState(for: "chan-1").posts
+        XCTAssertEqual(posts.map(\.id), ["p2", "p1"])
+        XCTAssertEqual(posts.filter { $0.isPinned }.map(\.id), ["p2"], "exactly one pin survives a replacement")
+    }
+
+    @MainActor
+    func testFailedPinRestoresTheWholeSnapshot() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        let pinDate = Date(timeIntervalSince1970: 1_767_000_000)
+        let pinned = ChannelPost(id: "p1", channelID: "chan-1", text: "Pinned", pinnedAt: pinDate)
+        let other = ChannelPost(id: "p2", channelID: "chan-1", text: "Other")
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [pinned, other], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+
+        fake.pinError = .rejected(403, "FORBIDDEN")
+        await store.setPinned(channelID: "chan-1", postID: "p2", pinned: true)
+        let posts = store.postsState(for: "chan-1").posts
+        XCTAssertEqual(posts.map(\.id), ["p1", "p2"], "order is restored, not just the flags")
+        XCTAssertEqual(posts.first?.pinnedAt, pinDate)
+        XCTAssertEqual(posts.last?.isPinned, false)
+        XCTAssertEqual(store.actionError, "Only the channel owner can pin an announcement.")
+    }
+
+    @MainActor
+    func testUnpinClearsThePinAndTakesTheRefreshedServerOrder() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        let pinDate = Date(timeIntervalSince1970: 1_767_000_000)
+        let pinned = ChannelPost(id: "p1", channelID: "chan-1", text: "Was pinned", pinnedAt: pinDate)
+        let newer = ChannelPost(id: "p2", channelID: "chan-1", text: "Newer")
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [pinned, newer], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+
+        // After the unpin the server's list is newest-first again.
+        let unpinned = ChannelPost(id: "p1", channelID: "chan-1", text: "Was pinned")
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [newer, unpinned], nextCursor: nil)
+        fake.pinResult = unpinned
+        await store.setPinned(channelID: "chan-1", postID: "p1", pinned: false)
+        XCTAssertEqual(fake.unpinCalls, 1)
+        let posts = store.postsState(for: "chan-1").posts
+        XCTAssertEqual(posts.map(\.id), ["p2", "p1"])
+        XCTAssertTrue(posts.allSatisfy { !$0.isPinned })
+    }
+
+    @MainActor
+    func testRecordViewCountsOncePerSessionAndAppliesTheOwnerCount() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        let post = ChannelPost(id: "p1", channelID: "chan-1", text: "Hello", viewCount: 4)
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [post], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+
+        fake.viewResult = ChannelMessageViewResult(
+            channelId: "chan-1", messageId: "p1", viewed: true, counted: true, viewCount: 5
+        )
+        await store.recordView(channelID: "chan-1", postID: "p1")
+        await store.recordView(channelID: "chan-1", postID: "p1")
+        XCTAssertEqual(fake.viewCalls, 1, "one view request per announcement per session")
+        XCTAssertEqual(store.postsState(for: "chan-1").posts.first?.viewCount, 5)
+
+        // A view the server did not count leaves the displayed count alone.
+        let other = ChannelPost(id: "p2", channelID: "chan-1", text: "Second", viewCount: 2)
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [post, other], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+        fake.viewResult = ChannelMessageViewResult(
+            channelId: "chan-1", messageId: "p2", viewed: true, counted: false, viewCount: 2
+        )
+        await store.recordView(channelID: "chan-1", postID: "p2")
+        XCTAssertEqual(store.postsState(for: "chan-1").posts.first { $0.id == "p2" }?.viewCount, 2)
+    }
+
+    @MainActor
+    func testRecordViewFailureIsSilent() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "News", isFollowing: true, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        let post = ChannelPost(id: "p1", channelID: "chan-1", text: "Hello")
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [post], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+
+        fake.viewError = .rejected(500, "INTERNAL")
+        await store.recordView(channelID: "chan-1", postID: "p1")
+        XCTAssertEqual(fake.viewCalls, 1)
+        XCTAssertNil(store.actionError, "a failed view record must never surface an error")
+        XCTAssertNil(store.postsState(for: "chan-1").posts.first?.viewCount)
+    }
+
 }
 
 /// Scripted repository: pages by `filter|cursor`, one result or error per
@@ -780,6 +948,13 @@ final class FakeChannelsRepository: ChannelsRepository, @unchecked Sendable {
     var cancelResult: ChannelPollUpdate?
     var cancelError: APIError?
     var lastCancelVersion: Int?
+    var pinResult: ChannelPost?
+    var pinError: APIError?
+    var pinCalls = 0
+    var unpinCalls = 0
+    var viewResult: ChannelMessageViewResult?
+    var viewError: APIError?
+    var viewCalls = 0
 
     func listChannels(filter: ChannelListFilter, cursor: String?) async throws -> ChannelPage {
         listCalls += 1
@@ -855,6 +1030,27 @@ final class FakeChannelsRepository: ChannelsRepository, @unchecked Sendable {
         guard let cancelResult else { throw APIError.invalidResponse }
         return cancelResult
     }
+
+    func pinMessage(channelID: String, postID: String) async throws -> ChannelPost {
+        pinCalls += 1
+        if let pinError { throw pinError }
+        guard let pinResult else { throw APIError.invalidResponse }
+        return pinResult
+    }
+
+    func unpinMessage(channelID: String, postID: String) async throws -> ChannelPost {
+        unpinCalls += 1
+        if let pinError { throw pinError }
+        guard let pinResult else { throw APIError.invalidResponse }
+        return pinResult
+    }
+
+    func recordView(channelID: String, postID: String) async throws -> ChannelMessageViewResult {
+        viewCalls += 1
+        if let viewError { throw viewError }
+        guard let viewResult else { throw APIError.invalidResponse }
+        return viewResult
+    }
 }
 
 final class ChannelSheetPolicyTests: XCTestCase {
@@ -869,5 +1065,138 @@ final class ChannelSheetPolicyTests: XCTestCase {
         XCTAssertFalse(ChannelSheetPolicy.composerDirty(text: " ", pollOptions: ["", "  "]))
         XCTAssertTrue(ChannelSheetPolicy.composerDirty(text: "Hello", pollOptions: ["", ""]))
         XCTAssertTrue(ChannelSheetPolicy.composerDirty(text: "", pollOptions: ["", "Yes"]))
+    }
+}
+
+// MARK: - Pin / view repository requests, against a stub transport
+
+/// Records method + path + body length and answers from a handler, so the
+/// pin / unpin / view request shapes are pinned down without a network.
+private final class ChannelPinViewRouter: URLProtocol, @unchecked Sendable {
+    struct Recorded: Sendable {
+        let method: String
+        let path: String
+        let bodyBytes: Int
+    }
+
+    nonisolated(unsafe) static var handler: (@Sendable (String, String) -> (Int, String))?
+    nonisolated(unsafe) static var log: [Recorded] = []
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let method = request.httpMethod ?? "GET"
+        let path = request.url?.path ?? ""
+        Self.log.append(Recorded(method: method, path: path, bodyBytes: Self.bodyData(request).count))
+        let (status, json) = Self.handler?(method, path) ?? (404, #"{"ok":false,"error":{"code":"NOT_FOUND"}}"#)
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(json.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    private static func bodyData(_ request: URLRequest) -> Data {
+        var data = request.httpBody ?? Data()
+        if data.isEmpty, let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let read = stream.read(&buffer, maxLength: buffer.count)
+                if read <= 0 { break }
+                data.append(buffer, count: read)
+            }
+        }
+        return data
+    }
+}
+
+final class ChannelsPinViewRepositoryTests: XCTestCase {
+    private static func tokens() -> String {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let access = f.string(from: Date().addingTimeInterval(15 * 60))
+        let refresh = f.string(from: Date().addingTimeInterval(30 * 86_400))
+        return #"{"ok":true,"data":{"accessToken":"access-1","refreshToken":"refresh-1","sessionId":"s","accessExpiresAt":"\#(access)","refreshExpiresAt":"\#(refresh)"}}"#
+    }
+
+    private static let me = #"{"ok":true,"data":{"accountId":"acct-1","primaryHandle":"me","status":"active"}}"#
+    private static let pinPath = "/v1/channels/chan-1/messages/p1/pin"
+    private static let viewPath = "/v1/channels/chan-1/messages/p1/view"
+
+    override func setUp() {
+        super.setUp()
+        ChannelPinViewRouter.log = []
+        ChannelPinViewRouter.handler = { method, path in
+            switch (method, path) {
+            case ("POST", "/v1/sessions"): return (201, Self.tokens())
+            case ("GET", "/v1/accounts/me"): return (200, Self.me)
+            case ("POST", Self.pinPath):
+                return (200, #"{"ok":true,"data":{"id":"p1","channelId":"chan-1","kind":"text","text":"Hi","pinnedAt":"2026-12-25T10:30:00Z","viewCount":7}}"#)
+            case ("DELETE", Self.pinPath):
+                return (200, #"{"ok":true,"data":{"id":"p1","channelId":"chan-1","kind":"text","text":"Hi","pinnedAt":null,"viewCount":7}}"#)
+            case ("POST", Self.viewPath):
+                return (200, #"{"ok":true,"data":{"channelId":"chan-1","messageId":"p1","viewed":true,"counted":true,"viewCount":7}}"#)
+            default: return (404, #"{"ok":false,"error":{"code":"NOT_FOUND"}}"#)
+            }
+        }
+    }
+
+    override func tearDown() {
+        ChannelPinViewRouter.handler = nil
+        ChannelPinViewRouter.log = []
+        super.tearDown()
+    }
+
+    private func makeRepository() async throws -> GreenfieldChannelsRepository {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ChannelPinViewRouter.self]
+        let client = GreenfieldClient(
+            baseURL: URL(string: "https://pinview-\(UUID().uuidString.prefix(8)).modula.test")!,
+            transport: URLSession(configuration: config)
+        )
+        _ = try await client.signIn(email: "a@b.c", password: "pw")
+        return GreenfieldChannelsRepository(client: client)
+    }
+
+    private func recorded(_ method: String, _ path: String) -> ChannelPinViewRouter.Recorded? {
+        ChannelPinViewRouter.log.first { $0.method == method && $0.path == path }
+    }
+
+    func testPinRequestShapeAndDecoding() async throws {
+        let repository = try await makeRepository()
+        let post = try await repository.pinMessage(channelID: "chan-1", postID: "p1")
+        XCTAssertEqual(post.isPinned, true)
+        XCTAssertNotNil(post.pinnedAt)
+        XCTAssertEqual(post.viewCount, 7)
+        let request = recorded("POST", Self.pinPath)
+        XCTAssertNotNil(request)
+        XCTAssertEqual(request?.bodyBytes, 0, "pin sends no body")
+    }
+
+    func testUnpinRequestShapeAndDecoding() async throws {
+        let repository = try await makeRepository()
+        let post = try await repository.unpinMessage(channelID: "chan-1", postID: "p1")
+        XCTAssertEqual(post.isPinned, false)
+        XCTAssertNil(post.pinnedAt)
+        let request = recorded("DELETE", Self.pinPath)
+        XCTAssertNotNil(request)
+        XCTAssertEqual(request?.bodyBytes, 0, "unpin sends no body")
+    }
+
+    func testRecordViewRequestShapeAndDecoding() async throws {
+        let repository = try await makeRepository()
+        let result = try await repository.recordView(channelID: "chan-1", postID: "p1")
+        XCTAssertEqual(result.channelId, "chan-1")
+        XCTAssertEqual(result.messageId, "p1")
+        XCTAssertEqual(result.viewed, true)
+        XCTAssertEqual(result.counted, true)
+        XCTAssertEqual(result.viewCount, 7)
+        let request = recorded("POST", Self.viewPath)
+        XCTAssertNotNil(request)
+        XCTAssertEqual(request?.bodyBytes, 0, "recording a view sends no body")
     }
 }
