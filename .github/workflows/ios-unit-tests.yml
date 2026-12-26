@@ -69,7 +69,7 @@ jobs:
     name: Xcode 27.1 / iOS 27.0 / iPhone 18 Pro
     runs-on: xcode-27
     # Sum of the step timeouts below plus setup.
-    timeout-minutes: 180
+    timeout-minutes: 200
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       NODE_VERSION: "22.21.0"
@@ -301,7 +301,43 @@ jobs:
             echo "::warning::${SIM_DEVICE} (iOS ${SIM_OS}) not found for pre-boot; xcodebuild will boot it."
           fi
 
+      - name: Test Studio and the widget catalogue before the full suite
+        id: studio
+        timeout-minutes: 20
+        env:
+          TEST_RUNNER_MODULA_HOSTED_CI: "1"
+        run: |
+          set -euo pipefail
+          signing="${{ steps.build.outputs.signing }}"
+          sign_args=(CODE_SIGNING_ALLOWED=NO)
+          if [[ "${signing}" == "adhoc" ]]; then
+            sign_args=(CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=-)
+          fi
+          udid="${{ steps.sim.outputs.udid }}"
+          if [[ -n "${udid}" ]]; then
+            xcrun simctl bootstatus "${udid}" -b || echo "::warning::Simulator pre-boot did not finish; xcodebuild will retry."
+          fi
+          xcodebuild test-without-building \
+            -disableAutomaticPackageResolution \
+            -workspace ios/Modula.xcworkspace \
+            -scheme Modula \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0" \
+            -derivedDataPath artifacts/DerivedData \
+            -resultBundlePath artifacts/studio.xcresult \
+            -clonedSourcePackagesDirPath "${SWIFT_PACKAGE_DIR}" \
+            -only-testing:ModulaTests/BuilderSigningTests \
+            -only-testing:ModulaTests/StudioGitHubTests \
+            -only-testing:ModulaTests/BoardWidgets1214Tests/testNewKindsAreRegisteredWithSizesAndStableIDs \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 300 \
+            -maximum-test-execution-time-allowance 600 \
+            "${sign_args[@]}" \
+            2>&1 | tee artifacts/logs/studio.log
+
       - name: Test without building
+        # A Studio failure still fails the job. Always collect the rest of the test results.
+        if: ${{ !cancelled() && steps.studio.outcome != 'skipped' }}
         timeout-minutes: 45
         env:
           # xcodebuild forwards TEST_RUNNER_* to the test host without the prefix; tests that

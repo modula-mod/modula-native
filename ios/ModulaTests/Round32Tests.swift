@@ -412,7 +412,11 @@ final class BoardWidgets1214Tests: XCTestCase {
         }
         XCTAssertEqual(BoardWidgetKind.activity.rawValue, "activity", "the stored id never moves")
         XCTAssertEqual(BoardWidgetKind.activity.title, "Time in Modula")
-        XCTAssertEqual(BoardWidgetKind.allCases.count, 49)
+        // Home sections joined the same catalogue as the original 49 widgets.
+        let sections: [BoardWidgetKind] = [.greeting, .composer, .connect, .reels]
+        XCTAssertEqual(sections.map(\.rawValue), ["greeting", "composer", "connect", "reels"])
+        XCTAssertTrue(sections.allSatisfy { !$0.sizes.isEmpty })
+        XCTAssertEqual(BoardWidgetKind.allCases.count, 49 + sections.count)
     }
 
     func testDefaultBoardIsModulaFirstAndSavedBoardsAreUntouched() throws {
