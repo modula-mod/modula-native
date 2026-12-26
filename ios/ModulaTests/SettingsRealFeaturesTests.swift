@@ -1594,3 +1594,90 @@ final class LegalReadingPlaceTests: XCTestCase {
         XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes.contains(LegalReadingPlaceStore.keyPrefix))
     }
 }
+
+
+// MARK: - PostPresentationPreferences
+
+@MainActor
+final class PostPresentationPreferencesTests: XCTestCase {
+    private func makeDefaults() -> UserDefaults {
+        let suite = "PostPresentationPreferencesTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return defaults
+    }
+
+    func testDefaultsAndPersistenceRoundTrip() {
+        let defaults = makeDefaults()
+        let store = PostPresentationPreferences(defaults: defaults)
+
+        XCTAssertEqual(store.feedCardDensity, .cozy)
+        XCTAssertEqual(store.mediaFraming, .rounded)
+        XCTAssertEqual(store.composerActionOrder, ComposerQuickAction.defaultOrder)
+        XCTAssertEqual(store.enabledComposerActions, ComposerQuickAction.defaultOrder)
+        XCTAssertTrue(store.isDefault)
+
+        store.feedCardDensity = .compact
+        store.mediaFraming = .edgeToEdge
+        XCTAssertTrue(store.setComposerAction(.schedule, enabled: false))
+        store.moveComposerAction(.poll, direction: -2)
+        XCTAssertFalse(store.isDefault)
+
+        let reloaded = PostPresentationPreferences(defaults: defaults)
+        XCTAssertEqual(reloaded.feedCardDensity, .compact)
+        XCTAssertEqual(reloaded.mediaFraming, .edgeToEdge)
+        XCTAssertFalse(reloaded.isComposerActionEnabled(.schedule))
+        XCTAssertEqual(reloaded.composerActionOrder, store.composerActionOrder)
+        XCTAssertEqual(reloaded.composerActionOrder.firstIndex(of: .poll), 2)
+    }
+
+    func testCannotDisableLastComposerQuickAction() {
+        let store = PostPresentationPreferences(defaults: makeDefaults())
+        for action in ComposerQuickAction.defaultOrder.dropFirst() {
+            XCTAssertTrue(store.setComposerAction(action, enabled: false))
+        }
+        XCTAssertEqual(store.enabledComposerActions, [.photo])
+        XCTAssertFalse(store.setComposerAction(.photo, enabled: false))
+        XCTAssertEqual(store.enabledComposerActions, [.photo])
+    }
+
+    func testOrderedEnabledComposerToolIDsFiltersAndPreservesExtensions() {
+        let store = PostPresentationPreferences(defaults: makeDefaults())
+        store.moveComposerAction(.poll, direction: -4) // move poll to front
+        store.setComposerAction(.video, enabled: false)
+
+        let available = ["photo", "video", "file", "poll", "media", "captionHelp", "forge.stickers"]
+        let result = store.orderedEnabledComposerToolIDs(from: available)
+
+        XCTAssertEqual(result.first, "poll")
+        XCTAssertFalse(result.contains("video"))
+        XCTAssertTrue(result.contains("photo"))
+        XCTAssertEqual(Array(result.suffix(2)), ["captionHelp", "forge.stickers"])
+    }
+
+    func testResetRestoresDefaultsAndPersists() {
+        let defaults = makeDefaults()
+        let store = PostPresentationPreferences(defaults: defaults)
+        store.feedCardDensity = .balanced
+        store.mediaFraming = .edgeToEdge
+        store.setComposerAction(.mention, enabled: false)
+        store.moveComposerAction(from: 0, to: 3)
+        XCTAssertFalse(store.isDefault)
+
+        store.reset()
+        XCTAssertTrue(store.isDefault)
+        XCTAssertEqual(store.feedCardDensity, .cozy)
+        XCTAssertEqual(store.mediaFraming, .rounded)
+        XCTAssertEqual(store.composerActionOrder, ComposerQuickAction.defaultOrder)
+        XCTAssertEqual(store.enabledComposerActions, ComposerQuickAction.defaultOrder)
+
+        let reloaded = PostPresentationPreferences(defaults: defaults)
+        XCTAssertTrue(reloaded.isDefault)
+    }
+
+    func testPostPresentationRouteIsRegisteredAndAvailable() {
+        XCTAssertEqual(SettingsEligibility.decision(forRoute: .appearance(.postPresentation), developerMode: false), .available)
+        XCTAssertEqual(SettingsRegistry.destination(for: .appearance(.postPresentation))?.title, "Post & Media")
+        XCTAssertNil(AppearanceSettingsView.anchor(for: .postPresentation))
+    }
+}
