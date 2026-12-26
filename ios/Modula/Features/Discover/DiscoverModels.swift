@@ -833,6 +833,28 @@ enum DiscoverPayloadDecoder {
         return DiscoverFeaturedModule(id: rawID, name: name, status: value["status"]?.string, catalogueID: catalogueID)
     }
 
+    /// First media reference on a search hit, if the index ever sends one:
+    /// `media` (object or array) or `content` attachment blocks, at the top
+    /// level or inside `metadata`. Attachment blocks use `originalURL`.
+    static func searchHitMedia(_ value: JSONValue, _ meta: JSONValue?) -> DiscoverPostMedia? {
+        for source in [value["media"], meta?["media"], value["content"], meta?["content"]] {
+            guard let source else { continue }
+            let entries = source.array ?? [source]
+            for entry in entries {
+                let item = entry["attachment"] ?? entry
+                if let media = mediaItem(item) , media.url != nil { return media }
+                let url = (item["originalURL"]?.string ?? item["originalUrl"]?.string
+                           ?? item["previewURL"]?.string ?? item["thumbnailURL"]?.string)
+                    .flatMap(URL.init(string:))
+                if let url {
+                    return DiscoverPostMedia(url: url, altText: item["altText"]?.string ?? entry["caption"]?.string,
+                                             colour: nil, title: item["title"]?.string ?? item["filename"]?.string)
+                }
+            }
+        }
+        return nil
+    }
+
     static func mediaItem(_ value: JSONValue) -> DiscoverPostMedia? {
         let url = value["url"]?.string.flatMap(URL.init(string:))
         let title = value["title"]?.string ?? value["altText"]?.string
@@ -898,7 +920,12 @@ enum DiscoverPayloadDecoder {
                 createdAt: decodeDate(value["createdAt"]?.string),
                 text: excerpt,
                 kind: DiscoverPostKind(parsing: meta?["kind"]?.string),
-                media: nil,
+                // Search index documents normally carry no media URL (only
+                // metadata.kind / metadata.mediaCount), so this is nil for
+                // today's payloads and the row loads the full post instead
+                // (SearchPostHydration). If a hit does include media or
+                // content attachments, keep the first one rather than drop it.
+                media: searchHitMedia(value, meta),
                 likeCount: nil,
                 replyCount: nil,
                 audience: meta?["audience"]?.string
@@ -1021,5 +1048,22 @@ extension CatalogueProduct {
             return true
         }
         return false
+    }
+}
+
+/// Search post hits are index documents: they carry `metadata.kind` and
+/// `metadata.mediaCount` but no media URL or content attachment, so a post
+/// row built from the hit alone can never draw its photo, video or file.
+/// ("Test", the only "With media" match for "modula", rendered as text.)
+/// The row therefore loads the canonical post (`GET /v1/posts/:id`, which
+/// decodes both `media` and `content` attachments) into shared post state,
+/// and `SharedFeedPostCard` prefers that cached copy.
+enum SearchPostHydration {
+    /// Load the full post when the hit is a post and shared state has no
+    /// copy yet. A cached copy came from a full payload (feed, identity,
+    /// detail or an earlier hydration), so it already has the media.
+    static func shouldLoadFullPost(hit: SearchHit, cached: SocialPost?) -> Bool {
+        guard hit.entityType == "post", hit.post != nil else { return false }
+        return cached == nil
     }
 }
