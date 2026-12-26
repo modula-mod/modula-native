@@ -335,6 +335,31 @@ jobs:
             "${sign_args[@]}" \
             2>&1 | tee artifacts/logs/studio.log
 
+      - name: Preserve focused simulator results before the long run
+        if: ${{ !cancelled() && steps.studio.outcome != 'skipped' }}
+        timeout-minutes: 5
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: studio-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/logs/studio.log
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Reboot the selected simulator between test hosts
+        if: ${{ !cancelled() && steps.studio.outcome != 'skipped' && steps.sim.outputs.udid != '' }}
+        timeout-minutes: 10
+        env:
+          DEVICE_ID: ${{ steps.sim.outputs.udid }}
+        run: |
+          set -euo pipefail
+          # Keep the device and its data. Stop leftover app and WebKit processes
+          # before the full suite, including its account-change retention tests.
+          state="$(xcrun simctl list devices -j | jq -er --arg id "$DEVICE_ID" '.devices[][] | select(.udid == $id) | .state')"
+          if [[ "$state" != "Shutdown" ]]; then
+            xcrun simctl shutdown "$DEVICE_ID"
+          fi
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+
       - name: Test without building
         # A Studio failure still fails the job. Always collect the rest of the test results.
         if: ${{ !cancelled() && steps.studio.outcome != 'skipped' }}
@@ -354,8 +379,18 @@ jobs:
           if [[ -n "${udid}" ]]; then
             xcrun simctl bootstatus "${udid}" -b || echo "::warning::Simulator pre-boot did not finish; xcodebuild will retry."
           fi
-          # Per-test allowance: the slowest test on 28 Nov took 75 s. A hung test now fails
-          # after 5 min (10 min hard cap) instead of eating the whole job.
+          # Two hosted runs stopped logging during account-change cleanup.
+          # Capture aggregate resource counters only. A timeout still fails CI.
+          (
+            while true; do
+              date -u
+              df -h "$RUNNER_TEMP"
+              vm_stat | sed -n '1,6p'
+              sleep 120 >/dev/null 2>&1
+            done
+          ) &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
           xcodebuild test-without-building \
             -disableAutomaticPackageResolution \
             -workspace ios/Modula.xcworkspace \
@@ -363,6 +398,7 @@ jobs:
             -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0" \
             -derivedDataPath artifacts/DerivedData \
+            -parallel-testing-enabled NO \
             -resultBundlePath artifacts/unit-tests.xcresult \
             -clonedSourcePackagesDirPath "${SWIFT_PACKAGE_DIR}" \
             -only-testing:ModulaTests \
