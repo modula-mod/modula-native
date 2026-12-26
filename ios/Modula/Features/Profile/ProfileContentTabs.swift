@@ -1586,10 +1586,12 @@ enum IdentityTextTabs {
 /// icon capsule, the layout segmented control and the chip row under
 /// them were three controls saying one thing). Every tab always
 /// carries its real name -- the chosen view may have renamed a shelf
-/// -- the selected word is bold over a static accent underline, and
-/// the row scrolls in its own slot when the words need the room.
-/// No capsule, pill, glass, icon or count; no travelling indicator
-/// (that component has its own home, and this row needs none). The
+/// -- the selected word is bold over the shared X-style accent
+/// underline -- one capsule, as wide as the word, that slides and
+/// stretches to the new word on a spring, the same one Home's
+/// quiet feeds draw -- and the row scrolls in its own slot when
+/// the words need the room. No capsule, pill, glass, icon or
+/// count. The
 /// one mark a word may carry is a chevron, and only where the tab
 /// has a real dropdown behind it (Posts and Media, 2026-12-16):
 /// it stands whether or not the tab is selected, because a choice
@@ -1615,17 +1617,29 @@ struct IdentityShelfTabBar: View {
     var dropdown: (ProfileShelfTab) -> IdentityShelfMenu? = { _ in nil }
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    /// One underline shared by every word in this row, so it can
+    /// travel between them. Each copy of the row (in the scroll and
+    /// the pinned floating copy) owns its own.
+    @Namespace private var indicator
 
     private var reduce: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
+    /// Whether the underline slides to the new word, or lands there
+    /// at once under Reduce Motion.
+    private var travels: Bool { ModulaQuietTextTabMetrics.indicatorTravels(reduceMotion: reduce) }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
+                HStack(spacing: ModulaQuietTextTabMetrics.tabSpacing) {
                     ForEach(entries) { entry in
                         button(entry).id(entry.id)
                     }
                 }
+                // The underline's travel, for a selection that
+                // arrives without an animation of its own (a custom
+                // tab, a shelf opened from its count).
+                .animation(travels ? ModulaQuietTextTabMetrics.indicatorAnimation : nil,
+                           value: selected)
                 .scrollTargetLayout()
             }
             .modulaHorizontalRail()
@@ -1715,6 +1729,7 @@ struct IdentityShelfTabBar: View {
                 } label: {
                     tabLabel(entry, isSelected: true, showsChevron: true)
                 }
+                .buttonStyle(ModulaQuietTextTabPressStyle())
                 .accessibilityLabel(entry.title)
                 .accessibilityValue(shelfMenu.menu.accessibilityValue ?? "")
                 .accessibilityHint("Choose what this tab shows")
@@ -1727,25 +1742,12 @@ struct IdentityShelfTabBar: View {
                     tabLabel(entry, isSelected: isSelected,
                              showsChevron: shelfMenu != nil)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ModulaQuietTextTabPressStyle())
                 .accessibilityLabel(entry.isLink ? "\(entry.title), link" : entry.title)
                 .accessibilityHint(shelfMenu == nil ? ""
                     : "Shows this tab. Tap it again for its options.")
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                 .accessibilityIdentifier(entry.accessibilityIdentifier)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if isSelected {
-                // Full-strength accent, thick enough to read at a
-                // glance over the blur; the 2.5 pt tint vanished.
-                // Under the word and its chevron together: they are
-                // one tab.
-                Capsule()
-                    .fill(accent)
-                    .frame(height: 3.5)
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
             }
         }
     }
@@ -1756,29 +1758,86 @@ struct IdentityShelfTabBar: View {
     /// gap and no separate arrow target. Plain text, no capsule or
     /// background; at least the minimum touch width in the
     /// 48-point row, growing with Dynamic Type.
+    ///
+    /// The word is laid out by a hidden bold copy of itself, with
+    /// the visible weight drawn over it, so turning bold never
+    /// changes its width and the neighbours never shift. The
+    /// underline is the shared capsule Home's quiet feeds draw,
+    /// full-strength accent and thick enough to read at a glance
+    /// over the blur (the 2.5 pt tint vanished). It spans the word
+    /// and its chevron or link arrow together -- they are one tab
+    /// -- sized by a bold ghost of that label rather than the whole
+    /// touch target, and travels to the selected word.
     private func tabLabel(_ entry: IdentityTextTabEntry, isSelected: Bool,
                           showsChevron: Bool) -> some View {
-        HStack(spacing: 3) {
-            Text(entry.title)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+        labelContent(entry, isSelected: isSelected, showsChevron: showsChevron,
+                     sizing: false)
+            .frame(minWidth: ModulaLayout.minimumTouch, minHeight: 48)
+            .overlay(alignment: .bottom) {
+                // The bold ghost sizes the capsule. It is drawn in
+                // clear, never faded with opacity, because opacity
+                // would also fade the capsule laid over it.
+                labelContent(entry, isSelected: true, showsChevron: showsChevron,
+                             sizing: true)
+                    .foregroundStyle(.clear)
+                    .overlay(alignment: .bottom) {
+                        if isSelected {
+                            if travels {
+                                ModulaQuietTextTabIndicator(color: accent)
+                                    .matchedGeometryEffect(id: "identity.shelf.underline",
+                                                           in: indicator)
+                            } else {
+                                ModulaQuietTextTabIndicator(color: accent)
+                            }
+                        }
+                    }
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+    }
+
+    /// The label's content. `sizing` draws the bold ghost that
+    /// measures the underline; otherwise the word is measured bold
+    /// and drawn at its own weight.
+    private func labelContent(_ entry: IdentityTextTabEntry, isSelected: Bool,
+                              showsChevron: Bool, sizing: Bool) -> some View {
+        HStack(spacing: ModulaQuietTextTabMetrics.actionContentSpacing) {
+            Group {
+                if sizing {
+                    Text(entry.title)
+                        .fontWeight(.bold)
+                } else {
+                    Text(entry.title)
+                        .fontWeight(.bold)
+                        .hidden()
+                        .overlay {
+                            Text(entry.title)
+                                .fontWeight(isSelected ? .bold : .medium)
+                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        }
+                }
+            }
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             if entry.isLink {
                 Text("↗")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.secondary)
+                    .opacity(sizing ? 0 : 1)
                     .accessibilityHidden(true)
             }
             if showsChevron {
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                    .opacity(sizing ? 0 : 1)
                     .accessibilityHidden(true)
             }
         }
-        .font(.subheadline.weight(isSelected ? .bold : .medium))
+        .font(.subheadline)
         .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-        .frame(minWidth: ModulaLayout.minimumTouch, minHeight: 48)
-        .contentShape(Rectangle())
+        .animation(travels ? .easeOut(duration: 0.18) : nil, value: isSelected)
     }
 }
 
