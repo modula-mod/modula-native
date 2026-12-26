@@ -287,52 +287,50 @@ jobs:
         id: sim
         timeout-minutes: 10
         run: |
-          set -uo pipefail
-          # Leave memory and disk I/O available to SwiftPM and the compiler.
-          # The test step still checks boot status on the selected device.
-          runtime_key="com.apple.CoreSimulator.SimRuntime.iOS-${SIM_OS//./-}"
-          udid="$(xcrun simctl list devices available -j \
-            | jq -r --arg rt "${runtime_key}" --arg name "${SIM_DEVICE}" '.devices[$rt][]? | select(.name == $name) | .udid' \
-            | head -1)"
-          if [[ -n "${udid}" ]]; then
-            echo "udid=${udid}" >> "${GITHUB_OUTPUT}"
-            xcrun simctl boot "${udid}" || true
-          else
-            echo "::warning::${SIM_DEVICE} (iOS ${SIM_OS}) not found for pre-boot; xcodebuild will boot it."
+          set -euo pipefail
+          # Use only the test bundle from this build and the exact device we boot.
+          # The hosted run timed out during a second lookup by name.
+          shopt -s nullglob
+          plans=(artifacts/DerivedData/Build/Products/*.xctestrun)
+          if [[ ${#plans[@]} -ne 1 || ! -s "${plans[0]}" ]]; then
+            echo "::error::Expected one simulator test plan from build-for-testing."
+            exit 1
           fi
+          runtime_key="com.apple.CoreSimulator.SimRuntime.iOS-${SIM_OS//./-}"
+          xcrun simctl list devices available -j | jq --arg rt "$runtime_key" '
+            [.devices[$rt][]? | {name, udid, state}]
+          ' > artifacts/logs/simulators.json
+          udid="$(jq -er --arg name "$SIM_DEVICE" '
+            first(.[] | select(.name == $name) | .udid)
+          ' artifacts/logs/simulators.json)" || {
+            echo "::error::No available $SIM_DEVICE on iOS $SIM_OS."
+            exit 1
+          }
+          xcrun simctl bootstatus "$udid" -b
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          echo "plan=${plans[0]}" >> "$GITHUB_OUTPUT"
 
       - name: Test Studio and the widget catalogue before the full suite
         id: studio
         timeout-minutes: 20
         env:
+          DEVICE_ID: ${{ steps.sim.outputs.udid }}
+          TEST_PLAN: ${{ steps.sim.outputs.plan }}
           TEST_RUNNER_MODULA_HOSTED_CI: "1"
         run: |
           set -euo pipefail
-          signing="${{ steps.build.outputs.signing }}"
-          sign_args=(CODE_SIGNING_ALLOWED=NO)
-          if [[ "${signing}" == "adhoc" ]]; then
-            sign_args=(CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=-)
-          fi
-          udid="${{ steps.sim.outputs.udid }}"
-          if [[ -n "${udid}" ]]; then
-            xcrun simctl bootstatus "${udid}" -b || echo "::warning::Simulator pre-boot did not finish; xcodebuild will retry."
-          fi
           xcodebuild test-without-building \
-            -disableAutomaticPackageResolution \
-            -workspace ios/Modula.xcworkspace \
-            -scheme Modula \
-            -configuration Debug \
-            -destination "platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0" \
-            -derivedDataPath artifacts/DerivedData \
+            -xctestrun "$TEST_PLAN" \
+            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+            -destination-timeout 180 \
+            -parallel-testing-enabled NO \
             -resultBundlePath artifacts/studio.xcresult \
-            -clonedSourcePackagesDirPath "${SWIFT_PACKAGE_DIR}" \
             -only-testing:ModulaTests/BuilderSigningTests \
             -only-testing:ModulaTests/StudioGitHubTests \
             -only-testing:ModulaTests/BoardWidgets1214Tests/testNewKindsAreRegisteredWithSizesAndStableIDs \
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 300 \
             -maximum-test-execution-time-allowance 600 \
-            "${sign_args[@]}" \
             2>&1 | tee artifacts/logs/studio.log
 
       - name: Preserve focused simulator results before the long run
@@ -365,20 +363,13 @@ jobs:
         if: ${{ !cancelled() && steps.studio.outcome != 'skipped' }}
         timeout-minutes: 45
         env:
+          DEVICE_ID: ${{ steps.sim.outputs.udid }}
+          TEST_PLAN: ${{ steps.sim.outputs.plan }}
           # xcodebuild forwards TEST_RUNNER_* to the test host without the prefix; tests that
           # measure hardware (frame-rate floors) skip on GPU-less hosted simulators.
           TEST_RUNNER_MODULA_HOSTED_CI: "1"
         run: |
           set -euo pipefail
-          signing="${{ steps.build.outputs.signing }}"
-          sign_args=(CODE_SIGNING_ALLOWED=NO)
-          if [[ "${signing}" == "adhoc" ]]; then
-            sign_args=(CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=-)
-          fi
-          udid="${{ steps.sim.outputs.udid }}"
-          if [[ -n "${udid}" ]]; then
-            xcrun simctl bootstatus "${udid}" -b || echo "::warning::Simulator pre-boot did not finish; xcodebuild will retry."
-          fi
           # Two hosted runs stopped logging during account-change cleanup.
           # Capture aggregate resource counters only. A timeout still fails CI.
           (
@@ -392,15 +383,11 @@ jobs:
           sampler=$!
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
           xcodebuild test-without-building \
-            -disableAutomaticPackageResolution \
-            -workspace ios/Modula.xcworkspace \
-            -scheme Modula \
-            -configuration Debug \
-            -destination "platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0" \
-            -derivedDataPath artifacts/DerivedData \
+            -xctestrun "$TEST_PLAN" \
+            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+            -destination-timeout 180 \
             -parallel-testing-enabled NO \
             -resultBundlePath artifacts/unit-tests.xcresult \
-            -clonedSourcePackagesDirPath "${SWIFT_PACKAGE_DIR}" \
             -only-testing:ModulaTests \
             -skip-testing:ModulaTests/GreenfieldAuthContractTests \
             -skip-testing:ModulaTests/GreenfieldBridgeIntegrationTests \
@@ -408,7 +395,6 @@ jobs:
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 300 \
             -maximum-test-execution-time-allowance 600 \
-            "${sign_args[@]}" \
             2>&1 | tee artifacts/logs/unit-tests.log
 
       - name: Upload xcresult
