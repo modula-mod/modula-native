@@ -30,6 +30,7 @@ final class BuilderSigningTests: XCTestCase {
             "signing": .object([
                 "approval": .object(["sha256": .string(approval)]),
                 "receipt": .object(["provider": .string("VAULT_TRANSIT"), "approvalSha256": .string(approval),
+                                    "grantId": .string("grant"), "productEpoch": .number(1),
                                     "verifiedAt": .string("2026-01-03T00:00:00.000Z")])
             ]),
             "actions": .object(["canValidate": .bool(true), "canRequestSigning": .bool(true), "canPublish": .bool(true)])
@@ -84,6 +85,26 @@ final class BuilderSigningTests: XCTestCase {
         XCTAssertNil(BuilderTag(replacing(row, "packageAssetName", .null)))
     }
 
+    func testStudioBetaRequiresTheBoundProductTagAndGrant() {
+        let version = "1.0.0-beta.3"
+        let tag = JSONValue.string(product.id + "-v" + version)
+        for audience in ["BETA", "PRIVATE"] {
+            let item = BuilderProduct(id: product.id, publisher: product.publisher, name: product.name,
+                                      visibility: audience, state: "ACTIVE")
+            for (state, step) in [("ready_for_signing", BuilderJob.Step.sign), ("ready_for_review", .publish)] {
+                let row = replacing(candidate(state), "version", .string(version))
+                XCTAssertNil(BuilderJob(row, for: item)?.next(for: item, grant: "grant"))
+                let preview = replacing(row["preview"] ?? .null, "releaseTag", tag)
+                let bound = replacing(replacing(row, "releaseTag", tag), "preview", preview)
+                let job = BuilderJob(bound, for: item)
+                XCTAssertEqual(job?.next(for: item, grant: "grant"), step)
+                XCTAssertNil(job?.next(for: item, grant: nil))
+                let changed = replacing(bound, "version", .string("1.0.0"))
+                XCTAssertNil(BuilderJob(changed, for: item)?.next(for: item, grant: "grant"))
+            }
+        }
+    }
+
     func testOnlyTheAllowedNextActionAppears() {
         for (state, action) in [("created", BuilderJob.Step.validate), ("ready_for_signing", .sign), ("ready_for_review", .publish)] {
             let row = candidate(state)
@@ -121,5 +142,317 @@ final class BuilderSigningTests: XCTestCase {
             let changed = replacing(row, "signing", replacing(signing, "receipt", receipt))
             XCTAssertNil(BuilderJob(changed, for: product)?.next(for: product, grant: "grant"))
         }
+    }
+
+    func testNativeWorkspaceUsesOnlyAllowlistedSigningDestinations() {
+        let tools = StudioTool.allCases
+        XCTAssertEqual(tools.count, 12)
+        for tool in tools {
+            let url = tool.consoleURL
+            XCTAssertEqual(url.scheme, "https")
+            XCTAssertEqual(url.host, "sign.modula.digital")
+            XCTAssertNil(url.user)
+            XCTAssertNil(url.password)
+            XCTAssertFalse(url.path.contains("/signing"))
+            XCTAssertTrue(tool.visible(to: "modula.digital"))
+        }
+        XCTAssertEqual(StudioTool.accounts.consoleURL.path, "/accounts")
+        XCTAssertEqual(StudioTool.packages.consoleURL.query, "tab=packages")
+        for role in ["member", "modula.digital.example", "", "MUSE "] {
+            XCTAssertTrue(StudioTool.programme.visible(to: role))
+            XCTAssertFalse(StudioTool.grants.visible(to: role))
+            XCTAssertFalse(StudioTool.recovery.visible(to: role))
+            XCTAssertFalse(StudioTool.accounts.visible(to: role))
+            XCTAssertFalse(StudioTool.approval.visible(to: role))
+        }
+        XCTAssertTrue(StudioTool.approval.visible(to: "nicola"))
+        XCTAssertFalse(StudioTool.grants.visible(to: "nicola"))
+        XCTAssertTrue(StudioTool.builders.visible(to: "muse"))
+        XCTAssertFalse(StudioTool.approval.visible(to: "muse"))
+    }
+
+    func testNativeInputRejectsPathAndRepositorySubstitution() throws {
+        for value in ["../other", "x/y", "x?state=ACTIVE", "x#frag", "%2F", "", "a\\b"] {
+            XCTAssertThrowsError(try StudioInput.id(value))
+        }
+        for value in ["https://github.com.evil.test/u/r", "https://x@github.com/u/r", "a/..", "u/r?ref=two", "u/r/tree/main"] {
+            XCTAssertThrowsError(try StudioInput.repository(value))
+        }
+        XCTAssertEqual(try StudioInput.repository("https://github.com/example/repo.git"), "example/repo")
+    }
+
+    func testStudioGrantIsExplicitBoundedAndNeverSelfIssued() throws {
+        func grant(_ target: String, _ elevated: Bool, _ probationary: Bool, _ reason: String = "Approved review") throws -> [String: JSONValue] {
+            try StudioInput.grant(publisher: "publisher", account: target, actor: "actor",
+                                  firstParty: elevated, probation: probationary, reason: reason)
+        }
+        XCTAssertThrowsError(try grant("Actor", true, false))
+        XCTAssertThrowsError(try grant("recipient", true, true))
+        XCTAssertThrowsError(try grant("recipient", false, false, " "))
+        let body = try grant("recipient", false, true)
+        XCTAssertEqual(body["probationary"], .bool(true))
+        XCTAssertEqual(body["firstPartyAuthorized"], .bool(false))
+        XCTAssertNil(body["validUntil"])
+        XCTAssertNil(body["grantedByAccountId"])
+    }
+
+    func testApprovalUsesCandidateHashAndRequiresIndependentReview() throws {
+        let jobID = "prj_00000000-0000-0000-0000-000000000001"
+        let data = JSONValue.object([
+            "job_id": .string(jobID), "publisher_id": .string("tools"), "module_id": .string(product.id),
+            "created_by_account_id": .string("creator"), "source_commit": .string("abc"),
+            "source_repository": .string("publisher/notes"), "release_tag": .string("v1"),
+            "artifact_sha256": .string(packageDigest), "approval_candidate_sha256": .string(approval),
+            "approval_sha256": .null, "approval_candidate_facts": .object(["version": .string("1.0")]),
+            "permission_delta": .object([:]), "state": .string("awaiting_approval")
+        ])
+        let item = try StudioCandidate(data, job: jobID)
+        XCTAssertThrowsError(try StudioCandidate(data, job: jobID + "0"))
+        XCTAssertThrowsError(try item.approval(actor: "creator", reviewed: true, evidence: "ticket-123"))
+        XCTAssertThrowsError(try item.approval(actor: "another", reviewed: false, evidence: "ticket-123"))
+        XCTAssertThrowsError(try item.approval(actor: "another", reviewed: true, evidence: "bad\nref"))
+        for key in ["permission_delta", "approval_candidate_facts", "source_commit", "approval_candidate_sha256", "artifact_sha256"] {
+            let changed = try StudioCandidate(replacing(data, key, .null), job: jobID)
+            XCTAssertFalse(changed.canApprove(actor: "another"))
+        }
+        let body = try item.approval(actor: "another", reviewed: true, evidence: "ticket-123")
+        XCTAssertEqual(body["candidateSha256"], .string(approval))
+        XCTAssertNotEqual(body["candidateSha256"], .string(packageDigest))
+    }
+
+    func testInstallInvitationHasSeparateLimitsAndCannotGrantSigning() throws {
+        let now = Date(timeIntervalSince1970: 0)
+        let invitation = try StudioInput.invitation(days: 1, limit: 3, release: "abc", now: now)
+        XCTAssertEqual(invitation["expiresAt"]?.string, "1970-01-02T00:00:00Z")
+        XCTAssertEqual(invitation["maxAccounts"], .number(3))
+        XCTAssertEqual(invitation["maxUses"], .number(3))
+        XCTAssertEqual(invitation["developerReleaseId"], .string("abc"))
+        XCTAssertNil(invitation["firstPartyAuthorized"])
+        for (days, limit) in [(0, 1), (91, 1), (1, 0), (1, 1001)] {
+            XCTAssertThrowsError(try StudioInput.invitation(days: days, limit: limit, release: ""))
+        }
+    }
+
+    func testStaleOrMalformedVaultStatusCannotLookCurrent() {
+        let now = Date(timeIntervalSince1970: 200)
+        let sample = JSONValue.object(["observedAt": .number(200000), "vault": .string("sealed"), "credential": .string("present")])
+        XCTAssertTrue(StudioInput.freshHealth(sample, now: now))
+        XCTAssertFalse(StudioInput.freshHealth(sample, now: now.addingTimeInterval(90)))
+        XCTAssertFalse(StudioInput.freshHealth(sample, now: now.addingTimeInterval(-6)))
+        XCTAssertFalse(StudioInput.freshHealth(replacing(sample, "credential", .null), now: now))
+        XCTAssertFalse(StudioInput.freshHealth(replacing(sample, "vault", .string("online")), now: now))
+    }
+
+    func testManifestListRejectsDuplicatesMixedStandardsAndArchivesWithoutGzip() throws {
+        let manifest = JSONValue.object([
+            "schema": .string("modula.product.1.0"), "productStandard": .string("1.0"),
+            "identity": .object(["id": .string("tools.clock"), "kind": .string("module"),
+                                 "displayName": .string("Clock"), "version": .string("0.1.0")]),
+            "source": .object(["provider": .string("github"), "repository": .string("team/clock")]),
+            "publisher": .object(["id": .string("tools")]), "frontend": .object(["mode": .string("declarative")])
+        ])
+        let encoder = JSONEncoder()
+        let valid = try StudioPackage.manifests(encoder.encode(manifest))
+        XCTAssertEqual(valid.first?.repository, "team/clock")
+        XCTAssertNil(valid.first?.archiveHash)
+        let list = JSONValue.object(["schema": .string("modula.product-list.1"), "products": .array([manifest,manifest])])
+        XCTAssertThrowsError(try StudioPackage.manifests(encoder.encode(list)))
+        XCTAssertThrowsError(try StudioPackage.manifests(encoder.encode(replacing(manifest, "productStandard", .string("1.1")))))
+        XCTAssertThrowsError(try StudioPackage.check(encoder.encode(manifest)))
+        XCTAssertThrowsError(try StudioPackage.manifests(Data(repeating: 0, count: 524289)))
+    }
+
+    func testReceiptBoundToEarlierEpisodeCannotPublishAfterRenewal() {
+        let row = candidate("ready_for_review")
+        XCTAssertNil(BuilderJob(row, for: product)?.next(for: product, grant: "replacement"))
+        let signing = row["signing"] ?? .null
+        for key in ["productEpoch", "grantId"] {
+            let receipt = replacing(signing["receipt"] ?? .null, key, .null)
+            let changed = replacing(row, "signing", replacing(signing, "receipt", receipt))
+            XCTAssertNil(BuilderJob(changed, for: product)?.next(for: product, grant: "grant"))
+        }
+    }
+
+}
+
+extension BuilderSigningTests {
+    func testControlRequiresAllowedActionAndCurrentState() {
+        let actions: JSONValue = .object(["canCancel": .bool(true), "canResume": .bool(true)])
+        func job(_ state: String) -> BuilderJob? {
+            BuilderJob(replacing(candidate(state), "actions", actions), for: product)
+        }
+        XCTAssertEqual(job("awaiting_approval")?.control, .cancel)
+        XCTAssertEqual(job("cancelled")?.control, .resume)
+        XCTAssertNil(job("published")?.control)
+        XCTAssertNil(job("conflicted")?.control)
+        XCTAssertNil(BuilderJob(candidate("signing"), for: product)?.control)
+    }
+
+    func testSidecarBindsOriginalFilenamesAndBytes() throws {
+        let pack = Data([1, 2, 3])
+        let provenance: JSONValue = .object([
+            "productId": .string(product.id), "version": .string("1.0.0"), "repository": .string("owner/notes"),
+            "releaseTag": .string("notes-v1"), "releaseCommit": .string(String(repeating: "2", count: 40)),
+            "packageFile": .string("notes.tgz"), "packageChecksum": .string(WebGamePackage.digest(pack))
+        ])
+        func pair(_ data: Data, _ name: String, _ proof: JSONValue) throws -> StudioReleasePair {
+            try StudioReleasePair(pack: data, filename: name, provenance: JSONEncoder().encode(proof),
+                                  sidecar: "notes-v1.provenance.json")
+        }
+        let checked = try pair(pack, "notes.tgz", provenance)
+        XCTAssertEqual(checked.product, product.id)
+        XCTAssertThrowsError(try pair(pack, "copy.tgz", provenance))
+        XCTAssertThrowsError(try pair(Data([1, 2, 4]), "notes.tgz", provenance))
+        XCTAssertThrowsError(try pair(pack, "notes.tgz", replacing(provenance, "releaseTag", .string("notes-v2"))))
+        XCTAssertThrowsError(try pair(pack, "notes.tgz", replacing(provenance, "moduleId", .string("spoof"))))
+    }
+
+    func testPlanAssetAndSourceArchiveMustEachMatchTheRelease() throws {
+        let data = Data([1, 2, 3])
+        let commit = String(repeating: "7", count: 40)
+        let checksum = WebGamePackage.digest(data)
+        let provenance: JSONValue = .object([
+            "productId": .string(product.id), "version": .string("1.0.0"), "repository": .string("owner/notes"),
+            "releaseTag": .string("notes-v1"), "releaseCommit": .string(commit),
+            "packageFile": .string("notes.tgz"), "packageChecksum": .string(checksum)
+        ])
+        let pair = try StudioReleasePair(pack: data, filename: "notes.tgz", provenance: JSONEncoder().encode(provenance),
+                                         sidecar: "notes-v1.provenance.json")
+        let signature: JSONValue = .object(["algorithm": .string("Ed25519"), "keyId": .string("key"),
+                                            "signature": .string(Data(repeating: 4, count: 64).base64EncodedString())])
+        let root: JSONValue = .object(["releaseId": .string("r1"), "signature": signature,
+            "artifact": .object(["sha256": .string(packageDigest), "compressedSizeBytes": .number(2)])])
+        let asset: JSONValue = .object(["kind": .string("asset"), "immutable": .bool(true),
+                                        "digest": .string(packageDigest), "size": .number(2)])
+        let archive: JSONValue = .object(["kind": .string("module-package"), "immutable": .bool(true),
+                                          "digest": .string(checksum), "size": .number(3)])
+        let descriptor: JSONValue = .object([
+            "moduleId": .string(product.id), "version": .string("1.0.0"), "releaseId": .string("r1"),
+            "revoked": .bool(false), "packageDigest": .string(checksum), "signature": signature,
+            "trust": .object(["verified": .bool(true), "publisherVerified": .bool(true),
+                               "signerRevoked": .bool(false), "signatureState": .string("verified")]),
+            "provenance": .object(["releaseTag": .string("notes-v1"), "commit": .string(commit), "repository": .string("owner/notes")]),
+            "artifacts": .array([asset, archive])
+        ])
+        XCTAssertNoThrow(try pair.compare(descriptor, root: root))
+        for entries in [[asset], [archive], [asset, archive, archive],
+                        [asset, replacing(archive, "digest", .string(approval))],
+                        [replacing(asset, "digest", .string(approval)), archive]] {
+            XCTAssertThrowsError(try pair.compare(replacing(descriptor, "artifacts", .array(entries)), root: root))
+        }
+        XCTAssertThrowsError(try pair.compare(replacing(descriptor, "revoked", .bool(true)), root: root))
+    }
+
+    func testExportBoundToCurrentInstallationPermissionAndImmutableArtifact() throws {
+        let item: JSONValue = .object([
+            "moduleId": .string(product.id), "version": .string("1.0.0"), "installationId": .string("inst"),
+            "status": .string("enabled"), "permissionReviewRequired": .bool(false)
+        ])
+        let artifact: JSONValue = .object([
+            "kind": .string("module-package"), "digestAlgorithm": .string("sha256"), "digest": .string(packageDigest),
+            "immutable": .bool(true), "access": .string("installation"), "size": .number(42)
+        ])
+        let trust: JSONValue = .object(["verified": .bool(true), "signerRevoked": .bool(false), "signatureState": .string("verified")])
+        let row: JSONValue = .object([
+            "releaseId": .string("release"), "moduleId": .string(product.id), "version": .string("1.0.0"),
+            "revoked": .bool(false), "packageDigest": .string(packageDigest), "trust": trust,
+            "signature": .object(["algorithm": .string("Ed25519"), "keyId": .string("key-1")]),
+            "artifacts": .array([artifact])
+        ])
+        let descriptor: JSONValue = .object([
+            "moduleId": .string(product.id), "enabled": .bool(true), "launchEligible": .bool(true),
+            "installationId": .string("inst"), "currentRelease": row,
+            "permissionReview": .object(["releaseId": .string("release"), "status": .string("approved")])
+        ])
+        let result = try StudioDownload(item, descriptor: descriptor)
+        XCTAssertEqual(result.size, 42)
+        XCTAssertEqual(result.name, product.id + "-1.0.0.tgz")
+        for changed in [replacing(item, "installationId", .string("other")), replacing(item, "permissionReviewRequired", .bool(true))] {
+            XCTAssertThrowsError(try StudioDownload(changed, descriptor: descriptor))
+        }
+        for changed in [
+            replacing(row, "version", .string("1.0.1")), replacing(row, "revoked", .bool(true)),
+            replacing(row, "trust", replacing(trust, "signerRevoked", .bool(true))),
+            replacing(row, "artifacts", .array([artifact, artifact])),
+            replacing(row, "artifacts", .array([replacing(artifact, "size", .number(1e25))])),
+            replacing(row, "artifacts", .array([replacing(artifact, "immutable", .bool(false))])),
+            replacing(row, "packageDigest", .string(approval))
+        ] {
+            XCTAssertThrowsError(try StudioDownload(item, descriptor: replacing(descriptor, "currentRelease", changed)))
+        }
+    }
+
+    func testPlanRequiresLockDigestTrustAndClosedDependencyGraph() throws {
+        let signature = Data(repeating: 3, count: 64).base64EncodedString()
+        let root: JSONValue = .object([
+            "schemaVersion": .string("modula.package.1"), "packageId": .string(product.id), "version": .string("1.0.0"),
+            "releaseId": .string("release"), "platforms": .array([.string("ios"), .string("web")]),
+            "dependencies": .array([]), "category": .string("module"), "requiredCapabilities": .array([]),
+            "sharing": .string("account-private"), "minimumHostVersion": .string("1.0.0"),
+            "artifact": .object(["sha256": .string(packageDigest), "compressedSizeBytes": .number(42),
+                "installedSizeEstimateBytes": .number(100), "mediaType": .string("application/gzip"),
+                "download": .object(["pathOrUrl": .string("/v1/registry/artifacts/" + packageDigest),
+                                       "authorization": .string("bearer"), "range": .bool(true)])]),
+            "signature": .object(["algorithm": .string("Ed25519"), "keyId": .string("key"),
+                                   "signature": .string(signature), "statementDigest": .string(approval)]),
+            "trust": .object(["verified": .bool(true), "publisherVerified": .bool(true), "revoked": .bool(false)])
+        ])
+        func plan(_ entry: JSONValue, hash: String? = nil, platform: String = "ios") throws -> StudioPlan {
+            let lock: JSONValue = .object([
+                "schemaVersion": .string("modula.package-lock.1"), "requested": .array([.string(product.id)]),
+                "packages": .array([entry]), "aggregateCompressedBytes": .number(42),
+                "aggregateInstalledEstimateBytes": .number(100), "newDownloadBytes": .number(42),
+                "reusedArtifactDigests": .array([])
+            ])
+            let response: JSONValue = .object(["lock": lock, "lockSha256": .string(hash ?? CanonicalJSON.sha256Hex(lock))])
+            return try StudioPlan(response, id: product.id, version: "1.0.0", platform: platform, host: "1.1.0")
+        }
+        XCTAssertEqual(try plan(root).compressed, 42)
+        XCTAssertEqual(try plan(root, platform: "web").packages.count, 1)
+        XCTAssertThrowsError(try plan(root, hash: approval))
+        XCTAssertThrowsError(try plan(root, platform: "android"))
+        XCTAssertThrowsError(try plan(replacing(root, "trust", .null)))
+        XCTAssertThrowsError(try plan(replacing(root, "releaseId", .string("../unsafe"))))
+        let missing: JSONValue = .object(["packageId": .string("unknown")])
+        XCTAssertThrowsError(try plan(replacing(root, "dependencies", .array([missing]))))
+    }
+
+    func testStudioRecipeBuildsOnlyBoundedModulesAndPanels() throws {
+        var recipe = StudioRecipe()
+        XCTAssertThrowsError(try recipe.request(beta: false))
+        recipe.title = "My trip"
+        recipe.product = "digital.modula.trip"
+        recipe.publisher = "modula"
+        recipe.repository = "https://github.com/acme/trip"
+        recipe.lines = " Pack  \n\nBuy tickets"
+        XCTAssertEqual(recipe.rows, ["Pack", "Buy tickets"])
+        XCTAssertEqual(try recipe.request(beta: false)["recipe"]?["repository"]?.string, "acme/trip")
+        XCTAssertThrowsError(try recipe.request(beta: true))
+        recipe.contact = "https://modula.digital"
+        recipe.notes = "Adds a short travel checklist."
+        recipe.kind = "panel"
+        XCTAssertEqual(try recipe.request(beta: true)["recipe"]?["kind"]?.string, "panel")
+        recipe.lines = Array(repeating: "Another row", count: 33).joined(separator: "\n")
+        XCTAssertThrowsError(try recipe.request(beta: true))
+        recipe.lines = "Pack"
+        recipe.version = "1.0.0"
+        XCTAssertThrowsError(try recipe.request(beta: false))
+        recipe.version = "1.0.0-beta.1"
+        recipe.kind = "extension"
+        XCTAssertThrowsError(try recipe.request(beta: false))
+    }
+
+    func testReleasePackageHasOneUnambiguousRoot() throws {
+        let contents = ["modula.product.json": Data([1]), "hashes.json": Data([2])]
+        let wrapped = Dictionary(uniqueKeysWithValues: contents.map { ("package/" + $0.key, $0.value) })
+        XCTAssertEqual(try StudioPackage.packageFiles(wrapped), contents)
+        XCTAssertEqual(try StudioPackage.packageFiles(contents), contents)
+        XCTAssertThrowsError(try StudioPackage.packageFiles(wrapped.merging(contents) { first, _ in first }))
+    }
+
+    func testStudioCreatorRefusesMissingArchiveAndUnboundReview() {
+        let row: JSONValue = .object(["archive": .string(Data("invalid".utf8).base64EncodedString())])
+        XCTAssertThrowsError(try StudioBuild(row, recipe: StudioRecipe(), beta: true, actor: "alice"))
+        XCTAssertThrowsError(try StudioBuild(row, recipe: StudioRecipe(), beta: false, actor: ""))
     }
 }

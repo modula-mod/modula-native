@@ -455,6 +455,7 @@ struct RelationshipListView: View {
 
 struct PasswordStepUpSheet: View {
     var reason: String
+    var expectedAccount: GreenfieldClient.AccountBinding? = nil
     var onConfirmed: () -> Void
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -501,7 +502,8 @@ struct PasswordStepUpSheet: View {
         working = true
         defer { working = false }
         do {
-            _ = try await app.client.authenticatedJSON("POST", path: "/v1/auth/step-up/password", body: .object(["password": .string(password)]))
+            _ = try await app.client.authenticatedJSON("POST", path: "/v1/auth/step-up/password",
+                body: .object(["password": .string(password)]), expectedAccount: expectedAccount)
             password = ""
             HapticEngine.shared.play(.success)
             dismiss()

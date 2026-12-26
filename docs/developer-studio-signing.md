@@ -1,0 +1,83 @@
+# Sign and publish on iPhone
+
+From **Product Hub**, open the menu and choose **Developer Studio → Sign and publish**. If you are editing a local project, return to the project list first. Check the handle at the top. Your local draft stays on your phone until you explicitly send product details.
+
+## Connect GitHub on iPhone
+
+1. If **Sign in to Modula** appears, use your Modula account first. Return to **Developer Studio → Sign and publish → GitHub repositories**.
+2. To try a public project, type its GitHub owner under **Browse public projects** and tap **Show public repositories**. You can also paste a public repository address and choose **Look up repository**. Neither action asks for GitHub credentials.
+3. For selected private projects, tap **Sign in to GitHub** and then **Copy code and open GitHub**. Enter only the code you just requested at `github.com/login/device`. Check the GitHub account and app before approving. Return to Modula. If a repository is missing, check the app installation and selected repositories with its owner, then refresh.
+4. Choose a repository. Check the owner, visibility and default branch. Tap **Read modula.product.json** to preview a root manifest. Choose the product and review the private draft before saving it. For an existing product, use **Product setup → Choose from GitHub → Use this repository**.
+5. Commit the proof shown by Modula on the selected branch. **Check committed proof on GitHub** compares the file at a specific commit. An operator must still verify the source. GreenField needs its own repository access. This phone connection never gives the server your GitHub token.
+
+The app reopens a valid GitHub session on the same iPhone and Modula account. Access is stored in the device Keychain while signed in and expires within eight hours. Sign in again after expiry. **Disconnect** removes local access. Revoke the app in GitHub settings to end its authorization there. Switching Modula accounts does not transfer access.
+
+### One-time setup for the app maintainer
+
+1. [Register a GitHub App](https://github.com/settings/apps/new). Enable [device flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app#using-the-device-flow-to-generate-a-user-access-token) and expiring user access tokens. This reader needs no webhook. Request read-only Metadata and [Contents](https://docs.github.com/en/rest/repos/contents#get-repository-content) permissions.
+2. Install the app for the intended user or organisation. Select only repositories that should be visible. The user must also have access.
+3. Set `MODULA_GITHUB_CLIENT_ID` to the public Client ID in `ios/Configuration/Debug.local.xcconfig` and `ios/Configuration/Release.local.xcconfig`, or supply the equivalent Xcode build settings. Optionally set `MODULA_GITHUB_APP_SLUG` to the name after `github.com/apps/` for the install link. Rebuild the app. Never put a client secret, private key or personal token in these files.
+4. Test approval, cancellation, disconnected public lookup, expiry and switching Modula accounts. Verify a repository outside the installation stays unavailable when private. If the Client ID is empty, the sign-in action is unavailable. Public lookup and manual entry still work.
+
+## Make a checklist module or panel
+
+1. From **Sign and publish**, choose **Create a module or panel**. Your profile and membership must be active. Select a publisher, choose Module or Panel and enter your title. Use a new product ID in your verified namespace, a private repository and a version like `0.1.0-beta.1`.
+2. Enter one checklist item per line, up to 32. The starter resets progress when the screen closes. Use only material you can share under MIT. **Build private package** sends the recipe to the server. It uses a reviewed template and does not write to GitHub. After the phone checks all three bundles, choose **Save .modula to Files**.
+3. Choose **Set up this product**. Keep Private for owners or choose Beta if other testers will install by code. Confirm the draft and follow the GitHub verification and activation steps below. Your operator must enable this product and repository for server staging and issue a signing grant.
+4. Return to the creator with the same details. Add a support and privacy URL and release notes. Choose **Check beta candidate**. Review the repository, revision and release SHA-256. The release archive wraps its files under `package/`, so it has a different hash from the local .modula.
+5. Confirm your identity. **Create prerelease and submit for review** writes to the approved private repository. Open the returned job, then follow steps 3–5 under **Request a server signature**. If the repository or recipe changes, prepare and review the new candidate first.
+
+The same creator is available under **My publishing** on the signing site after rollout. It supports the checklist starter only. A compatible runtime is required to launch an installed package.
+
+## Try a package without publishing
+
+1. Save a generator-built MPS 1.1 React Native archive to Files. Open **Packages → Choose package**. Select the original `.modula` or `.tgz` file, up to 50 MiB.
+2. Check the version, package digest, bundle-set digest and three platform sizes. This reads the archive locally without running it. It does not prove a trusted publisher or an installed release.
+3. For an existing GitHub release, use **Check provenance and device**. Select both the original `.tgz` and `.provenance.json` in one picker. Check the commit, tag and SHA-256. No account data or files are sent by this comparison.
+4. To compare with the registry, choose the platform and enter the installed Modula version. **Check package plan** sends the product ID, versions and platform. Check the required packages and storage. Private drafts have no public plan.
+5. For a release you have already installed, **Download installed packages → Verify and save to Files** retrieves the exact package through GreenField. You need an enabled, eligible installation and approved permissions. A revoked release, changed descriptor or digest mismatch stops export.
+
+## Join and prepare a product
+
+1. Open **Builder Programme**, save a developer profile and choose **Submit enrolment**. Refresh after an operator approves it.
+2. Under **Security**, use your own authenticator. Save recovery codes in a safe place before leaving the setup sheet. Use **Confirm identity** before a sensitive operation. Keep passwords and codes out of support messages, evidence and audit reasons.
+3. Check your publishers, organisations and verified namespace. You can register a publisher and submit a namespace claim. Publisher ownership, programme membership and signing grants are separate.
+4. Choose **Add a product or import a manifest**. Import `modula.product.json`, a product list or an inspected package. Imports create private drafts only after you confirm. For an existing product, select it from **My products**. Creating a second product with the same ID will fail.
+5. In **Product setup**, connect the GitHub repository and the branch. Commit the displayed proof as `.well-known/modula-signing-source.json` on that branch. Ask another operator to verify the source. Refresh, request activation with a reason and wait for approval.
+6. For a transfer, name the recipient by account ID. They accept the request ID under **Builder Programme**. An operator decides the request. Reverify the repository and request reactivation before starting a new release.
+7. For private testing, issue a time-limited invitation under **Install codes**. Save the single-use display securely. A tester redeems the code with the product ID. You can review usage and revoke a code. A code cannot authorize a signature.
+
+## Request a server signature
+
+1. For a manually uploaded release, use a supported, active public product with a verified GitHub source and a current standard publisher grant. A local package or a private RN draft cannot be submitted directly to Vault.
+2. Attach the unchanged package and provenance to a published GitHub release. Select the exact tag with **Start review**. Choose **Validate package** when available and refresh the status. You can also find a job by ID. Cancel and resume are available only in the states permitted by GreenField.
+3. Give the job ID to an eligible release approver. They open **Release approval**, check the exact package, commit, permissions, candidate digest and evidence reference, then confirm. The builder cannot approve their own release. Changing the account or leaving the foreground clears the decision.
+4. Refresh the product. Review the digest, commit and requested permissions. Select **Request online signing**, then confirm. The runner uses Vault. The app receives no private key. Wait for verification and refresh again.
+5. Check the verification receipt and publisher grant. Choose **Publish to Product Hub** only when GreenField permits it. Confirm the selected audience and refresh until the job says **Published**. Check availability from another eligible account and install the exact version in Product Hub.
+
+## Operator tools
+
+The operator menu follows the signing website's handle hints. GreenField checks your authenticated account and permissions on every request. Use **Accounts** for exact-handle lookup and profile creation, **Builder governance** for membership, publisher access, namespace, repository and product decisions, and **Signing grants** for bounded grants and their history. Check the subject and publisher before confirming. Renewals use a fresh issuance when eligible. Self-grants are blocked.
+
+**Vault recovery** shows a short-lived health reading. Perform recovery on the trusted operator host. Never enter unseal shares, private keys or Vault tokens on a phone. Website links open the corresponding signing tool in a separate Safari session. Check the website account independently.
+
+## Local verification
+
+From the repository root, run each command separately.
+
+```sh
+npm ci
+npm run verify:boundary
+npm run verify:design
+npm run typecheck
+npm test
+```
+
+On the Mac build host, wait for any active Xcode build to finish before starting another. Use the repository simulator script.
+
+```sh
+pgrep -x xcodebuild
+ios/scripts/build-for-testing.sh
+```
+
+In Xcode, run `ModulaTests/BuilderSigningTests` and `ModulaTests/StudioGitHubTests`. Exercise these flows on a staging account. Check the light and dark themes, large text, file selection, changing accounts during review, and refusal after a grant is suspended. Use a second account to verify an installed release. Opening the signing website must use the official origin without bearer tokens or file contents in the URL. No database migration is needed for this app change.

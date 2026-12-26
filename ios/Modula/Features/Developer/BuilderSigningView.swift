@@ -1,83 +1,34 @@
 import SwiftUI
 
-/// Developer Studio keeps device drafts independent of server-owned releases.
-struct BuilderAccess {
-    let session: BuilderSession
-    let products: [BuilderProduct]
-}
-
+/// Keep local editing separate from online activity. Joining the programme
+/// must also be reachable before the account has an active membership.
 struct BuilderSigningSection: View {
-    let access: BuilderAccess
+    let session: BuilderSession
 
     var body: some View {
         Section("Publishing") {
             NavigationLink {
-                BuilderProductsView(session: access.session, products: access.products)
+                BuilderWorkspaceView(session: session)
             } label: {
                 Label("Sign and publish", systemImage: "signature")
             }
             .accessibilityIdentifier("developer.signing")
-        }
-    }
-}
-
-private struct BuilderConsoleLink: View {
-    var body: some View {
-        if let url = URL(string: "https://sign.modula.digital/?tab=publishing") {
-            Link(destination: url) { Label("Open signing console", systemImage: "arrow.up.right.square") }
-        }
-    }
-}
-
-private struct BuilderProductsView: View {
-    @Environment(AppEnvironment.self) private var app
-    let session: BuilderSession
-    @State var products: [BuilderProduct]
-    @State private var unavailable = false
-
-    var body: some View {
-        List {
-            if unavailable || app.auth.account?.accountId != session.binding.accountID || app.auth.accountChangeInFlight {
-                Text("Builder access unavailable. Return to Developer Studio to check again.")
-            } else {
-                Section("My products") {
-                    if products.isEmpty { Text("Add your first product in the signing console.") }
-                    ForEach(products) { product in
-                        NavigationLink {
-                            BuilderReleaseView(session: session, product: product)
-                        } label: {
-                            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                                Text(product.name).font(.headline)
-                                Text("\(product.visibility.capitalized) · \(product.state.capitalized)")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-                Section("Set up a release") {
-                    Text("Add the product manifest, verify your repository and request activation. Then select your product here to review a release.")
-                    BuilderConsoleLink()
-                }
+            NavigationLink {
+                StudioProgrammeView(session: session)
+            } label: {
+                Label("Builder Programme", systemImage: StudioTool.programme.icon)
             }
+            .accessibilityIdentifier("developer.programme")
         }
-        .navigationTitle("Sign and publish")
-        .task { await refresh() }
-        .refreshable { await refresh() }
-    }
-
-    private func refresh() async {
-        let latest = try? await session.products()
-        guard !Task.isCancelled else { return }
-        products = latest ?? []
-        unavailable = latest == nil
     }
 }
 
-private struct BuilderReleaseView: View {
+struct BuilderReleaseView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.scenePhase) private var phase
     let session: BuilderSession
     let product: BuilderProduct
+    var initialJobID: String? = nil
 
     @State private var jobs: [BuilderJob] = []
     @State private var selectedID: String?
@@ -88,6 +39,8 @@ private struct BuilderReleaseView: View {
     @State private var unavailable = false
     @State private var message: String?
     @State private var confirm: BuilderJob.Step?
+    @State private var lifecycle: BuilderJob?
+    @State private var lookupID = ""
 
     private var job: BuilderJob? { jobs.first { $0.id == selectedID } }
     private var sameAccount: Bool {
@@ -104,9 +57,17 @@ private struct BuilderReleaseView: View {
                     LabeledContent("Audience", value: product.visibility.capitalized)
                     Text(product.id).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     if product.state != "ACTIVE" {
-                        Text("Request product activation in the console after verifying your source.")
+                        Text("Open Product setup to connect the repository and request activation.")
                     } else if grantID == nil && !busy {
                         Text("An active standard grant from your publisher is required for online signing.")
+                    }
+                }
+                Section {
+                    NavigationLink { StudioSourceView(session: session, product: product) } label: {
+                        Label("Product setup", systemImage: "link")
+                    }.accessibilityIdentifier("studio.product.setup")
+                    NavigationLink { StudioProgrammeView(session: session) } label: {
+                        Label("Check signing access", systemImage: "key")
                     }
                 }
                 if let message { Section { Text(message).foregroundStyle(.secondary) } }
@@ -117,7 +78,7 @@ private struct BuilderReleaseView: View {
                 }
                 Section {
                     Button { Task { await load() } } label: { Label("Refresh status", systemImage: "arrow.clockwise") }
-                    BuilderConsoleLink()
+                    StudioBrowserButton(tool: .publishing)
                 }
             }
         }
@@ -125,8 +86,9 @@ private struct BuilderReleaseView: View {
         .navigationBarTitleDisplayMode(.inline)
         .disabled(busy)
         .task { await load() }
+        .refreshable { await load() }
         .onChange(of: phase) { _, value in
-            if value != .active { reviewed = false; confirm = nil }
+            if value != .active { reviewed = false; confirm = nil; lifecycle = nil }
             if value == .active { Task { await load() } }
         }
         .confirmationDialog("Confirm this release", isPresented: Binding(
@@ -137,8 +99,20 @@ private struct BuilderReleaseView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { step in
-            Text("\(job?.tag ?? "") · \(step == .publish ? "Make this version public on Product Hub" : "Request online signing for these exact bytes")")
+            Text("\(job?.tag ?? "") · \(step == .publish ? "Publish to Product Hub · \(product.visibility.capitalized)" : "Request online signing for these exact bytes")")
         }
+        .confirmationDialog("Change this release job?", isPresented: Binding(
+            get: { lifecycle != nil }, set: { if !$0 { lifecycle = nil } }
+        ), titleVisibility: .visible, presenting: lifecycle) { item in
+            if let control = item.control {
+                Button(control == .cancel ? "Cancel release job" : "Resume job", role: control == .cancel ? .destructive : nil) {
+                    Task {
+                        guard item == job, phase == .active, sameAccount, !busy else { return }
+                        await update { try await session.change(item, for: product, control: control) }
+                    }
+                }
+            }
+        } message: { item in Text(item.tag + "\n" + item.id) }
     }
 
     @ViewBuilder private var releasePicker: some View {
@@ -147,7 +121,22 @@ private struct BuilderReleaseView: View {
                 Picker("Release", selection: $selectedID) {
                     ForEach(jobs) { item in Text(item.tag).tag(Optional(item.id)) }
                 }
-                .onChange(of: selectedID) { _, _ in reviewed = false; confirm = nil }
+                .onChange(of: selectedID) { _, _ in reviewed = false; confirm = nil; lifecycle = nil }
+            }
+            DisclosureGroup("Find a job by ID") {
+                StudioField("Release job ID", $lookupID)
+                Button("Load release") {
+                    let id = lookupID
+                    Task {
+                        guard !busy, sameAccount, phase == .active else { return }
+                        await update {
+                            let row = try await session.read("/v1/publisher/release-jobs/" + StudioInput.id(id))
+                            guard let found = BuilderJob(row, for: product), id == found.id else { throw StudioFailure.changed }
+                            return found
+                        }
+                    }
+                }
+                .disabled(lookupID.wholeMatch(of: /prj_[0-9a-f-]{36}/) == nil)
             }
             if jobs.isEmpty && tags.isEmpty && !busy {
                 Text("No releases available. Attach the package and provenance to a published GitHub release, then refresh.")
@@ -173,6 +162,10 @@ private struct BuilderReleaseView: View {
             if let commit = job.data["sourceCommit"]?.string { fingerprint("Commit", commit) }
             if let digest = job.digest { fingerprint("Package SHA-256", digest) }
             if let approval = job.approval { fingerprint("Approved facts SHA-256", approval) }
+            StudioValue("Job ID", job.id)
+            if let receipt = job.data["signing"]?["receipt"], receipt != .null {
+                StudioValue("Verification receipt", receipt.studioDescription)
+            }
             if let code = job.data["error"]?["code"]?.string { Text(code).textSelection(.enabled) }
         }
         if job.data["preview"]?["permissions"]?.array != nil {
@@ -196,14 +189,18 @@ private struct BuilderReleaseView: View {
                     Button(title(step)) { confirm = step }.disabled(!reviewed)
                 }
             } else if job.state == "awaiting_approval" {
-                Text("Ask the release approver to check this exact package in the signing console, then refresh.")
+                Text("Ask the release approver to check this exact package under Release approval, then refresh.")
                 ShareLink(item: job.id) { Label("Share job ID", systemImage: "square.and.arrow.up") }
             } else if job.state == "published" {
                 Label("Published", systemImage: "checkmark.circle")
             } else if ["fetching", "validating", "signing", "signature_pending_verification", "signature_verified", "publishing"].contains(job.state) {
                 Text("Processing on the server. Refresh to see the next step.")
             } else {
-                Text("Open the signing console to check access, visibility and release details.")
+                Text("Check product setup, signing access and release details.")
+            }
+            if let control = job.control {
+                Button(control == .cancel ? "Cancel release job" : "Resume job",
+                       role: control == .cancel ? .destructive : nil) { lifecycle = job }
             }
         }
     }
@@ -232,11 +229,17 @@ private struct BuilderReleaseView: View {
         message = nil
         do {
             guard try await session.products().contains(product) else { throw BuilderSession.Failure.changed }
+            unavailable = false
             guard product.state == "ACTIVE" else { return }
             grantID = try await session.grant(for: product)
             let result = try await session.read(product.base + "/release-jobs")
             jobs = (result.array ?? []).compactMap { BuilderJob($0, for: product) }
-            if job == nil { selectedID = jobs.first?.id }
+            if job == nil {
+                if let initialJobID {
+                    guard jobs.contains(where: { $0.id == initialJobID }) else { throw StudioFailure.changed }
+                    selectedID = initialJobID
+                } else { selectedID = jobs.first?.id }
+            }
             tags = []
             do { tags = try await session.tags(for: product) }
             catch { message = "Couldn’t load new GitHub releases. Existing jobs are available." }
@@ -251,7 +254,7 @@ private struct BuilderReleaseView: View {
     }
 
     private func advance(_ item: BuilderJob, step: BuilderJob.Step) async {
-        guard !busy, sameAccount, item == job else { return }
+        guard !busy, sameAccount, phase == .active, item == job else { return }
         let checked = reviewed
         await update { try await session.advance(item, for: product, grantID: grantID, step: step, reviewed: checked) }
     }

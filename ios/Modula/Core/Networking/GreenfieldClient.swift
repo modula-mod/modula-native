@@ -413,6 +413,7 @@ actor GreenfieldClient {
     private let transport: URLSession
     private let artifactTransport: URLSession
     private let keychain: KeychainStore
+    private var studioGitHubStore: KeychainStore { KeychainStore(namespace: keychain.namespace + "|studio-github") }
     private let offlineAccountKeychain: KeychainStore
     private var tokens: SessionTokens?
     private var refreshTask: Task<SessionTokens, Error>?
@@ -557,6 +558,36 @@ actor GreenfieldClient {
         accountID == binding.accountID && epoch == binding.epoch
     }
 
+    func studioGitHubCredential(_ binding: AccountBinding, clientID: String) throws -> StudioGitHub.Credential? {
+        try requireCurrent(binding)
+        guard let session = tokens?.sessionId, !session.isEmpty else { throw APIError.unauthenticated }
+        guard let data = try studioGitHubStore.load() else { return nil }
+        guard let link = try? JSONDecoder().decode(StudioGitHub.LinkedSession.self, from: data),
+              link.matches(binding.accountID, sessionID: session, clientID: clientID, now: Date()) else {
+            try studioGitHubStore.clear()
+            return nil
+        }
+        return link.credential
+    }
+
+    func linkStudioGitHub(_ credential: StudioGitHub.Credential, for binding: AccountBinding) throws {
+        try Task.checkCancellation()
+        try requireCurrent(binding)
+        guard let session = tokens?.sessionId, !session.isEmpty else { throw APIError.unauthenticated }
+        guard credential.usable(for: StudioGitHub().clientID, now: Date()),
+              try studioGitHubCredential(binding, clientID: credential.clientID) == nil else {
+            throw StudioGitHub.Failure.changed
+        }
+        let link = StudioGitHub.LinkedSession(credential: credential, account: binding.accountID, session: session)
+        try studioGitHubStore.save(JSONEncoder().encode(link))
+    }
+
+    func disconnectStudioGitHub(_ binding: AccountBinding, ifMatching expected: StudioGitHub.Credential? = nil) throws {
+        try requireCurrent(binding)
+        if let expected, try studioGitHubCredential(binding, clientID: expected.clientID) != expected { return }
+        try studioGitHubStore.clear()
+    }
+
     private func requireCurrent(_ binding: AccountBinding?) throws {
         if let binding, !isCurrent(binding) { throw APIError.accountChanged }
     }
@@ -635,6 +666,7 @@ actor GreenfieldClient {
         let account: GreenfieldAccount = try await send("GET", path: "/v1/accounts/me", bearer: issued.accessToken)
         guard generation == epoch, account.status == "active" else { throw APIError.accountChanged }
         try? offlineAccountKeychain.clear()
+        try? studioGitHubStore.clear()
         try keychain.save(JSONEncoder().encode(issued))
         try? offlineAccountKeychain.save(JSONEncoder().encode(OfflineAccountRecord(sessionId: issued.sessionId, account: account)))
         tokens = issued; accountID = account.accountId
@@ -658,6 +690,7 @@ actor GreenfieldClient {
     func signOut() async throws {
         let bearer = tokens?.accessToken
         epoch += 1; refreshTask?.cancel(); refreshTask = nil
+        try? studioGitHubStore.clear()
         var revocationError: Error?
         if let bearer {
             for attempt in 0..<Self.signOutRevocationAttempts {
@@ -944,14 +977,18 @@ actor GreenfieldClient {
     }
 
     /// Downloads an immutable registry artifact and requires the expected SHA-256.
-    func downloadVerifiedArtifact(ref: String, expectedSha256: String, maximumBytes: Int = 1_048_576) async throws -> Data {
+    func downloadVerifiedArtifact(ref: String, expectedSha256: String, maximumBytes: Int = 1_048_576,
+                                  expectedAccount: AccountBinding? = nil) async throws -> Data {
+        try requireCurrent(expectedAccount)
         guard InstallDescriptorVerifier.isHex64(expectedSha256) else { throw APIError.invalidResponse }
         guard let baseURL else { throw APIError.invalidResponse }
         let url = try Self.registryArtifactURL(ref: ref, expectedSha256: expectedSha256, baseURL: baseURL)
         var request = try await mediaRequest(for: url)
+        try requireCurrent(expectedAccount)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.allowsCellularAccess = UserDefaults.standard.bool(forKey: "settings.downloads.allowCellular")
         let (data, response) = try await artifactTransport.data(for: request)
+        try requireCurrent(expectedAccount)
         guard let http = response as? HTTPURLResponse,
               (200...299).contains(http.statusCode),
               data.count <= maximumBytes else { throw APIError.invalidResponse }
@@ -1211,6 +1248,7 @@ actor GreenfieldClient {
         epoch += 1
         refreshTask?.cancel(); refreshTask = nil
         tokens = nil; accountID = nil
+        try? studioGitHubStore.clear()
         try? keychain.clear()
         try? offlineAccountKeychain.clear()
     }
@@ -1541,6 +1579,7 @@ actor GreenfieldClient {
         epoch += 1
         refreshTask?.cancel(); refreshTask = nil
         tokens = nil; accountID = nil
+        try? studioGitHubStore.clear()
         try? keychain.clear()
         try? offlineAccountKeychain.clear()
         sessionInvalidated?()
