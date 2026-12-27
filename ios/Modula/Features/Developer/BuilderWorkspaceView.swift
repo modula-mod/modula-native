@@ -120,11 +120,52 @@ struct StudioValue: View {
     }
 }
 
+struct StudioPackageReview: View {
+    let session: BuilderSession
+    let item: StudioPackage
+
+    var body: some View {
+        if let report = item.readiness {
+            LabeledContent("Channel", value: report.channel)
+            #if DEBUG
+            if let copy = item.localCopy {
+                NavigationLink {
+                    RNLocalImportHarnessView(copy: copy, forAccount: session.binding.accountID)
+                } label: {
+                    Label("Test on this iPhone", systemImage: "play.circle")
+                }
+                .accessibilityIdentifier("studio.packages.test")
+                Text("Review the iOS bundle and permissions before importing. You can remove this private copy in Local RN import.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if report.privateDevelopment {
+                Text("Local testing supports private modules and panels with a three-part version, no backend and at most their own settings.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            #endif
+            DisclosureGroup {
+                if report.issues.isEmpty {
+                    Label("Local checks passed", systemImage: "checkmark.circle")
+                } else {
+                    ForEach(report.issues, id: \.rawValue) { issue in
+                        Label(issue.hint, systemImage: "circle")
+                    }
+                }
+                Text("The server checks repository control, device evidence, activation, grants and approval separately.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } label: {
+                LabeledContent("Beta from main", value: report.issues.isEmpty ? "Checked" : "\(report.issues.count) to fix")
+            }
+            .accessibilityIdentifier("studio.packages.beta-checks")
+        }
+    }
+}
+
 struct BuilderWorkspaceView: View {
     @Environment(AppEnvironment.self) private var app
     let session: BuilderSession
     @State private var action = StudioAction()
     @State private var board: JSONValue?
+    @State private var search = ""
     @State private var grants: [JSONValue] = []
     private var handle: String { app.auth.account?.primaryHandle ?? "" }
     private var products: [BuilderProduct]? {
@@ -151,9 +192,14 @@ struct BuilderWorkspaceView: View {
                 }
             } header: { Text("@\(handle)") }
             if let products {
+                let matches = StudioOverview.filter(products, search: search)
                 Section("My products") {
-                    if products.isEmpty { Text("Add your first product to start a release.") }
-                    ForEach(products) { product in
+                    if products.isEmpty {
+                        Text("Add your first product to start a release.")
+                    } else if matches.isEmpty {
+                        Button("Clear product search") { search = "" }
+                    }
+                    ForEach(matches) { product in
                         NavigationLink { BuilderReleaseView(session: session, product: product) } label: {
                             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                                 Text(product.name).font(.headline)
@@ -162,6 +208,17 @@ struct BuilderWorkspaceView: View {
                                 Text(nextStep(product)).font(.caption).foregroundStyle(.secondary)
                             }
                         }
+                    }
+                }
+            }
+            if let board, let counts = StudioOverview(board, account: session.binding.accountID) {
+                Section {
+                    DisclosureGroup("Board activity") {
+                        LabeledContent("Builds", value: counts.builds.formatted())
+                        LabeledContent("Releases", value: counts.releases.formatted())
+                        LabeledContent("Pending reviews", value: counts.reviews.formatted())
+                        LabeledContent("Active testers", value: counts.testers.formatted())
+                        NavigationLink("Download installed packages") { StudioDownloadsView(session: session) }
                     }
                 }
             }
@@ -188,6 +245,7 @@ struct BuilderWorkspaceView: View {
                 Button { Task { await refresh() } } label: { Label("Refresh workspace", systemImage: "arrow.clockwise") }
             }
         }
+        .searchable(text: $search, prompt: "Search my products or status")
         .task { await refresh() }
         .refreshable { await refresh() }
     }
@@ -247,6 +305,7 @@ struct StudioPackagesView: View {
                     ForEach(item.bundles, id: \.platform) { bundle in
                         LabeledContent(bundle.platform, value: "\(bundle.size) bytes")
                     }
+                    StudioPackageReview(session: session, item: item)
                     StudioValue("Package SHA-256", digest)
                     StudioValue("Bundle set SHA-256", item.bundleHash)
                     Text("File consistency only. Publisher, signature and installation are unverified.")
@@ -327,15 +386,26 @@ struct StudioGuideView: View {
                 Text("Keep local drafts private. Build iOS, Android and web with the SDK. Check the .modula file, then load modula.product.json to prepare a product.")
                 NavigationLink("Check a package") { StudioPackagesView(session: session) }
             }
+            #if DEBUG
+            Section("Try a private package on this iPhone") {
+                Text("Choose one .modula file. Check its ID, permissions and iOS hash, tap Import for local testing, then Open. Use Uninstall to remove the test copy.")
+                NavigationLink("Local RN import") { RNLocalImportHarnessView() }
+            }
+            #endif
             Section("3 · Connect the repository") {
+                NavigationLink("GitHub repositories") { StudioGitHubView(session: session) }
                 Text("In GitHub repositories, sign in or find a public project. Choose a repository and read modula.product.json to prepare a private draft.")
                 Text("In Product setup, connect the repository and commit the source proof. Check the committed proof, then ask another operator to verify it. Request activation and a publisher grant.")
             }
             Section("4 · Review and sign") {
+                Text("To skip GitHub releases, open your product and choose Build from main. Check the commit and the private package. Commit the beta files, then check the beta and review the exact digest before submitting.")
+                NavigationLink("Confirm identity") { StudioSecurityView(session: session) }
                 Text("For a Studio checklist, return to Create a package with the same details. Add your support page and release notes. Check the beta candidate, confirm your identity, review the digest and submit. Open its release job for approval and signing.")
                 Text("For a supported public product, attach the package and provenance to a published GitHub release. Select Start review, validate and share the job ID with an eligible approver. Check the exact digest and permissions before requesting online signing.")
             }
             Section("5 · Publish") {
+                NavigationLink("Redeem an install code") { StudioCodesView(session: session, products: []) }
+                NavigationLink("Download installed packages") { StudioDownloadsView(session: session) }
                 Text("Refresh after verification. Review the Vault receipt before publishing to Product Hub. Install the same version from another eligible account. Private RN testing doesn’t publish an app update.")
             }
         }

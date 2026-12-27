@@ -19,6 +19,18 @@ struct BuilderSigningSection: View {
                 Label("Builder Programme", systemImage: StudioTool.programme.icon)
             }
             .accessibilityIdentifier("developer.programme")
+            NavigationLink { StudioPackagesView(session: session) } label: {
+                Label("Check a package", systemImage: StudioTool.packages.icon)
+            }
+            .accessibilityIdentifier("developer.packages")
+            NavigationLink { StudioGitHubView(session: session) } label: {
+                Label("GitHub repositories", systemImage: "point.3.connected.trianglepath.dotted")
+            }
+            .accessibilityIdentifier("developer.github")
+            NavigationLink { StudioGuideView(session: session) } label: {
+                Label(StudioTool.guide.label, systemImage: StudioTool.guide.icon)
+            }
+            .accessibilityIdentifier("developer.guide")
         }
     }
 }

@@ -8,9 +8,9 @@ import UniformTypeIdentifiers
 ///
 /// This is the one reachable ingestion lane, and it is deliberately not a
 /// product: nothing is downloaded, signed, listed in Product Hub or
-/// recorded on the server. A developer picks two files they already have
-/// on the device -- a production Metro iOS bundle and a small exact-key
-/// descriptor naming its SHA-256 -- and the bundle enters the same
+/// recorded on the server. The developer selects a bundle plus its
+/// descriptor, or reviews a private .modula whose checked iOS entry
+/// yields the same bounded input. The bundle enters the same
 /// per-account verified cache, through the same `stageVerified` /
 /// `activate` gates, that a registry release would use. Opening it goes
 /// through the ordinary `ModuleRuntimeController.prepare`, so the policy
@@ -347,7 +347,92 @@ struct RNLocalImportHarnessView: View {
     @State private var openModuleID: String?
     @State private var refresh = 0
 
-    private var accountID: String? { app.runtime.accountID ?? app.auth.account?.accountId }
+    @State private var review: StudioLocalCopy?
+    @State private var reviewAccount: String?
+    @State private var selectionAccount: String?
+    @State private var reading = false
+    @Environment(\.scenePhase) private var phase
+
+    init(copy: StudioLocalCopy? = nil, forAccount account: String? = nil) {
+        _review = State(initialValue: copy)
+        _reviewAccount = State(initialValue: account)
+    }
+
+    private var accountID: String? {
+        guard !app.auth.accountChangeInFlight, let current = app.auth.account?.accountId,
+              !current.isEmpty, app.runtime.accountID == nil || app.runtime.accountID == current else { return nil }
+        return current
+    }
+
+    @ViewBuilder private var reviewSection: some View {
+        if let copy = review, let accountID, accountID == reviewAccount {
+            Section {
+                if let info = try? RNLocalImportDescriptor.parse(copy.descriptor) {
+                    LabeledContent(info.name, value: info.version)
+                    StudioValue(copy.placement.capitalized, info.id)
+                    StudioValue("iOS bundle SHA-256", info.bundleSha256)
+                    Label("Report when the screen is ready", systemImage: "checkmark.circle")
+                    if info.permissions.contains("settings.own") {
+                        Label("Read and save its own settings on this account", systemImage: "gearshape")
+                    }
+                    if imports.contains(where: { $0.moduleId == info.id }) {
+                        Text("Importing replaces this account’s local test copy. Its settings are kept.")
+                    }
+                    Text("Unsigned code runs inside this Debug app. Use a package you trust. Opening is a separate step.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button("Import for local testing") { confirm(copy, account: accountID) }
+                        .disabled(phase != .active || reading)
+                        .accessibilityIdentifier("rn.local-import.confirm")
+                } else {
+                    Text("The iOS descriptor was refused. Check the ID, version and permissions.")
+                }
+                Button("Discard selection", role: .cancel) { discard() }
+            } header: {
+                Text("Review private package")
+            } footer: {
+                Text("Only this account’s test library changes. No signing request or Product Hub release is created.")
+            }
+        }
+    }
+
+    private func discard() {
+        review = nil
+        reviewAccount = nil
+    }
+
+    private func confirm(_ copy: StudioLocalCopy, account: String) {
+        guard phase == .active, !reading, account == accountID, account == reviewAccount,
+              review == copy, let target = RNContributionPlacement(rawValue: copy.placement) else { return }
+        do {
+            let item = try RNLocalImportHarness.importBundle(
+                descriptorData: copy.descriptor, bundleData: copy.bundle, accountID: account,
+                bundledIDs: Set(app.runtime.manifests.map(\.id)), activation: app.moduleActivation)
+            placement = target
+            status = "Imported \(item.hostManifest.name). Choose Open to test it as a \(copy.placement)."
+            discard()
+            refresh += 1
+        } catch { status = error.localizedDescription }
+    }
+
+    private func chooseArchive(_ file: URL, account: String) {
+        reading = true
+        Task {
+            defer { reading = false }
+            do {
+                let items = try await StudioPackage.read(file)
+                guard !Task.isCancelled, accountID == account, selectionAccount == account else { return }
+                guard items.count == 1, let copy = items.first?.localCopy else {
+                    status = "Choose a private development .modula with a three-part version. This importer supports modules and panels with no backend and, optionally, their own settings."
+                    return
+                }
+                review = copy
+                reviewAccount = account
+            } catch {
+                if accountID == account { status = "The archive or its bundle inventory could not be verified." }
+            }
+        }
+    }
+
     private var imports: [ModuleCachedRelease] {
         _ = refresh
         guard let accountID else { return [] }
@@ -356,17 +441,25 @@ struct RNLocalImportHarnessView: View {
 
     var body: some View {
         List {
+            reviewSection
             Section {
-                Text("Debug only. A local import is not a download, is not signed, is not in Product Hub and creates no server installation. Records go to the real server, which may refuse a module it has never heard of; nothing here fakes them locally.")
+                Text("Local tests are unsigned and stay off Product Hub. Use trusted files only. Record requests go to the real server and may be refused.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 if accountID == nil {
-                    Text("Sign in first: imports live in one identity's cache and are purged when the identity changes.")
+                    Text("Sign in to test a package. Switching accounts clears these local imports.")
                         .font(.footnote)
                 } else {
-                    Button("Import bundle and descriptor") { showingImporter = true }
-                        .accessibilityIdentifier("rn.local-import.pick")
-                    Text("Pick exactly two files: the production iOS bundle (.js or .jsbundle, dev=false) and its modula.rn-local-import descriptor (.json).")
+                    Button("Choose a package or bundle pair") {
+                        discard()
+                        status = ""
+                        selectionAccount = accountID
+                        showingImporter = true
+                    }
+                    .disabled(reading)
+                    .accessibilityIdentifier("rn.local-import.pick")
+                    if reading { ProgressView("Checking all three bundles…") }
+                    Text("Choose one private .modula for review, or import a production iOS bundle (.js or .jsbundle) with its matching .json descriptor.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -399,6 +492,7 @@ struct RNLocalImportHarnessView: View {
                             Button("Uninstall", role: .destructive) { uninstall(release.moduleId) }
                                 .accessibilityIdentifier("rn.local-import.remove.\(release.moduleId)")
                         }
+                        .buttonStyle(.borderless)
                     }
                 }
             }
@@ -407,6 +501,14 @@ struct RNLocalImportHarnessView: View {
                     Text(status).accessibilityIdentifier("rn.local-import.status")
                 }
             }
+        }
+        .privacySensitive()
+        .onChange(of: accountID) { _, _ in
+            discard()
+            status = ""
+            selectionAccount = nil
+            showingImporter = false
+            openModuleID = nil
         }
         .navigationTitle("Local RN import")
         .navigationBarTitleDisplayMode(.inline)
@@ -418,7 +520,13 @@ struct RNLocalImportHarnessView: View {
         .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.data],
                       allowsMultipleSelection: true) { result in
             switch result {
-            case .success(let urls): importFiles(urls)
+            case .success(let urls):
+                guard let accountID, selectionAccount == accountID else { return }
+                if urls.count == 1, let url = urls.first, url.pathExtension.lowercased() == "modula" {
+                    chooseArchive(url, account: accountID)
+                } else {
+                    importFiles(urls)
+                }
             case .failure(let error): status = error.localizedDescription
             }
         }

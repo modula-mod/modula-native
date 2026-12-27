@@ -2831,7 +2831,10 @@ struct ProductHubView: View {
             } else {
                 ForEach(sections) { section in
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        ModulaSectionHeader(title: section.title, subtitle: section.subtitle)
+                        // The selected district already names its shelf above the sort control.
+                        if !spinePresent || session.kind.map({ section.id == "kind." + $0 }) != true {
+                            ModulaSectionHeader(title: section.title, subtitle: section.subtitle)
+                        }
                         ForEach(section.items) { item in
                             ProductHubItemCard(item: item, launches: section.launches,
                                                gubicStore: gubic, showsActions: true, onOpen: open)

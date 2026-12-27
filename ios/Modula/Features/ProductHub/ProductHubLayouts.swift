@@ -828,7 +828,7 @@ enum ProductHubSections {
         if !waiting.isEmpty {
             sections.append(ProductHubSection(
                 id: "waiting", title: "Not available yet",
-                subtitle: "Real records you cannot install yet — labelled, not dressed up.",
+                subtitle: "These products don’t have an installable release for your account yet.",
                 items: waiting))
         }
         return sections

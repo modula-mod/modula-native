@@ -476,4 +476,88 @@ extension BuilderSigningTests {
         XCTAssertThrowsError(try StudioBuild(row, recipe: StudioRecipe(), beta: true, actor: "alice"))
         XCTAssertThrowsError(try StudioBuild(row, recipe: StudioRecipe(), beta: false, actor: ""))
     }
+
+    func testBoardActivityIsAccountBoundAndRejectsBadCounts() throws {
+        let counts: JSONValue = .object(["builds": .number(2), "releases": .number(1),
+                                         "pendingReviews": .number(3), "testers": .number(4)])
+        let board: JSONValue = .object([
+            "profile": .object(["accountId": .string("me"), "status": .string("ACTIVE")]),
+            "programme": .object(["state": .string("ACTIVE")]),
+            "products": .array([]), "counts": counts
+        ])
+        let summary = try XCTUnwrap(StudioOverview(board, account: "me"))
+        XCTAssertEqual([summary.builds, summary.releases, summary.reviews, summary.testers], [2, 1, 3, 4])
+        XCTAssertNil(StudioOverview(board, account: "other"))
+        XCTAssertNil(StudioOverview(replacing(board, "programme", .null), account: "me"))
+        for bad in [JSONValue.null, .number(-1), .number(1.2), .number(1e40), .string("7")] {
+            let changed = replacing(board, "counts", replacing(counts, "testers", bad))
+            XCTAssertNil(StudioOverview(changed, account: "me"))
+        }
+    }
+
+    func testProductSearchFindsIDPublisherNameAndState() {
+        let other = BuilderProduct(id: "example.clock", publisher: "studio", name: "Clock", visibility: "BETA", state: "DRAFT")
+        let owned = [product, other]
+        for term in ["Example.Cl", "clock", "  StUdio ", "beta", "draft"] {
+            XCTAssertEqual(StudioOverview.filter(owned, search: term), [other])
+        }
+        XCTAssertEqual(StudioOverview.filter(owned, search: " "), owned)
+        XCTAssertEqual(StudioOverview.filter(owned, search: "missing"), [])
+    }
+
+    private func localProduct(settings: Bool) -> JSONValue {
+        let required = JSONValue.array(settings ? [.string("settings.own@1")] : [])
+        let rn: JSONValue = .object([
+            "kind": .string("panel"), "collections": .array([]),
+            "capabilities": .object(["required": required, "optional": .array([])])
+        ])
+        return .object([
+            "identity": .object(["kind": .string("panel"), "status": .string("development"),
+                                 "visibility": .string("private"), "version": .string("3.0.0")]),
+            "release": .object(["channel": .string("development")]),
+            "frontend": .object(["reactNative": rn]),
+            "network": .object(["class": .string("none")]),
+            "backend": .object(["mode": .string("none")]), "permissions": .array([]),
+            "capabilities": .object(["requires": required, "requests": .array([]), "provides": .array([])])
+        ])
+    }
+
+    func testPrivateCopyMustMatchBothCapabilityListsAndExcludeRemoteWork() {
+        for settings in [false, true] {
+            let root = localProduct(settings: settings)
+            XCTAssertTrue(StudioReleaseReadiness.frontendOnly(root, settings: settings))
+            XCTAssertFalse(StudioReleaseReadiness.frontendOnly(root, settings: !settings))
+            let mixed = replacing(root, "frontend", localProduct(settings: !settings)["frontend"] ?? .null)
+            let permission: JSONValue = .array([.string("records.write")])
+            for denied in [mixed, replacing(root, "network", .object(["class": .string("outbound")])),
+                           replacing(root, "permissions", permission), replacing(root, "jobs", permission),
+                           replacing(root, "backend", .null), replacing(root, "distribution", .object([:]))] {
+                XCTAssertFalse(StudioReleaseReadiness.frontendOnly(denied, settings: settings))
+            }
+        }
+    }
+
+    func testBetaReportRequiresHashedFinalArtAndScreenshot() {
+        let root = localProduct(settings: true)
+        let draft = StudioReleaseReadiness(root, files: [:])
+        XCTAssertTrue(draft.privateDevelopment)
+        XCTAssertTrue(draft.needsSettings)
+        XCTAssertEqual(draft.issues, StudioReleaseReadiness.Issue.allCases)
+        let bytes = Data("example".utf8)
+        func asset(_ role: String) -> JSONValue {
+            .object(["role": .string("product." + role), "path": .string("assets/" + role),
+                     "sha256": .string(WebGamePackage.digest(bytes))])
+        }
+        let art: JSONValue = .object(["icon": asset("icon"), "cover": asset("cover"),
+                                      "screenshots": .array([asset("screenshot")])])
+        let withArt = replacing(root, "presentation", art)
+        var files = ["assets/icon": bytes, "assets/cover": bytes, "assets/screenshot": bytes]
+        let report = StudioReleaseReadiness(withArt, files: files)
+        XCTAssertFalse(report.issues.contains(.artwork))
+        XCTAssertFalse(report.issues.contains(.screenshot))
+        files["assets/screenshot"] = Data("changed".utf8)
+        XCTAssertTrue(StudioReleaseReadiness(withArt, files: files).issues.contains(.screenshot))
+        let placeholder = replacing(art, "icon", replacing(asset("icon"), "developmentAsset", .bool(true)))
+        XCTAssertTrue(StudioReleaseReadiness(replacing(root, "presentation", placeholder), files: files).issues.contains(.artwork))
+    }
 }

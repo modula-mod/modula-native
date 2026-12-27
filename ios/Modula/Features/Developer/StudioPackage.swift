@@ -24,6 +24,10 @@ struct StudioPackage: Identifiable, Equatable, Sendable {
     let bundleHash: String
     let archiveHash: String?
     let checkedFiles: Int
+    private(set) var readiness: StudioReleaseReadiness?
+    #if DEBUG
+    private(set) var localCopy: StudioLocalCopy?
+    #endif
     var runtime: String { mode == "react-native" ? "React Native · MPS 1.1" : "\(mode.capitalized) · MPS 1.0" }
 
     static func bytes(_ url: URL, limit: Int) throws -> Data {
@@ -94,7 +98,7 @@ struct StudioPackage: Identifiable, Equatable, Sendable {
         for (path, data) in files where path != "hashes.json" {
             guard list[path]?.string == WebGamePackage.digest(data) else { throw StudioFailure.package }
         }
-        let result = try Self(root, archiveHash: digest, count: list.count)
+        var result = try Self(root, archiveHash: digest, count: list.count)
         if let main {
             guard let meta = files["main.json"], meta.count <= 512 * 1024,
                   let source = try? JSONDecoder().decode(JSONValue.self, from: meta),
@@ -132,6 +136,10 @@ struct StudioPackage: Identifiable, Equatable, Sendable {
                   text.contains("ModulaContributionRoot"), bundle.platform == "web" || text.hasPrefix(metro)
             else { throw StudioFailure.package }
         }
+        result.readiness = StudioReleaseReadiness(root, files: files)
+        #if DEBUG
+        result.localCopy = StudioLocalCopy(root, checked: result, files: files)
+        #endif
         return result
     }
 
@@ -197,3 +205,119 @@ struct StudioPackage: Identifiable, Equatable, Sendable {
         guard root["release"]?["provenance"]?["frontendSha256"]?.string == bundleHash else { throw StudioFailure.package }
     }
 }
+
+
+/// A local preflight is advisory. Only the server can decide release eligibility.
+struct StudioReleaseReadiness: Equatable, Sendable {
+    enum Issue: String, Sendable, CaseIterable {
+        case version, notes, artwork, screenshot, contact, permissions
+
+        var hint: String {
+            switch self {
+            case .version: "Choose a version ending in -beta.N and set status, visibility and channel to beta."
+            case .notes: "Add at least 20 characters of release notes."
+            case .artwork: "Replace the development icon and cover with final artwork."
+            case .screenshot: "Include a screenshot of the running product and its file hash."
+            case .contact: "Add HTTPS links for support, privacy, documentation, publisher and security contacts."
+            case .permissions: "This beta path supports frontend-only modules and panels. Keep required capabilities and use a compatible release path."
+            }
+        }
+    }
+
+    let channel: String
+    let privateDevelopment: Bool
+    let needsSettings: Bool
+    let issues: [Issue]
+
+    init(_ root: JSONValue, files: [String: Data]) {
+        let identity = root["identity"]
+        let release = root["release"]
+        let rn = root["frontend"]?["reactNative"]
+        let rawChannel = release?["channel"]?.string
+        channel = rawChannel == "development" ? "Development" : rawChannel == "beta" ? "Beta" : "Other"
+        privateDevelopment = rawChannel == "development" && identity?["status"] == .string("development")
+            && identity?["visibility"] == .string("private")
+        needsSettings = rn?["capabilities"]?["required"]?.array?.contains(.string("settings.own@1")) == true
+
+        var missing: [Issue] = []
+        if rawChannel != "beta" || identity?["status"] != .string("beta") || identity?["visibility"] != .string("beta")
+            || identity?.studioText("version").wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+/) == nil {
+            missing.append(.version)
+        }
+        let notes = release?.studioText("notes").trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if notes.count < 20 { missing.append(.notes) }
+        func verified(_ asset: JSONValue?, role: String) -> Bool {
+            guard let asset, asset.studioText("role") == "product." + role,
+                  asset["developmentAsset"] == nil || asset["developmentAsset"] == .bool(false),
+                  let path = asset["path"]?.string, path.hasPrefix("assets/"),
+                  let bytes = files[path], !bytes.isEmpty else { return false }
+            return asset.studioText("sha256") == WebGamePackage.digest(bytes)
+        }
+        let art = root["presentation"]
+        if !verified(art?["icon"], role: "icon") || !verified(art?["cover"], role: "cover") {
+            missing.append(.artwork)
+        }
+        let screenshots = art?.studioRows("screenshots") ?? []
+        if screenshots.isEmpty || !screenshots.allSatisfy({ verified($0, role: "screenshot") }) {
+            missing.append(.screenshot)
+        }
+        if !["support", "privacy", "documentation", "publisherContact", "securityContact"].allSatisfy({ key in
+            guard let string = root["support"]?[key]?.string, string.count <= 2048,
+                  string.lowercased().wholeMatch(of: #/https://[a-z0-9.-]+\.[a-z]{2,}(/[^\s]*)?/#) != nil,
+                  let link = URLComponents(string: string), link.scheme?.lowercased() == "https",
+                  let host = link.host?.lowercased(), host.contains("."), link.user == nil, link.password == nil,
+                  !["example.com", "example.org", "example.net"].contains(where: host.contains) else { return false }
+            return true
+        }) { missing.append(.contact) }
+        if !Self.frontendOnly(root, settings: false) { missing.append(.permissions) }
+        issues = missing
+    }
+
+    static func frontendOnly(_ root: JSONValue, settings: Bool) -> Bool {
+        let rn = root["frontend"]?["reactNative"]
+        let required = JSONValue.array(settings ? [.string("settings.own@1")] : [])
+        guard let kind = root["identity"]?["kind"]?.string, ["module", "panel"].contains(kind),
+              rn?["kind"] == .string(kind), rn?["collections"] == .array([]),
+              root["backend"] == .object(["mode": .string("none")]),
+              root["network"]?["class"] == .string("none"), root["permissions"] == .array([]),
+              root["capabilities"]?["requires"] == required,
+              root["capabilities"]?["requests"] == .array([]), root["capabilities"]?["provides"] == .array([]),
+              rn?["capabilities"]?["required"] == required, rn?["capabilities"]?["optional"] == .array([]),
+              root["gameRuntime"] == nil, root["distribution"] == nil else { return false }
+        return ["jobs", "secrets", "entitlements"].allSatisfy { root[$0] == nil || root[$0] == .array([]) }
+    }
+}
+
+#if DEBUG
+/// Captures only the checked iOS entry. The local harness independently
+/// reparses the descriptor, checks the digest and applies its cache policy.
+struct StudioLocalCopy: Equatable, Sendable {
+    let descriptor: Data
+    let bundle: Data
+    let placement: String
+
+    init?(_ root: JSONValue, checked: StudioPackage, files: [String: Data]) {
+        guard let report = checked.readiness, report.privateDevelopment, checked.archiveHash != nil,
+              checked.version.wholeMatch(of: /(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})/) != nil,
+              checked.name.count <= 80, checked.id.contains("."),
+              checked.id.split(separator: ".").allSatisfy({ $0.count <= 63 }),
+              root["release"]?["signature"] == nil, root["source"]?["releaseTag"] == nil,
+              root["source"]?["releaseAssetName"] == nil, root["signature"] == nil,
+              files["module.manifest.json"] == nil,
+              StudioReleaseReadiness.frontendOnly(root, settings: report.needsSettings),
+              let ios = checked.bundles.first(where: { $0.platform == "ios" }),
+              let bytes = files[ios.path], ios.digest == WebGamePackage.digest(bytes) else { return nil }
+        let allowed = report.needsSettings ? ["diagnostics.ready", "settings.own"] : ["diagnostics.ready"]
+        let fields: [String: JSONValue] = [
+            "contract": .string("modula.rn-local-import"), "contractVersion": .string("1"),
+            "id": .string(checked.id), "name": .string(checked.name), "version": .string(checked.version),
+            "platform": .string("ios"), "bundleSha256": .string(ios.digest), "bridgeVersion": .string("0.1.0"),
+            "permissions": .array(allowed.map(JSONValue.string)), "collections": .array([])
+        ]
+        guard let encoded = try? JSONEncoder().encode(fields) else { return nil }
+        descriptor = encoded
+        bundle = bytes
+        placement = checked.kind
+    }
+}
+#endif

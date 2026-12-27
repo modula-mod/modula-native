@@ -114,6 +114,7 @@ struct StudioCreatorView: View {
         Section("Checked on this device") {
             Label("iOS, Android and web", systemImage: "checkmark.seal")
             StudioValue("Unsigned archive", ready.item.archiveHash ?? "")
+            StudioPackageReview(session: session, item: ready.item)
             Button("Save .modula to Files") {
                 file = StudioArchive(ready.bytes)
                 saving = true
@@ -208,6 +209,7 @@ struct StudioMainBuildView: View {
                     LabeledContent(build.item.name, value: build.item.version)
                     StudioValue(build.item.repository + " · main", build.commit)
                     StudioValue("Unsigned archive", build.item.archiveHash ?? "")
+                    StudioPackageReview(session: session, item: build.item)
                     Button("Save .modula to Files") {
                         file = StudioArchive(build.bytes)
                         saving = true

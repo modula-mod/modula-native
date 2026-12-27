@@ -1,5 +1,37 @@
 import Foundation
 
+/// Server counts cover the full board. Filtering only ever sees owned products.
+struct StudioOverview: Equatable, Sendable {
+    let builds: Int
+    let releases: Int
+    let reviews: Int
+    let testers: Int
+
+    init?(_ board: JSONValue, account: String) {
+        guard BuilderProduct.owned(on: board, by: account) != nil else { return nil }
+        func count(_ key: String) -> Int? {
+            guard case .number(let value) = board["counts"]?[key], value >= 0 else { return nil }
+            return Int(exactly: value)
+        }
+        guard let builds = count("builds"), let releases = count("releases"),
+              let reviews = count("pendingReviews"), let testers = count("testers") else { return nil }
+        self.builds = builds
+        self.releases = releases
+        self.reviews = reviews
+        self.testers = testers
+    }
+
+    static func filter(_ owned: [BuilderProduct], search: String) -> [BuilderProduct] {
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return owned }
+        return owned.filter { item in
+            [item.name, item.id, item.publisher, item.state, item.visibility].contains {
+                $0.localizedCaseInsensitiveContains(term)
+            }
+        }
+    }
+}
+
 /// These are presentation hints. The API checks the bound account, session,
 /// step-up, grant and candidate on every privileged operation.
 enum StudioTool: String, CaseIterable, Identifiable, Sendable {
