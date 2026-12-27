@@ -19,6 +19,16 @@ The app reopens a valid GitHub session on the same iPhone and Modula account. Ac
 3. Set `MODULA_GITHUB_CLIENT_ID` to the public Client ID in `ios/Configuration/Debug.local.xcconfig` and `ios/Configuration/Release.local.xcconfig`, or supply the equivalent Xcode build settings. Optionally set `MODULA_GITHUB_APP_SLUG` to the name after `github.com/apps/` for the install link. Rebuild the app. Never put a client secret, private key or personal token in these files.
 4. Test approval, cancellation, disconnected public lookup, expiry and switching Modula accounts. Verify a repository outside the installation stays unavailable when private. If the Client ID is empty, the sign-in action is unavailable. Public lookup and manual entry still work.
 
+## Build from the main branch without a GitHub release
+
+1. Open **Developer Studio → Sign and publish**. Select your active private or beta product and tap **Build from main**.
+2. In **Product setup**, connect and verify the private repository on `main` first. The server operator must enable its read-only source. Use a React Native module or panel with the three production bundles, a versioned SDK and the inventory committed alongside `modula.product.json`.
+3. Tap **Build private copy**. Check the commit and archive digest, then choose **Save .modula to Files**. This archive is unsigned and for private inspection only.
+4. For an eligible beta, tap **Check beta from main**. Check the version, commit, audience and release digest. **Confirm identity**, acknowledge this candidate and tap **Submit this build for review**. A change to main during review means checking the new candidate again.
+5. Choose **Open release job**. Wait for independent approval. Request the online signature and check the verification receipt before publishing to the selected audience. Use an install code for beta testers.
+
+No GitHub tag, release or upload is needed for this path. Development manifests remain development builds. A repository with only source code needs a separate isolated build for its platform bundles. The phone and the signing runner never run repository build scripts.
+
 ## Make a checklist module or panel
 
 1. From **Sign and publish**, choose **Create a module or panel**. Your profile and membership must be active. Select a publisher, choose Module or Panel and enter your title. Use a new product ID in your verified namespace, a private repository and a version like `0.1.0-beta.1`.

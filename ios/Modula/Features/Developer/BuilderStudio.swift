@@ -63,7 +63,7 @@ enum StudioTool: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum StudioFailure: Error, LocalizedError {
-    case identifier, changed, reason, package, proof, digest, invitation, file, account, pair, distribution
+    case identifier, changed, reason, package, proof, digest, invitation, file, account, pair, distribution, mainSource
 
     var errorDescription: String? {
         switch self {
@@ -71,6 +71,7 @@ enum StudioFailure: Error, LocalizedError {
         case .changed: "The selection changed. Reload it and review the current details."
         case .reason: "Add an audit reason of at least eight characters. Omit secrets."
         case .package: "The package, file inventory or declared bundles don’t match. Choose the original MPS 1.1 development archive."
+        case .mainSource: "Open Product setup and verify your GitHub repository on the main branch."
         case .proof: "Select an active account other than yourself and check its eligibility."
         case .digest: "Review the exact candidate and provide a valid evidence reference."
         case .invitation: "Choose 1–90 days and 1–1,000 uses."

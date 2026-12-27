@@ -450,6 +450,27 @@ extension BuilderSigningTests {
         XCTAssertThrowsError(try StudioPackage.packageFiles(wrapped.merging(contents) { first, _ in first }))
     }
 
+    func testBuildFromMainRequiresAnOwnedActiveVerifiedSource() throws {
+        let item = BuilderProduct(id: "example.tools.notes", publisher: "tools", name: "Notes", visibility: "BETA", state: "ACTIVE")
+        func detail(_ branch: String, _ verified: Bool) -> JSONValue {
+            .object([
+                "product": .object(["productId": .string(item.id), "ownerAccountId": .string("alice"),
+                                    "publisherId": .string("tools"), "visibility": .string("BETA"), "state": .string("ACTIVE")]),
+                "sources": .array([.object(["product_id": .string(item.id), "state": .string("ACTIVE"),
+                                            "repository": .string("https://github.com/example/tools.git"), "default_branch": .string(branch),
+                                            "signing_verified_at": verified ? .string("2026-01-01T00:00:00Z") : .null])])
+            ])
+        }
+        let source = try StudioMainSource(detail("main", true), product: item, account: "alice")
+        XCTAssertEqual(source.repositories, ["example/tools"])
+        XCTAssertEqual(source.request(beta: true), ["mainProductId": .string(item.id), "beta": .bool(true)])
+        XCTAssertThrowsError(try StudioMainSource(detail("main", false), product: item, account: "alice"))
+        XCTAssertThrowsError(try StudioMainSource(detail("feature", true), product: item, account: "alice"))
+        XCTAssertThrowsError(try StudioMainSource(detail("main", true), product: item, account: "other"))
+        XCTAssertThrowsError(try StudioMainSource(detail("main", true), product: product, account: "alice"))
+        XCTAssertThrowsError(try StudioMainBuild(.object([:]), source: source, beta: true))
+    }
+
     func testStudioCreatorRefusesMissingArchiveAndUnboundReview() {
         let row: JSONValue = .object(["archive": .string(Data("invalid".utf8).base64EncodedString())])
         XCTAssertThrowsError(try StudioBuild(row, recipe: StudioRecipe(), beta: true, actor: "alice"))

@@ -73,6 +73,18 @@ struct BuilderReleaseView: View {
                 if let message { Section { Text(message).foregroundStyle(.secondary) } }
                 if busy { ProgressView("Checking release…") }
                 if product.state == "ACTIVE" {
+                    if ["BETA", "PRIVATE"].contains(product.visibility) {
+                        Section {
+                            NavigationLink {
+                                StudioMainBuildView(session: session, product: product)
+                            } label: {
+                                Label("Build from main", systemImage: "shippingbox")
+                            }
+                            .accessibilityIdentifier("studio.main")
+                        } footer: {
+                            Text("Package committed React Native bundles without creating a GitHub release or tag.")
+                        }
+                    }
                     releasePicker
                     if let job { review(job) }
                 }

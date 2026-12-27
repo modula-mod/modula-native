@@ -178,3 +178,105 @@ struct StudioCreatorView: View {
         }
     }
 }
+
+struct StudioMainBuildView: View {
+    let session: BuilderSession
+    let product: BuilderProduct
+    @Environment(\.scenePhase) private var phase
+    @State private var action = StudioAction()
+    @State private var build: StudioMainBuild?
+    @State private var file: StudioArchive?
+    @State private var saving = false
+    @State private var saved = ""
+    @State private var confirmed = false
+    @State private var submitted: String?
+
+    var body: some View {
+        StudioPage(session: session, tool: .publishing, action: action, title: "Build from main") {
+            Section {
+                LabeledContent(product.name, value: product.visibility.capitalized)
+                Text(product.id).font(.caption).foregroundStyle(.secondary)
+                Button("Build private copy") { prepare(beta: false) }
+                    .accessibilityIdentifier("studio.main.private")
+                Button("Check beta from main") { prepare(beta: true) }
+                    .accessibilityIdentifier("studio.main.beta")
+            } footer: {
+                Text("Uses the iOS, Android and web bundles committed to your verified repository. No GitHub release or tag is created. For beta, commit the beta manifest and final artwork first.")
+            }
+            if let build {
+                Section("Checked package") {
+                    LabeledContent(build.item.name, value: build.item.version)
+                    StudioValue(build.item.repository + " · main", build.commit)
+                    StudioValue("Unsigned archive", build.item.archiveHash ?? "")
+                    Button("Save .modula to Files") {
+                        file = StudioArchive(build.bytes)
+                        saving = true
+                    }
+                    if !saved.isEmpty { Text(saved) }
+                }
+                if let submitted {
+                    Section {
+                        NavigationLink("Open release job") {
+                            BuilderReleaseView(session: session, product: product, initialJobID: submitted)
+                        }
+                        StudioValue("Job", submitted)
+                    }
+                } else if build.review != nil {
+                    Section("Beta release") {
+                        StudioValue("Release archive SHA-256", build.releaseDigest)
+                        NavigationLink("Confirm identity") { StudioSecurityView(session: session) }
+                        Toggle("I reviewed this commit, package and audience", isOn: $confirmed)
+                        Button("Submit this build for review") { send(build) }
+                            .disabled(!confirmed)
+                            .accessibilityIdentifier("studio.main.submit")
+                    } footer: {
+                        Text("Open the job after approval to request online signing and publication.")
+                    }
+                }
+            }
+        }
+        .onChange(of: phase) { if phase != .active { confirmed = false } }
+        .fileExporter(isPresented: $saving, document: file, contentType: StudioArchive.packageType,
+                      defaultFilename: product.id + "-" + (build?.item.version ?? "private") + ".modula") { result in
+            file = nil
+            switch result {
+            case .success: saved = "Package saved."
+            case .failure: saved = "Couldn’t save the package. Check Files and try again."
+            }
+        }
+    }
+
+    private func prepare(beta: Bool) {
+        guard phase == .active, !action.busy else { return }
+        confirmed = false
+        build = nil
+        submitted = nil
+        saved = ""
+        Task {
+            await action.run {
+                let detail = try await session.read("/v1/developer/products/" + product.id)
+                let input = try StudioMainSource(detail, product: product, account: session.binding.accountID)
+                let row = try await session.studioWrite("/v1/publisher/studio/prepare", input.request(beta: beta))
+                let checked = try await Task.detached(priority: .userInitiated) {
+                    try StudioMainBuild(row, source: input, beta: beta)
+                }.value
+                guard await session.client.isCurrent(session.binding) else { throw StudioFailure.account }
+                build = checked
+            }
+        }
+    }
+
+    private func send(_ checked: StudioMainBuild) {
+        guard confirmed, phase == .active, !action.busy else { return }
+        confirmed = false
+        Task {
+            await action.run("Submitted for validation.") {
+                let fields = try checked.submission(account: session.binding.accountID)
+                let row = try await session.studioWrite("/v1/publisher/studio/submit", fields)
+                guard let job = BuilderJob(row, for: product), job.tag == checked.releaseTag,
+                      job.source == checked.item.repository else { throw StudioFailure.changed }
+                submitted = job.id
+            }
+        }
+    }
+}

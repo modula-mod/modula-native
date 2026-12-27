@@ -70,6 +70,16 @@ struct StudioPackage: Identifiable, Equatable, Sendable {
     }
 
     static func check(_ archive: Data) throws -> Self {
+        try check(archive, main: nil)
+    }
+
+    struct MainReference: Sendable {
+        let commit: String
+        let channel: String
+        let releaseTag: String?
+    }
+
+    static func check(_ archive: Data, main: MainReference?) throws -> Self {
         guard archive.count <= WebGamePackage.maximumCompressedBytes,
               archive.starts(with: [0x1f, 0x8b]) else { throw StudioFailure.package }
         let digest = WebGamePackage.digest(archive)
@@ -85,6 +95,27 @@ struct StudioPackage: Identifiable, Equatable, Sendable {
             guard list[path]?.string == WebGamePackage.digest(data) else { throw StudioFailure.package }
         }
         let result = try Self(root, archiveHash: digest, count: list.count)
+        if let main {
+            guard let meta = files["main.json"], meta.count <= 512 * 1024,
+                  let source = try? JSONDecoder().decode(JSONValue.self, from: meta),
+                  source.studioText("builder") == "modula.studio.main.1",
+                  source.studioText("branch") == "main",
+                  source.studioText("repository") == result.repository,
+                  source.studioText("commit") == main.commit,
+                  root["source"]?.studioText("commit") == main.commit,
+                  root["release"]?.studioText("channel") == main.channel else { throw StudioFailure.changed }
+            if let tag = main.releaseTag {
+                guard main.channel == "beta", root["identity"]?.studioText("status") == "beta",
+                      root["identity"]?.studioText("visibility") == "beta",
+                      let bytes = files["module.manifest.json"], bytes.count <= 512 * 1024,
+                      let adapter = try? JSONDecoder().decode(JSONValue.self, from: bytes),
+                      adapter["source"]?.studioText("commit") == main.commit,
+                      adapter["source"]?.studioText("repository") == result.repository,
+                      adapter["source"]?.studioText("releaseTag") == tag,
+                      adapter.studioText("moduleId") == result.id, adapter.studioText("version") == result.version
+                else { throw StudioFailure.changed }
+            }
+        }
         guard !result.bundles.isEmpty, let rn = root["frontend"]?["reactNative"] else { throw StudioFailure.package }
         var pending = Set(files.keys.filter { $0.hasPrefix("frontend/react-native/") })
         for item in rn.studioRows("files") {
