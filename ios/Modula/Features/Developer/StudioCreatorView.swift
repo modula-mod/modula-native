@@ -222,13 +222,15 @@ struct StudioMainBuildView: View {
                         StudioValue("Job", submitted)
                     }
                 } else if build.review != nil {
-                    Section("Beta release") {
+                    Section {
                         StudioValue("Release archive SHA-256", build.releaseDigest)
                         NavigationLink("Confirm identity") { StudioSecurityView(session: session) }
                         Toggle("I reviewed this commit, package and audience", isOn: $confirmed)
                         Button("Submit this build for review") { send(build) }
                             .disabled(!confirmed)
                             .accessibilityIdentifier("studio.main.submit")
+                    } header: {
+                        Text("Beta release")
                     } footer: {
                         Text("Open the job after approval to request online signing and publication.")
                     }
