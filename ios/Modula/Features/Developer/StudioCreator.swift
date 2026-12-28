@@ -10,6 +10,8 @@ struct StudioRecipe: Sendable, Equatable {
     var lines = ""
     var contact = ""
     var notes = ""
+    var deviceTest = false
+    var buildVersion: String { deviceTest ? "0.0.0" : version }
 
     var rows: [String] {
         lines.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -19,15 +21,16 @@ struct StudioRecipe: Sendable, Equatable {
         guard ["module", "panel"].contains(kind), !publisher.isEmpty, !product.isEmpty,
               GreenfieldClient.modulePath(product) == product, !title.isEmpty, title.utf16.count <= 72,
               title == title.trimmingCharacters(in: .whitespacesAndNewlines),
-              version.wholeMatch(of: /(?:0|[1-9][0-9]{0,6})(?:\.(?:0|[1-9][0-9]{0,6})){2}-beta\.(?:0|[1-9][0-9]{0,6})/) != nil,
+              !beta || !deviceTest,
+              deviceTest || version.wholeMatch(of: /(?:0|[1-9][0-9]{0,6})(?:\.(?:0|[1-9][0-9]{0,6})){2}-beta\.(?:0|[1-9][0-9]{0,6})/) != nil,
               (1...32).contains(rows.count), rows.allSatisfy({ $0.utf16.count <= 140 }),
               !beta || (contact.hasPrefix("https://") && notes.trimmingCharacters(in: .whitespaces).count >= 20)
         else { throw StudioFailure.identifier }
         return ["beta": .bool(beta), "recipe": .object([
             "kind": .string(kind), "title": .string(title), "publisherId": .string(publisher),
             "productId": .string(product), "repository": .string(try StudioInput.repository(repository)),
-            "version": .string(version), "contact": .string(contact.trimmingCharacters(in: .whitespacesAndNewlines)),
-            "notes": .string(notes.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "version": .string(buildVersion), "contact": .string(deviceTest ? "" : contact.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "notes": .string(deviceTest ? "" : notes.trimmingCharacters(in: .whitespacesAndNewlines)),
             "items": .array(rows.map(JSONValue.string))
         ])]
     }
@@ -50,9 +53,17 @@ struct StudioBuild: Sendable {
         }
         let checked = try StudioPackage.check(data)
         guard checked.archiveHash == response.studioText("sha256"), checked.id == recipe.product,
-              checked.name == recipe.title, checked.version == recipe.version, checked.kind == recipe.kind,
+              checked.name == recipe.title, checked.version == recipe.buildVersion, checked.kind == recipe.kind,
               checked.publisher == recipe.publisher, checked.repository == (try StudioInput.repository(recipe.repository))
         else { throw StudioFailure.changed }
+        if recipe.deviceTest {
+            guard !beta, checked.readiness?.privateDevelopment == true, response["reviewSha256"] == nil,
+                  response["releaseTag"] == nil, response["packageSha256"] == nil, response["commit"] == nil
+            else { throw StudioFailure.changed }
+            #if DEBUG
+            guard checked.localCopy != nil else { throw StudioFailure.package }
+            #endif
+        }
         commit = response.studioText("commit")
         releaseTag = response.studioText("releaseTag")
         releaseDigest = response.studioText("packageSha256")

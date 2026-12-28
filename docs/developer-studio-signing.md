@@ -41,6 +41,10 @@ The same creator is available under **My publishing** on the signing site after 
 
 ## Try a package without publishing
 
+For a new checklist, open **Create a module or panel** in Debug. Select **iPhone test build** and build a private package. Version 0.0.0 is reserved for that preview. The beta version and release notes remain in the editor. Choose **Test on this iPhone**, check the ID, permissions and iOS digest, confirm the local import and tap **Open**. Switching off the test option clears the preview and restores the beta form. Public release approval remains a separate action.
+
+For existing files, open **Developer Studio → Check a package**. Eligible private development modules and panels offer the same test button. In **Local RN import**, you can also select a single private .modula archive or both files from the website’s iPhone test ZIP. Use trusted sources only. Confirm import, try a real interaction, close and reopen, then uninstall the local copy. Verify a switched account cannot see the previous selection.
+
 1. Save a generator-built MPS 1.1 React Native archive to Files. Open **Packages → Choose package**. Select the original `.modula` or `.tgz` file, up to 50 MiB.
 2. Check the version, package digest, bundle-set digest and three platform sizes. This reads the archive locally without running it. It does not prove a trusted publisher or an installed release.
 3. For an existing GitHub release, use **Check provenance and device**. Select both the original `.tgz` and `.provenance.json` in one picker. Check the commit, tag and SHA-256. No account data or files are sent by this comparison.

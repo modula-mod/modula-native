@@ -27,7 +27,7 @@ struct StudioCreatorView: View {
             } else {
                 project
                 checklist
-                beta
+                if !recipe.deviceTest { beta }
                 if let build, build.recipe == recipe { review(build) }
             }
         }
@@ -46,7 +46,7 @@ struct StudioCreatorView: View {
             }
         }
         .fileExporter(isPresented: $saving, document: file, contentType: StudioArchive.packageType,
-                      defaultFilename: recipe.product + "-" + recipe.version + ".modula") { result in
+                      defaultFilename: recipe.product + "-" + recipe.buildVersion + ".modula") { result in
             file = nil
             switch result {
             case .success: fileMessage = "Package saved."
@@ -64,7 +64,16 @@ struct StudioCreatorView: View {
                 ForEach(publishers, id: \.self) { Text($0).tag($0) }
             }
             StudioField("Product ID e.g. your.namespace.packing", $recipe.product)
-            StudioField("Beta version", $recipe.version)
+            #if DEBUG
+            Toggle("iPhone test build", isOn: $recipe.deviceTest)
+                .accessibilityIdentifier("studio.create.device-test")
+            #endif
+            if recipe.deviceTest {
+                Text("Creates a private 0.0.0 package. Check it below, then choose Test on this iPhone. Turn this off to return to your beta version.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                StudioField("Beta version", $recipe.version)
+            }
             NavigationLink {
                 StudioGitHubView(session: session, onSelect: { repo in
                     source = repo
@@ -120,7 +129,9 @@ struct StudioCreatorView: View {
                 saving = true
             }
             if !fileMessage.isEmpty { Text(fileMessage) }
-            if let product {
+            if ready.recipe.deviceTest {
+                Text("For a beta, switch off iPhone test build and review a new package.")
+            } else if let product {
                 if let submitted {
                     NavigationLink("Open release job") {
                         BuilderReleaseView(session: session, product: product, initialJobID: submitted)

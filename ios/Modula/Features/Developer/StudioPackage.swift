@@ -49,7 +49,11 @@ struct StudioPackage: Identifiable, Equatable, Sendable {
             guard ["json", "modula", "tgz"].contains(ext) else { throw StudioFailure.file }
             let data = try bytes(url, limit: ext == "json" ? 512 * 1024 : WebGamePackage.maximumCompressedBytes)
             if ext == "json" { return try manifests(data) }
-            return [try check(data)]
+            var package = try check(data)
+            #if DEBUG
+            if ext != "modula" { package.localCopy = nil }
+            #endif
+            return [package]
         }.value
     }
 
@@ -88,7 +92,8 @@ struct StudioPackage: Identifiable, Equatable, Sendable {
               archive.starts(with: [0x1f, 0x8b]) else { throw StudioFailure.package }
         let digest = WebGamePackage.digest(archive)
         // The archive hash identifies this local selection. It is not a trusted signature.
-        guard let files = try? packageFiles(WebGamePackage.members(archive: archive, expectedSha256: digest)),
+        guard let members = try? WebGamePackage.members(archive: archive, expectedSha256: digest),
+              let files = try? packageFiles(members),
               let manifest = files["modula.product.json"], manifest.count <= 512 * 1024,
               let hashes = files["hashes.json"], hashes.count <= 512 * 1024,
               let root = try? JSONDecoder().decode(JSONValue.self, from: manifest),
@@ -138,7 +143,9 @@ struct StudioPackage: Identifiable, Equatable, Sendable {
         }
         result.readiness = StudioReleaseReadiness(root, files: files)
         #if DEBUG
-        result.localCopy = StudioLocalCopy(root, checked: result, files: files)
+        if members["modula.product.json"] != nil {
+            result.localCopy = StudioLocalCopy(root, checked: result, files: files)
+        }
         #endif
         return result
     }

@@ -442,6 +442,25 @@ extension BuilderSigningTests {
         XCTAssertThrowsError(try recipe.request(beta: false))
     }
 
+    func testDeviceRecipeIsPrivateAndKeepsBetaVersionSeparate() throws {
+        for kind in ["module", "panel"] {
+            var recipe = StudioRecipe(kind: kind, title: "Lunch", publisher: "tools", product: "example.tools.lunch",
+                                      repository: "acme/lunch", version: "2.0.0-beta.3", lines: "Pack lunch",
+                                      contact: "https://modula.digital", notes: "A checklist for a day trip.")
+            recipe.deviceTest = true
+            let body = try recipe.request(beta: false)
+            XCTAssertEqual(body["beta"], .bool(false))
+            XCTAssertEqual(body["recipe"]?["version"], .string("0.0.0"))
+            XCTAssertEqual(body["recipe"]?["contact"], .string(""))
+            XCTAssertEqual(body["recipe"]?["notes"], .string(""))
+            XCTAssertThrowsError(try recipe.request(beta: true))
+            recipe.deviceTest = false
+            XCTAssertEqual(try recipe.request(beta: true)["recipe"]?["version"], .string("2.0.0-beta.3"))
+            recipe.version = "0.0.0"
+            XCTAssertThrowsError(try recipe.request(beta: true))
+        }
+    }
+
     func testReleasePackageHasOneUnambiguousRoot() throws {
         let contents = ["modula.product.json": Data([1]), "hashes.json": Data([2])]
         let wrapped = Dictionary(uniqueKeysWithValues: contents.map { ("package/" + $0.key, $0.value) })

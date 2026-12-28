@@ -388,7 +388,8 @@ struct StudioGuideView: View {
             }
             #if DEBUG
             Section("Try a private package on this iPhone") {
-                Text("Choose one .modula file. Check its ID, permissions and iOS hash, tap Import for local testing, then Open. Use Uninstall to remove the test copy.")
+                Text("For a new checklist, choose Create a module or panel, turn on iPhone test build and build a private package. Tap Test on this iPhone to review it.")
+                Text("For a file you already have, choose one .modula file. Check its ID, permissions and iOS hash, tap Import for local testing, then Open. Use Uninstall to remove the test copy.")
                 NavigationLink("Local RN import") { RNLocalImportHarnessView() }
             }
             #endif
