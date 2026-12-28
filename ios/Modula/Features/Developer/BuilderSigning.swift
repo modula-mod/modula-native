@@ -192,3 +192,117 @@ struct BuilderSession: Sendable {
         return result
     }
 }
+
+/// A manually entered immutable release tag still goes to the registered-source
+/// job endpoint. The private Studio reference namespace is never accepted here.
+struct StudioReleaseReference: Equatable, Sendable {
+    let repository: String
+    let tag: String
+
+    init?(_ repository: String, tag: String) {
+        let value = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let source = try? StudioInput.repository(repository),
+              value.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._\/-]{0,199}/) != nil,
+              !value.contains(".."), !value.lowercased().hasPrefix("modula-main-") else { return nil }
+        self.repository = source
+        self.tag = value
+    }
+
+    func matches(_ row: JSONValue) -> Bool {
+        row.studioText("repository").lowercased() == repository.lowercased() && row.studioText("releaseTag") == tag
+    }
+
+    func check(_ listing: [JSONValue]) throws -> BuilderTag? {
+        let matches = listing.filter(self.matches)
+        // The discovery endpoint returns the latest 30 releases per source.
+        guard !matches.isEmpty else { return nil }
+        guard matches.count == 1, let tag = BuilderTag(matches[0]) else { throw StudioFailure.changed }
+        return tag
+    }
+}
+
+struct StudioOwnedJob: Equatable {
+    let product: BuilderProduct
+    let job: BuilderJob
+
+    init?(_ row: JSONValue, id: String, products: [BuilderProduct]) {
+        let matches = products.filter {
+            $0.state == "ACTIVE" && $0.id == row.studioText("moduleId") && $0.publisher == row.studioText("publisherId")
+        }
+        guard matches.count == 1, let parsed = BuilderJob(row, for: matches[0]), parsed.id == id else { return nil }
+        product = matches[0]
+        job = parsed
+    }
+}
+
+extension BuilderSession {
+    func newRelease(_ reference: StudioReleaseReference, for product: BuilderProduct) async throws -> BuilderJob {
+        guard product.state == "ACTIVE", try await products().contains(product) else { throw Failure.changed }
+        let listing = try await read(product.base + "/github-releases")
+        guard let releases = listing.array else { throw Failure.changed }
+        if let tag = try reference.check(releases) { return try await start(tag, for: product) }
+        let detail = try await read("/v1/developer/products/" + product.id)
+        guard detail["product"]?["ownerAccountId"]?.string == binding.accountID,
+              detail["product"]?["productId"]?.string == product.id,
+              detail["product"]?["publisherId"]?.string == product.publisher,
+              detail["product"]?["state"]?.string == "ACTIVE",
+              detail.studioRows("sources").contains(where: {
+                  $0.studioText("product_id") == product.id && $0.studioText("provider") == "github" &&
+                  $0.studioText("repository").lowercased() == reference.repository.lowercased() &&
+                  $0.studioText("state") == "ACTIVE" && !$0.studioText("signing_verified_at").isEmpty
+              }) else { throw Failure.changed }
+        let row = try await studioWrite(product.base + "/release-jobs", [
+            "sourceRepository": .string(reference.repository), "releaseTag": .string(reference.tag)
+        ])
+        guard let job = BuilderJob(row, for: product), job.tag == reference.tag,
+              job.source.lowercased() == reference.repository.lowercased() else { throw Failure.changed }
+        return job
+    }
+}
+
+/// A read-only explanation of the server prerequisites, never an authorization.
+/// The API independently checks the selected repository, product and grant again.
+struct StudioSigningChecks: Sendable {
+    let product: BuilderProduct
+    let publisher: JSONValue?
+    let sources: [JSONValue]
+    let grants: JSONValue
+
+    init(product: BuilderProduct, account: String, publishers: JSONValue, detail: JSONValue, grants: JSONValue) throws {
+        guard !account.isEmpty, let item = detail["product"],
+              item.studioText("productId") == product.id, item.studioText("publisherId") == product.publisher,
+              item.studioText("ownerAccountId") == account, item.studioText("state") == product.state
+        else { throw StudioFailure.changed }
+        let matches = publishers.array?.filter { $0.studioText("publisherId") == product.publisher } ?? []
+        self.product = product
+        self.publisher = matches.count == 1 ? matches.first : nil
+        self.sources = detail.studioRows("sources").filter { $0.studioText("product_id") == product.id }
+        self.grants = grants
+    }
+
+    func issues(repository: String, now: Date = Date()) -> [String] {
+        var issues = [String]()
+        if publisher?.studioText("status") != "verified" || publisher?.studioText("verificationStatus") != "verified" {
+            issues.append("Ask an operator to check the publisher link and verification.")
+        }
+        let prefix = product.id.split(separator: ".").prefix(2).joined(separator: ".")
+        if publisher?.studioRows("namespaces").contains(where: {
+            $0.studioText("namespace") == prefix && $0["verified"]?.bool == true
+        }) != true { issues.append("Request verification for \(prefix).") }
+        if product.state != "ACTIVE" { issues.append("Request activation and wait for an operator’s decision.") }
+        if let source = try? StudioInput.repository(repository) {
+            if !sources.contains(where: {
+                $0.studioText("state") == "ACTIVE" && $0.studioText("provider") == "github" &&
+                !$0.studioText("signing_verified_at").isEmpty &&
+                (try? StudioInput.repository($0.studioText("repository")))?.lowercased() == source.lowercased()
+            }) { issues.append("Connect \(source) and ask an operator to verify the control proof.") }
+        } else { issues.append("Choose a release or enter its GitHub repository.") }
+        if let grantID = product.grant(in: grants, at: now), let trust = publisher?["trustLevel"]?.string,
+           let grant = grants.array?.first(where: { $0.studioText("grantId") == grantID }),
+           grant["firstPartyAuthorized"]?.bool == (trust == "firstParty") {
+            return issues
+        }
+        issues.append("Check signing access. A current standard grant with the correct publisher scope is required.")
+        return issues
+    }
+}

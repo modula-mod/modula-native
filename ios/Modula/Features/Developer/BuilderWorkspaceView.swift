@@ -62,11 +62,15 @@ struct StudioPage<Content: View>: View {
     @ViewBuilder var content: () -> Content
     @State private var current = false
 
+    private var allowed: Bool {
+        current && !app.auth.accountChangeInFlight &&
+        app.auth.account?.accountId == session.binding.accountID &&
+        tool.visible(to: app.auth.account?.primaryHandle ?? "")
+    }
+
     var body: some View {
         Form {
-            if current && !app.auth.accountChangeInFlight &&
-                app.auth.account?.accountId == session.binding.accountID &&
-                tool.visible(to: app.auth.account?.primaryHandle ?? "") {
+            if allowed {
                 if action.busy { ProgressView("Checking…") }
                 if let message = action.message {
                     Label(message, systemImage: action.failed ? "exclamationmark.circle" : "checkmark.circle")
@@ -86,6 +90,8 @@ struct StudioPage<Content: View>: View {
         .privacySensitive()
         .navigationTitle(title ?? tool.label)
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(StudioWorkspaceMenu(session: session, tool: tool,
+                                      enabled: allowed && phase == .active && !action.busy))
         .task(id: phase) {
             if phase == .active { current = await session.client.isCurrent(session.binding) }
         }
@@ -160,7 +166,7 @@ struct StudioPackageReview: View {
     }
 }
 
-struct BuilderWorkspaceView: View {
+struct StudioPublishingHome: View {
     @Environment(AppEnvironment.self) private var app
     let session: BuilderSession
     @State private var action = StudioAction()
@@ -171,12 +177,8 @@ struct BuilderWorkspaceView: View {
     private var products: [BuilderProduct]? {
         board.flatMap { BuilderProduct.owned(on: $0, by: session.binding.accountID) }
     }
-    private var tools: [StudioTool] {
-        [.accounts, .builders, .grants, .approval, .recovery].filter { $0.visible(to: handle) }
-    }
-
     var body: some View {
-        StudioPage(session: session, tool: .overview, action: action, title: "Sign and publish") {
+        StudioPage(session: session, tool: .publishing, action: action) {
             Section {
                 NavigationLink { StudioProgrammeView(session: session) } label: {
                     VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
@@ -188,12 +190,14 @@ struct BuilderWorkspaceView: View {
                     NavigationLink { StudioCreatorView(session: session) } label: {
                         Label("Create a module or panel", systemImage: "square.and.pencil")
                     }.accessibilityIdentifier("studio.creator")
-                    link(.publishing, "Add a product or import a manifest") { StudioCreateProductView(session: session) }
+                    NavigationLink { StudioCreateProductView(session: session) } label: {
+                        Label("Add a product or import a manifest", systemImage: "doc.badge.plus")
+                    }.accessibilityIdentifier("studio.publishing.add")
                 }
             } header: { Text("@\(handle)") }
             if let products {
                 let matches = StudioOverview.filter(products, search: search)
-                Section("My products") {
+                Section("Products and source control") {
                     if products.isEmpty {
                         Text("Add your first product to start a release.")
                     } else if matches.isEmpty {
@@ -228,32 +232,19 @@ struct BuilderWorkspaceView: View {
                 }
                 .accessibilityIdentifier("studio.github")
             }
-            Section("Test and distribute") {
-                link(.packages) { StudioPackagesView(session: session) }
-                link(.codes) { StudioCodesView(session: session, products: products ?? []) }
-            }
-            if !tools.isEmpty {
-                Section("Review and manage") {
-                    ForEach(tools) { tool in
-                        link(tool) { StudioOperatorView(session: session, tool: tool) }
-                    }
+            Section("Release jobs") {
+                if let products, !products.isEmpty {
+                    StudioOpenJobView(session: session, products: products, action: action)
                 }
-            }
-            Section {
-                link(.security) { StudioSecurityView(session: session) }
-                link(.guide) { StudioGuideView(session: session) }
+                StudioLink(session: session, tool: .packages, title: "Check release files")
+                StudioLink(session: session, tool: .codes)
+                StudioLink(session: session, tool: .recovery)
                 Button { Task { await refresh() } } label: { Label("Refresh workspace", systemImage: "arrow.clockwise") }
             }
         }
         .searchable(text: $search, prompt: "Search my products or status")
         .task { await refresh() }
         .refreshable { await refresh() }
-    }
-
-    private func link<V: View>(_ tool: StudioTool, _ label: String? = nil,
-                               @ViewBuilder destination: @escaping () -> V) -> some View {
-        NavigationLink { destination() } label: { Label(label ?? tool.label, systemImage: tool.icon) }
-            .accessibilityIdentifier("studio.\(tool.rawValue)")
     }
 
     private var status: String {
@@ -367,48 +358,5 @@ struct StudioSecurityView: View {
         }
         .sheet(isPresented: $setup) { TOTPSetupSheet(expectedAccount: session.binding) { setup = false } }
         .onChange(of: phase) { _, value in if value == .background { code = "" } }
-    }
-}
-
-struct StudioGuideView: View {
-    let session: BuilderSession
-    @State private var action = StudioAction()
-
-    var body: some View {
-        StudioPage(session: session, tool: .guide, action: action) {
-            Section("1 · Join") {
-                Text("Save your profile, submit enrolment and wait for approval. Select a verified publisher and namespace.")
-                NavigationLink("Builder Programme") { StudioProgrammeView(session: session) }
-            }
-            Section("2 · Prepare the files") {
-                NavigationLink("Create a module or panel") { StudioCreatorView(session: session) }
-                Text("Choose Module or Panel and enter your checklist. Build a private package and save it to Files. Choose Set up this product and select Beta to invite testers by code.")
-                Text("Keep local drafts private. Build iOS, Android and web with the SDK. Check the .modula file, then load modula.product.json to prepare a product.")
-                NavigationLink("Check a package") { StudioPackagesView(session: session) }
-            }
-            #if DEBUG
-            Section("Try a private package on this iPhone") {
-                Text("For a new checklist, choose Create a module or panel, turn on iPhone test build and build a private package. Tap Test on this iPhone to review it.")
-                Text("For a file you already have, choose one .modula file. Check its ID, permissions and iOS hash, tap Import for local testing, then Open. Use Uninstall to remove the test copy.")
-                NavigationLink("Local RN import") { RNLocalImportHarnessView() }
-            }
-            #endif
-            Section("3 · Connect the repository") {
-                NavigationLink("GitHub repositories") { StudioGitHubView(session: session) }
-                Text("In GitHub repositories, sign in or find a public project. Choose a repository and read modula.product.json to prepare a private draft.")
-                Text("In Product setup, connect the repository and commit the source proof. Check the committed proof, then ask another operator to verify it. Request activation and a publisher grant.")
-            }
-            Section("4 · Review and sign") {
-                Text("To skip GitHub releases, open your product and choose Build from main. Check the commit and the private package. Commit the beta files, then check the beta and review the exact digest before submitting.")
-                NavigationLink("Confirm identity") { StudioSecurityView(session: session) }
-                Text("For a Studio checklist, return to Create a package with the same details. Add your support page and release notes. Check the beta candidate, confirm your identity, review the digest and submit. Open its release job for approval and signing.")
-                Text("For a supported public product, attach the package and provenance to a published GitHub release. Select Start review, validate and share the job ID with an eligible approver. Check the exact digest and permissions before requesting online signing.")
-            }
-            Section("5 · Publish") {
-                NavigationLink("Redeem an install code") { StudioCodesView(session: session, products: []) }
-                NavigationLink("Download installed packages") { StudioDownloadsView(session: session) }
-                Text("Refresh after verification. Review the Vault receipt before publishing to Product Hub. Install the same version from another eligible account. Private RN testing doesn’t publish an app update.")
-            }
-        }
     }
 }

@@ -9,6 +9,7 @@ private struct StudioDecision: Identifiable {
     let method: String
     let body: [String: JSONValue]
     let destructive: Bool
+    var transition: (StudioGrantRecord, StudioGrantRecord.Transition)? = nil
 }
 
 struct StudioOperatorView: View {
@@ -24,6 +25,8 @@ struct StudioOperatorView: View {
     @State private var account: JSONValue?
     @State private var handle = ""
     @State private var displayName = ""
+    @State private var tab = StudioAccountTab.profile
+    @State private var query = ""
     @State private var firstParty = false
     @State private var probation = false
     @State private var memberships: [JSONValue] = []
@@ -48,9 +51,9 @@ struct StudioOperatorView: View {
             NavigationLink { StudioSecurityView(session: session) } label: {
                 Label("Confirm identity", systemImage: "lock")
             }
-            if [.accounts, .builders, .grants].contains(tool) {
+            if [.builders, .grants].contains(tool) {
                 Section {
-                    TextField("Audit reason", text: $reason, axis: .vertical)
+                    auditField
                 } footer: {
                     Text("Give a public reason of at least eight characters. Keep credentials and personal details out.")
                 }
@@ -68,7 +71,10 @@ struct StudioOperatorView: View {
         .onChange(of: target) { _, _ in firstParty = false; probation = false; decision = nil }
         .onChange(of: phase) { _, value in
             if value != .active { decision = nil; health = nil }
-            if value == .background { account = nil; reason = ""; history = nil }
+            if value == .background {
+                account = nil; reason = ""; history = nil; query = ""
+                if tool == .accounts { target = ""; displayName = ""; tab = .profile; resetAction() }
+            }
         }
         .confirmationDialog("Confirm change", isPresented: Binding(
             get: { decision != nil }, set: { if !$0 { decision = nil } }
@@ -81,62 +87,134 @@ struct StudioOperatorView: View {
     @ViewBuilder private var accountSection: some View {
         Section("Find an account") {
             StudioField("Exact handle", $handle)
-                .onChange(of: handle) { _, _ in account = nil; target = ""; decision = nil; displayName = ""; reason = "" }
-            Button("Check handle") { Task { await action.run { try await lookup() } } }
-                .disabled(exact.isEmpty)
-                .accessibilityIdentifier("studio.accounts.lookup")
+                .onChange(of: handle) { _, _ in
+                    account = nil; target = ""; displayName = ""; tab = .profile; resetAction()
+                }
+            Button("Find account") {
+                resetAction()
+                tab = .profile
+                Task { await action.run { try await lookup() } }
+            }
+            .disabled(exact.isEmpty)
+            .accessibilityIdentifier("studio.accounts.lookup")
         }
-        if let result = account, let owner = result["account"], owner.studioText("handle") == exact {
+        if let result = account, let owner = result["account"], owner.studioText("handle") == exact,
+           owner.studioText("accountId") == target {
+            let canManage = target.lowercased() != actor.lowercased() && owner.studioText("status") == "active"
             Section("@\(exact)") {
-                StudioValue(owner.studioText("status").capitalized, owner.studioText("accountId"))
-                LabeledContent("Profile", value: result["profile"]?["displayName"]?.string ?? "None")
+                StudioValue(owner.studioText("status").capitalized, target)
+                LabeledContent("Strong sign-in", value: owner["strongAuthenticationAvailable"]?.bool == true ? "Available" : "Not set up")
+                LabeledContent("Profile", value: result["profile"]?["status"]?.string ?? "Missing")
                 LabeledContent("Programme", value: result["programme"]?["state"]?.string ?? "Not enrolled")
-                LabeledContent("Strong authentication", value: owner["strongAuthenticationAvailable"]?.bool == true ? "Set up" : "Unavailable")
-                if target != actor && owner.studioText("status") == "active" {
-                    if result["profile"] == .null {
+                LabeledContent("Products", value: result.studioRows("products").count.formatted())
+                LabeledContent("Installed modules", value: result.studioRows("installedModules").count.formatted())
+                if target.lowercased() == actor.lowercased() {
+                    StudioLink(session: session, tool: .programme, title: "Manage my own developer profile")
+                    Text("Another operator must review your membership and grants.")
+                } else if !canManage {
+                    Text("Changes are unavailable for this account.")
+                }
+                Picker("Account details", selection: $tab) {
+                    ForEach(StudioAccountTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .accessibilityIdentifier("studio.accounts.details")
+                .onChange(of: tab) { _, _ in resetAction() }
+            }
+            switch tab {
+            case .profile:
+                Section("Developer profile") {
+                    if let profile = result["profile"], profile != .null {
+                        StudioValue(profile.studioText("displayName"), profile.studioText("status"))
+                        Text("The developer edits their profile in Builder Programme.")
+                    } else if canManage && result["profile"] == .null {
+                        Text("The developer must still enrol in the programme and receive signing access separately.")
                         TextField("Developer display name", text: $displayName)
+                        auditField
                         Button("Create developer profile") {
                             prepare("Create \(displayName) for @\(exact)", "accounts/\(target)/profile",
                                     ["handle": .string(exact), "displayName": .string(displayName)])
-                        }.disabled(!validReason || displayName.isEmpty)
-                    }
-                    if let state = result["programme"]?["state"]?.string {
-                        membershipActions(target, state: state)
-                    }
-                    StudioField("Publisher ID", $publisher)
-                    ownerButton
-                    if result["programme"]?["state"]?.string == "ACTIVE", result["profile"]?["status"]?.string == "ACTIVE",
-                       result.studioRows("publisherOwnership").contains(where: { $0.studioText("publisherId") == publisher }) {
-                        grantForm
-                    }
-                } else {
-                    Text("Self-service approval and changes to inactive accounts are unavailable.")
+                        }.disabled(!validReason || !(1...120).contains(displayName.trimmingCharacters(in: .whitespacesAndNewlines).count))
+                    } else { Text("No developer profile.") }
                 }
+            case .membership:
+                Section("Builder Programme") {
+                    if let state = result["programme"]?["state"]?.string {
+                        StudioValue(state, result["programme"]?["reason"]?.string ?? "No reason recorded")
+                        if canManage {
+                            auditField
+                            membershipActions(target, state: state)
+                        }
+                    } else { Text("Ask @\(exact) to enrol in Builder Programme before reviewing membership.") }
+                }
+            case .publishers:
+                Section("Publisher ownership") {
+                    let links = result.studioRows("publisherOwnership")
+                    if links.isEmpty { Text("No publisher links.") }
+                    ForEach(links.indices, id: \.self) { index in
+                        let link = links[index]
+                        StudioValue(link.studioText("publisherId"), [link.studioText("ownerType"), link.studioText("organisationId")]
+                            .filter { !$0.isEmpty }.joined(separator: " · "))
+                    }
+                    if canManage {
+                        StudioField("Publisher ID", $publisher)
+                        auditField
+                        ownerButton
+                    }
+                }
+            case .grants: accountGrants(result, canManage: canManage)
+            case .inventory: inventory(result)
             }
-            inventory(result)
         }
     }
 
-    private func inventory(_ account: JSONValue) -> some View {
-        let columns = [
-            ["publisherOwnership", "Publishers", "publisherId", "ownerType"],
-            ["signingGrants", "Signing grants", "publisherId", "state", "validUntil"],
-            ["organisations", "Organisations", "displayName", "role", "state"],
-            ["products", "Products", "productId", "kind", "state"],
-            ["installedModules", "Installed modules", "moduleId", "version", "status"],
-            ["modulePermissions", "Module permissions", "moduleId", "permission", "state", "policyMode"],
-            ["entitlements", "Entitlements", "productId", "state", "source"]
-        ]
-        return Section("Inventory") {
-            ForEach(columns, id: \.self) { fields in
-                let rows = account.studioRows(fields[0])
-                DisclosureGroup("\(fields[1]) · \(rows.count)") {
-                    ForEach(rows.indices, id: \.self) { index in
-                        let row = rows[index]
-                        StudioValue(row.studioText(fields[2]), fields.dropFirst(3).map { row.studioText($0) }.joined(separator: " · "))
+    private var auditField: some View {
+        TextField("Audit reason (8–500 characters)", text: $reason, axis: .vertical)
+            .accessibilityHint("Omit credentials and personal details.")
+    }
+
+    private func resetAction() {
+        reason = ""; publisher = ""; decision = nil; firstParty = false; probation = false
+        query = ""; history = nil
+    }
+
+    @ViewBuilder private func accountGrants(_ result: JSONValue, canManage: Bool) -> some View {
+        let ownership = result.studioRows("publisherOwnership").compactMap { try? StudioInput.id($0.studioText("publisherId")) }
+        let publishers = Set(ownership).sorted()
+        Section("Signing grants") {
+            StudioLink(session: session, tool: .grants, title: "Publisher history")
+            if canManage { auditField }
+            if result["truncated"]?["signingGrants"]?.bool == true { Text("Showing the first 200 grants.") }
+            grantList(result.studioRows("signingGrants"), source: .account(target), editable: canManage)
+        }
+        if canManage {
+            Section("Issue a grant") {
+                if result["profile"]?["status"]?.string == "ACTIVE", result["programme"]?["state"]?.string == "ACTIVE",
+                   !publishers.isEmpty {
+                    Picker("Publisher", selection: $publisher) {
+                        Text("Select a publisher").tag("")
+                        ForEach(publishers, id: \.self) { Text($0).tag($0) }
                     }
-                    if account["truncated"]?[fields[0]]?.bool == true { Text("Showing a limited result.") }
+                    if publishers.contains(publisher) { grantForm }
+                } else { Text("Check the active profile, membership and publisher ownership first.") }
+            }
+        }
+    }
+
+    @ViewBuilder private func inventory(_ account: JSONValue) -> some View {
+        Section {
+            TextField("Search inventory", text: $query).autocorrectionDisabled()
+                .accessibilityIdentifier("studio.accounts.inventory.search")
+        } footer: {
+            Text("Search covers loaded records. Only the user controls permissions on their own installations.")
+        }
+        ForEach(StudioInventory.allCases, id: \.self) { group in
+            let rows = group.entries(in: account, query: query)
+            Section("\(group.title) · \(rows.count)") {
+                if rows.isEmpty { Text(query.isEmpty ? "None" : "No matches") }
+                ForEach(rows.indices, id: \.self) { index in
+                    StudioValue(rows[index].name, rows[index].details)
                 }
+                if account["truncated"]?[group.rawValue]?.bool == true { Text("Showing the first 200 records.") }
             }
         }
     }
@@ -148,6 +226,7 @@ struct StudioOperatorView: View {
         guard let owner = result["account"], owner.studioText("handle") == value, value == exact,
               let id = try? StudioInput.id(owner.studioText("accountId")), expected == nil || id == expected
         else { throw StudioFailure.changed }
+        guard phase == .active else { throw StudioFailure.changed }
         account = result
         target = id
         displayName = result["profile"]?["displayName"]?.string ?? value
@@ -159,9 +238,21 @@ struct StudioOperatorView: View {
                 StudioDirectoryView(session: session)
             } label: { Label("Publisher and product directory", systemImage: "list.bullet.rectangle") }
         }
-        Section("Membership requests") {
+        Section("Programme memberships") {
+            Button("Refresh work queue") {
+                Task {
+                    await action.run {
+                        memberships = []; membershipCursor = nil; queue = []
+                        try await loadMemberships()
+                        if !publisher.isEmpty { try await loadQueue() }
+                    }
+                }
+            }
             Picker("State", selection: $filter) {
-                ForEach(["PENDING", "ACTIVE", "SUSPENDED", "TERMINATED"], id: \.self) { Text($0.capitalized).tag($0) }
+                Text("All").tag("")
+                ForEach(["PENDING", "ACTIVE", "SUSPENDED", "PAST_DUE", "TERMINATED"], id: \.self) { state in
+                    Text(state.replacingOccurrences(of: "_", with: " ").capitalized).tag(state)
+                }
             }.onChange(of: filter) { _, _ in memberships = []; membershipCursor = nil }
             Button("Load memberships") { Task { await action.run { try await loadMemberships() } } }
             ForEach(memberships.indices, id: \.self) { i in
@@ -231,7 +322,7 @@ struct StudioOperatorView: View {
     }
 
     @ViewBuilder private func membershipActions(_ id: String, state: String) -> some View {
-        if actor != id && ["PENDING", "ACTIVE", "SUSPENDED"].contains(state) {
+        if actor != id && ["PENDING", "ACTIVE", "SUSPENDED", "PAST_DUE"].contains(state) {
             let next = state == "ACTIVE" ? "SUSPENDED" : "ACTIVE"
             Button(next == "ACTIVE" ? "Activate membership" : "Suspend membership") {
                 prepare("Set \(id) to \(next)", "programme/\(id)", ["state": .string(next)], method: "PATCH")
@@ -243,7 +334,8 @@ struct StudioOperatorView: View {
     }
 
     private func loadMemberships(after: String? = nil) async throws {
-        let page = try await session.read("/v1/admin/developer/programme?state=\(filter)&limit=50" + StudioInput.cursor(after))
+        let state = filter.isEmpty ? "" : "&state=\(filter)"
+        let page = try await session.read("/v1/admin/developer/programme?limit=50" + state + StudioInput.cursor(after))
         memberships = (after == nil ? [] : memberships) + page.studioRows("items")
         membershipCursor = page["nextCursor"]?.string
     }
@@ -254,19 +346,17 @@ struct StudioOperatorView: View {
     }
 
     @ViewBuilder private var grantSection: some View {
-        Section("Publisher grant") {
+        Section("Publisher grants") {
             StudioField("Publisher ID", $publisher)
             StudioField("Builder account ID", $target)
             grantForm
         }
         Section("Grant history") {
-            Button("Load grants and audit history") { Task { await action.run { try await loadHistory() } } }
+            Button("Load grant history") { Task { await action.run { try await loadHistory() } } }
             if let history {
-                let rows = history.studioRows("grants")
-                if rows.isEmpty { Text("No grants returned for \(publisher).") }
-                ForEach(rows.indices, id: \.self) { i in grantRow(rows[i]) }
+                grantList(history.studioRows("grants"), source: .publisher(publisher), editable: true)
                 let events = history.studioRows("events")
-                DisclosureGroup("Audit events · \(events.count)") {
+                DisclosureGroup("Audit history · \(events.count)") {
                     ForEach(events.indices, id: \.self) { i in
                         let item = events[i]
                         StudioValue(item.studioText("event_type"), [item.studioText("occurred_at"),
@@ -292,21 +382,46 @@ struct StudioOperatorView: View {
         .accessibilityIdentifier("studio.grants.issue")
     }
 
-    @ViewBuilder private func grantRow(_ row: JSONValue) -> some View {
-        let grantee = row.studioText("account_id")
-        let state = row.studioText("state")
-        let display = row["closed_at"] == .null ? state : "CLOSED"
-        StudioValue(row.studioText("grant_kind") + " · " + display, grantee + "\n" + row.studioText("valid_until"))
-        if row.studioText("publisher_id") == publisher, row["closed_at"] == .null,
-           let id = try? StudioInput.id(row.studioText("grant_id")),
-           grantee != actor && !grantee.isEmpty && ["ACTIVE", "SUSPENDED"].contains(state) {
-            ForEach([state == "ACTIVE" ? "suspend" : "resume", "revoke"], id: \.self) { verb in
-                Button(verb.capitalized, role: verb == "revoke" ? .destructive : nil) {
-                    guard let why = try? StudioInput.reason(reason) else { return }
-                    decision = StudioDecision(title: "\(verb.capitalized) \(publisher) access for \(grantee)",
-                        path: "/v1/admin/signing/grants/\(id)/\(verb)", method: "POST",
-                        body: ["reason": why], destructive: verb == "revoke")
-                }.disabled(!validReason)
+    @ViewBuilder private func grantList(_ rows: [JSONValue], source: StudioGrantRecord.Source, editable: Bool) -> some View {
+        let records = rows.compactMap { StudioGrantRecord($0, source: source) }
+        if records.count != rows.count {
+            Text("Some grants could not be matched to this selection. Refresh before making changes.")
+        }
+        if records.isEmpty && rows.isEmpty { Text("No grants returned.") }
+        if !records.isEmpty {
+            TextField("Filter by account, grant ID or state", text: $query)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                .accessibilityIdentifier("studio.grants.filter")
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                let visible = records.filter { $0.matches(query, at: context.date) }
+                VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                    if visible.isEmpty { Text("No matching grants.") }
+                    ForEach(visible) { grant in
+                        grantRow(grant, at: context.date, editable: editable && records.count == rows.count)
+                    }
+                }
+            }
+        }
+    }
+
+    private func grantRow(_ grant: StudioGrantRecord, at now: Date, editable: Bool) -> some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+            Text("\(grant.publisher) · \(grant.status(at: now))").font(.headline)
+            StudioValue(grant.firstParty ? "First-party" : grant.kind, grant.grantee + "\n" + grant.id)
+            Text("Valid until \(grant.until)").font(.caption).foregroundStyle(.secondary)
+            if editable {
+                ForEach(grant.transitions(actor: actor, at: now), id: \.self) { verb in
+                    Button(verb.rawValue.capitalized, role: verb == .revoke ? .destructive : nil) {
+                        guard let why = try? StudioInput.reason(reason),
+                              grant.transitions(actor: actor, at: Date()).contains(verb) else { return }
+                        decision = StudioDecision(title: "\(verb.rawValue.capitalized) \(grant.publisher) access for \(grant.grantee)",
+                            path: "/v1/admin/signing/grants/\(grant.id)/\(verb.rawValue)", method: "POST",
+                            body: ["reason": why], destructive: verb == .revoke, transition: (grant, verb))
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(!validReason)
+                    .accessibilityIdentifier("studio.grants.\(verb.rawValue)")
+                }
             }
         }
     }
@@ -335,6 +450,20 @@ struct StudioOperatorView: View {
                     try await lookup(expected: target)
                     guard account == before else { throw StudioFailure.changed }
                 }
+                if let (record, verb) = item.transition {
+                    if tool == .grants {
+                        try await loadHistory()
+                        guard history?.studioRows("grants").contains(where: {
+                            StudioGrantRecord($0, source: .publisher(publisher)) == record
+                        }) == true else { throw StudioFailure.changed }
+                    } else {
+                        guard tool == .accounts, account?.studioRows("signingGrants").contains(where: {
+                            StudioGrantRecord($0, source: .account(target)) == record
+                        }) == true else { throw StudioFailure.changed }
+                    }
+                    guard record.transitions(actor: actor, at: Date()).contains(verb) else { throw StudioFailure.changed }
+                }
+                guard phase == .active else { throw StudioFailure.changed }
                 _ = try await session.studioWrite(item.path, method: item.method, item.body)
                 reason = ""; firstParty = false; probation = false
                 memberships = []; membershipCursor = nil; queue = []; history = nil
@@ -344,9 +473,9 @@ struct StudioOperatorView: View {
         }
     }
 
-    private var recovery: some View {
-        Section("Signing service") {
-            Button("Check Vault and runner") {
+    @ViewBuilder private var recovery: some View {
+        Section("Signing infrastructure") {
+            Button("Check status") {
                 Task {
                     await action.run {
                         checked = true
@@ -357,15 +486,26 @@ struct StudioOperatorView: View {
             }
             if checked {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    if let health, StudioInput.freshHealth(health, now: context.date) {
-                        VStack(alignment: .leading) {
+                    let advice = StudioRunnerAdvice(sample: health, at: context.date)
+                    VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                        if advice != .stale, let health, let millis = health["observedAt"]?.number {
+                            let report = Date(timeIntervalSince1970: millis / 1000)
+                            LabeledContent("Runner report", value: report.formatted(date: .omitted, time: .standard))
                             LabeledContent("Vault", value: health.studioText("vault").capitalized)
-                            LabeledContent("Credential file", value: health.studioText("credential").capitalized)
+                            LabeledContent("Workload credential", value: health.studioText("credential").capitalized)
                         }
-                    } else { Text("No current reading. Check again.") }
+                        Text(advice.guidance)
+                    }
                 }
+            } else {
+                Text("Confirm your identity, then check status. Each check is recorded. The runner reports every 30 seconds.")
             }
-            Text("Status only. Keep recovery shares, private keys and tokens out of the app. Follow the operator procedure on the trusted host.")
+        }
+        Section("After recovery") {
+            Text("Keep all recovery shares, private keys and tokens on the trusted operator console.")
+            StudioLink(session: session, tool: .publishing, title: "Check product and source")
+            StudioLink(session: session, tool: .programme, title: "Check membership and grants")
+            Text("Review the exact candidate. Wait for verification and check the receipt before publication.")
         }
     }
 }
@@ -384,7 +524,7 @@ private struct StudioApprovalSection: View {
     var body: some View {
         Section("Exact release") {
             StudioField("Job ID", $job).onChange(of: job) { _, _ in reset() }
-            Button("Load release for review") {
+            Button("Load candidate") {
                 Task {
                     await action.run {
                         reset()
@@ -416,7 +556,7 @@ private struct StudioApprovalSection: View {
                 Section("Decision") {
                     StudioField(invalidate ? "Public reason (8–500 characters)" : "Evidence reference", $note)
                     Toggle(invalidate ? "I intend to invalidate this approval" : "I reviewed these bytes, facts and permissions", isOn: $reviewed)
-                    Button(invalidate ? "Invalidate approval" : "Approve exact release",
+                    Button(invalidate ? "Invalidate approval" : "Approve exact candidate",
                            role: invalidate ? .destructive : nil) { confirming = true }
                         .disabled(!reviewed || note.isEmpty || action.busy)
                         .accessibilityIdentifier("studio.approval.decide")

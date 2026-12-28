@@ -13,6 +13,7 @@ struct BuilderSigningSection: View {
                 Label("Sign and publish", systemImage: "signature")
             }
             .accessibilityIdentifier("developer.signing")
+            StudioLink(session: session, tool: .publishing)
             NavigationLink {
                 StudioProgrammeView(session: session)
             } label: {
@@ -44,8 +45,13 @@ struct BuilderReleaseView: View {
 
     @State private var jobs: [BuilderJob] = []
     @State private var selectedID: String?
-    @State private var tags: [BuilderTag] = []
+    @State private var listings: [JSONValue] = []
+    @State private var repository = ""
+    @State private var releaseTag = ""
+    @State private var creating = false
+    private var reference: StudioReleaseReference? { StudioReleaseReference(repository, tag: releaseTag) }
     @State private var grantID: String?
+    @State private var checks: StudioSigningChecks?
     @State private var reviewed = false
     @State private var busy = false
     @State private var unavailable = false
@@ -83,6 +89,22 @@ struct BuilderReleaseView: View {
                     }
                 }
                 if let message { Section { Text(message).foregroundStyle(.secondary) } }
+                if let checks {
+                    Section("Before signing") {
+                        TimelineView(.periodic(from: .now, by: 30)) { context in
+                            let issues = checks.issues(repository: job?.source ?? repository, now: context.date)
+                            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                                if issues.isEmpty {
+                                    Label("Current checks passed. The server verifies this release again.", systemImage: "checkmark.circle")
+                                }
+                                ForEach(issues, id: \.self) { Label($0, systemImage: "circle") }
+                            }
+                            .font(.subheadline)
+                        }
+                        StudioLink(session: session, tool: .packages, title: "Check release files")
+                        StudioLink(session: session, tool: .recovery)
+                    }
+                }
                 if busy { ProgressView("Checking release…") }
                 if product.state == "ACTIVE" {
                     if ["BETA", "PRIVATE"].contains(product.visibility) {
@@ -101,18 +123,21 @@ struct BuilderReleaseView: View {
                     if let job { review(job) }
                 }
                 Section {
-                    Button { Task { await load() } } label: { Label("Refresh status", systemImage: "arrow.clockwise") }
+                    Button { Task { await load() } } label: { Label("Refresh job", systemImage: "arrow.clockwise") }
                     StudioBrowserButton(tool: .publishing)
                 }
             }
         }
         .navigationTitle(product.name)
         .navigationBarTitleDisplayMode(.inline)
-        .disabled(busy)
+        .disabled(busy || phase != .active)
+        .modifier(StudioWorkspaceMenu(session: session, tool: .publishing,
+                                      enabled: sameAccount && !busy && phase == .active))
+        .privacySensitive()
         .task { await load() }
         .refreshable { await load() }
         .onChange(of: phase) { _, value in
-            if value != .active { reviewed = false; confirm = nil; lifecycle = nil }
+            if value != .active { reviewed = false; confirm = nil; lifecycle = nil; creating = false }
             if value == .active { Task { await load() } }
         }
         .confirmationDialog("Confirm this release", isPresented: Binding(
@@ -149,33 +174,64 @@ struct BuilderReleaseView: View {
             }
             DisclosureGroup("Find a job by ID") {
                 StudioField("Release job ID", $lookupID)
-                Button("Load release") {
-                    let id = lookupID
-                    Task {
-                        guard !busy, sameAccount, phase == .active else { return }
-                        await update {
-                            let row = try await session.read("/v1/publisher/release-jobs/" + StudioInput.id(id))
-                            guard let found = BuilderJob(row, for: product), id == found.id else { throw StudioFailure.changed }
-                            return found
-                        }
-                    }
-                }
+                Button("Open job") { openJob(lookupID) }
                 .disabled(lookupID.wholeMatch(of: /prj_[0-9a-f-]{36}/) == nil)
             }
-            if jobs.isEmpty && tags.isEmpty && !busy {
-                Text("No releases available. Attach the package and provenance to a published GitHub release, then refresh.")
+            Button("Find GitHub releases") { Task { await load() } }
+            if listings.isEmpty && !busy {
+                Text("No GitHub releases listed. You can enter a registered repository and immutable tag below.")
             }
-            ForEach(tags) { tag in
-                Button { Task { await start(tag) } } label: {
-                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                        Label("Start review", systemImage: "plus.circle")
-                        Text(tag.tag).font(.subheadline)
-                        Text("\(tag.repository) · \(tag.package)").font(.caption).foregroundStyle(.secondary)
+            ForEach(listings.indices, id: \.self) { index in
+                let row = listings[index]
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                    Text(row.studioText("releaseTag")).font(.headline)
+                    Text(row.studioText("repository")).font(.subheadline).foregroundStyle(.secondary)
+                    if let id = row["existingJobId"]?.string, id.wholeMatch(of: /prj_[0-9a-f-]{36}/) != nil {
+                        Button("Open job") { openJob(id) }.buttonStyle(.borderless)
+                    } else if let tag = BuilderTag(row) {
+                        Text(tag.package).font(.caption).foregroundStyle(.secondary)
+                        Button("Use release") {
+                            repository = tag.repository
+                            releaseTag = tag.tag
+                            reviewed = false; confirm = nil; lifecycle = nil
+                        }.buttonStyle(.borderless)
+                    } else {
+                        Text(row["invalidReason"]?.string ?? "Unavailable for review").font(.footnote)
                     }
                 }
             }
         }
+        Section("Create release job") {
+            StudioField("Registered GitHub repository", $repository)
+            StudioField("Immutable release tag", $releaseTag)
+            Button("Create release job") { creating = true }
+                .disabled(reference == nil)
+                .accessibilityIdentifier("studio.release.create")
+                .confirmationDialog("Create a release job for these files?", isPresented: $creating,
+                                    titleVisibility: .visible, presenting: reference) { value in
+                    Button("Create release job") {
+                        Task {
+                            guard !busy, sameAccount, phase == .active, value == reference else { return }
+                            await update { try await session.newRelease(value, for: product) }
+                        }
+                    }
+                } message: { value in
+                    Text("\(product.name)\n\(value.repository)\n\(value.tag)")
+                }
+        }
     }
+
+    private func openJob(_ id: String) {
+        Task {
+            guard !busy, sameAccount, phase == .active else { return }
+            await update {
+                let row = try await session.read("/v1/publisher/release-jobs/" + StudioInput.id(id))
+                guard let found = BuilderJob(row, for: product), id == found.id else { throw StudioFailure.changed }
+                return found
+            }
+        }
+    }
+
 
     @ViewBuilder private func review(_ job: BuilderJob) -> some View {
         Section("Package") {
@@ -209,7 +265,7 @@ struct BuilderReleaseView: View {
                     Button(title(step)) { Task { await advance(job, step: step) } }
                 } else {
                     if step == .publish { Label("Signature verified", systemImage: "checkmark.seal") }
-                    Toggle("I checked this public version, its package digest and permissions", isOn: $reviewed)
+                    Toggle("I checked this version, its audience, package digest and permissions", isOn: $reviewed)
                     Button(title(step)) { confirm = step }.disabled(!reviewed)
                 }
             } else if job.state == "awaiting_approval" {
@@ -238,9 +294,9 @@ struct BuilderReleaseView: View {
 
     private func title(_ step: BuilderJob.Step) -> String {
         switch step {
-        case .validate: "Validate package"
-        case .sign: "Request online signing"
-        case .publish: "Publish to Product Hub"
+        case .validate: "Validate release"
+        case .sign: "Request online signature"
+        case .publish: "Request publication"
         }
     }
 
@@ -254,33 +310,39 @@ struct BuilderReleaseView: View {
         do {
             guard try await session.products().contains(product) else { throw BuilderSession.Failure.changed }
             unavailable = false
+            checks = nil
+            let rows = try await session.read("/v1/developer/signing-grants")
+            grantID = product.grant(in: rows)
+            do {
+                let publishers = try await session.read("/v1/developer/publishers")
+                let detail = try await session.read("/v1/developer/products/" + product.id)
+                checks = try StudioSigningChecks(product: product, account: session.binding.accountID,
+                                                 publishers: publishers, detail: detail, grants: rows)
+            } catch is CancellationError {
+                return
+            } catch {
+                message = "Couldn’t load all signing checks. Refresh the product before continuing."
+            }
             guard product.state == "ACTIVE" else { return }
-            grantID = try await session.grant(for: product)
             let result = try await session.read(product.base + "/release-jobs")
             jobs = (result.array ?? []).compactMap { BuilderJob($0, for: product) }
             if job == nil {
                 if let initialJobID {
-                    guard jobs.contains(where: { $0.id == initialJobID }) else { throw StudioFailure.changed }
+                    if !jobs.contains(where: { $0.id == initialJobID }) {
+                        guard initialJobID.wholeMatch(of: /prj_[0-9a-f-]{36}/) != nil else { throw StudioFailure.changed }
+                        let row = try await session.read("/v1/publisher/release-jobs/" + initialJobID)
+                        guard let item = BuilderJob(row, for: product), item.id == initialJobID else { throw StudioFailure.changed }
+                        jobs.insert(item, at: 0)
+                    }
                     selectedID = initialJobID
                 } else { selectedID = jobs.first?.id }
             }
-            tags = []
-            do { tags = try await session.tags(for: product) }
+            listings = []
+            do { listings = try await session.read(product.base + "/github-releases").array ?? [] }
             catch { message = "Couldn’t load new GitHub releases. Existing jobs are available." }
         } catch {
             if !Task.isCancelled { unavailable = true }
         }
-    }
-
-    private func start(_ tag: BuilderTag) async {
-        guard !busy, sameAccount, tags.contains(tag) else { return }
-        await update { try await session.start(tag, for: product) }
-    }
-
-    private func advance(_ item: BuilderJob, step: BuilderJob.Step) async {
-        guard !busy, sameAccount, phase == .active, item == job else { return }
-        let checked = reviewed
-        await update { try await session.advance(item, for: product, grantID: grantID, step: step, reviewed: checked) }
     }
 
     private func update(_ action: @MainActor () async throws -> BuilderJob) async {
@@ -294,11 +356,53 @@ struct BuilderReleaseView: View {
             jobs.removeAll { $0.id == item.id }
             jobs.insert(item, at: 0)
             selectedID = item.id
-            tags.removeAll { $0.tag == item.tag && $0.repository == item.source }
+            listings.removeAll {
+                $0.studioText("releaseTag") == item.tag && $0.studioText("repository") == item.source
+            }
+            repository = ""; releaseTag = ""
         } catch {
             jobs = []
-            tags = []
+            listings = []
             message = "Couldn’t confirm the request. Refresh before trying again, or check the job in the console."
+        }
+    }
+}
+
+
+/// Job IDs can be pasted from an approval handoff without selecting a
+/// product first. Never show a job outside this account's owned products.
+struct StudioOpenJobView: View {
+    let session: BuilderSession
+    let products: [BuilderProduct]
+    let action: StudioAction
+    @State private var jobID = ""
+    @State private var result: StudioOwnedJob?
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        StudioField("Job ID", $jobID)
+            .onChange(of: jobID) { _, _ in result = nil }
+            .accessibilityIdentifier("studio.publishing.jobID")
+        Button("Refresh job") {
+            let id = jobID
+            result = nil
+            Task {
+                await action.run {
+                    let row = try await session.read("/v1/publisher/release-jobs/" + StudioInput.id(id))
+                    guard let resolved = StudioOwnedJob(row, id: id, products: products),
+                          try await session.products().contains(resolved.product),
+                          phase == .active, jobID == id else { throw StudioFailure.changed }
+                    result = resolved
+                }
+            }
+        }
+        .disabled(jobID.wholeMatch(of: /prj_[0-9a-f-]{36}/) == nil)
+        if let result, result.job.id == jobID {
+            NavigationLink {
+                BuilderReleaseView(session: session, product: result.product, initialJobID: result.job.id)
+            } label: {
+                Label("Open job · \(result.product.name) · \(result.job.tag)", systemImage: "doc.text")
+            }
         }
     }
 }

@@ -418,6 +418,8 @@
 		B7F0803D79C993F64808F671 /* BuilderSigning.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDAAB97A9E402CFBE3232BDE /* BuilderSigning.swift */; };
 		3240B6B84CEF3F74E09A3FAA /* BuilderSigningView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */; };
 		86D866944CABF7E6FDA5415E /* BuilderStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */; };
+		2BC69D504381030C44F7640D /* StudioNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C87177067749C8EFDA4013E /* StudioNavigation.swift */; };
+		D4DC5E373EA66624F82788AD /* StudioGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = E305A6CD8F0A6FFAA1A06E53 /* StudioGuide.swift */; };
 		72AC538DEAA295D32C5927B2 /* StudioPackage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFCAC676DB20AA107EB21D8E /* StudioPackage.swift */; };
 		F6A97DAD74BCC9C26270913A /* StudioCreatorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 344051BEC8D93C8A146484BC /* StudioCreatorView.swift */; };
 		C6DEF7CD014760FF45C0A5F7 /* StudioCreator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C5AB5CC6662050ED3BF3EDD /* StudioCreator.swift */; };
@@ -1536,6 +1538,8 @@
 		DDAAB97A9E402CFBE3232BDE /* BuilderSigning.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderSigning.swift; path = Features/Developer/BuilderSigning.swift; sourceTree = "<group>"; };
 		96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderSigningView.swift; path = Features/Developer/BuilderSigningView.swift; sourceTree = "<group>"; };
 		FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderStudio.swift; path = Features/Developer/BuilderStudio.swift; sourceTree = "<group>"; };
+		6C87177067749C8EFDA4013E /* StudioNavigation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioNavigation.swift; path = Features/Developer/StudioNavigation.swift; sourceTree = "<group>"; };
+		E305A6CD8F0A6FFAA1A06E53 /* StudioGuide.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioGuide.swift; path = Features/Developer/StudioGuide.swift; sourceTree = "<group>"; };
 		BFCAC676DB20AA107EB21D8E /* StudioPackage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioPackage.swift; path = Features/Developer/StudioPackage.swift; sourceTree = "<group>"; };
 		344051BEC8D93C8A146484BC /* StudioCreatorView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioCreatorView.swift; path = Features/Developer/StudioCreatorView.swift; sourceTree = "<group>"; };
 		8C5AB5CC6662050ED3BF3EDD /* StudioCreator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioCreator.swift; path = Features/Developer/StudioCreator.swift; sourceTree = "<group>"; };
@@ -3162,6 +3166,8 @@
 				DDAAB97A9E402CFBE3232BDE /* BuilderSigning.swift */,
 				96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */,
 				FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */,
+				6C87177067749C8EFDA4013E /* StudioNavigation.swift */,
+				E305A6CD8F0A6FFAA1A06E53 /* StudioGuide.swift */,
 				BFCAC676DB20AA107EB21D8E /* StudioPackage.swift */,
 				344051BEC8D93C8A146484BC /* StudioCreatorView.swift */,
 				8C5AB5CC6662050ED3BF3EDD /* StudioCreator.swift */,
@@ -4321,6 +4327,8 @@
 				B7F0803D79C993F64808F671 /* BuilderSigning.swift in Sources */,
 				3240B6B84CEF3F74E09A3FAA /* BuilderSigningView.swift in Sources */,
 				86D866944CABF7E6FDA5415E /* BuilderStudio.swift in Sources */,
+				2BC69D504381030C44F7640D /* StudioNavigation.swift in Sources */,
+				D4DC5E373EA66624F82788AD /* StudioGuide.swift in Sources */,
 				72AC538DEAA295D32C5927B2 /* StudioPackage.swift in Sources */,
 				F6A97DAD74BCC9C26270913A /* StudioCreatorView.swift in Sources */,
 				C6DEF7CD014760FF45C0A5F7 /* StudioCreator.swift in Sources */,

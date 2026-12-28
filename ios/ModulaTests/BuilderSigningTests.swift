@@ -579,4 +579,193 @@ extension BuilderSigningTests {
         let placeholder = replacing(art, "icon", replacing(asset("icon"), "developmentAsset", .bool(true)))
         XCTAssertTrue(StudioReleaseReadiness(replacing(root, "presentation", placeholder), files: files).issues.contains(.artwork))
     }
+
+    func testWebsiteSectionsHaveMatchingLabelsOrderAndAccountPermissions() {
+        let founder = StudioTool.sections(for: "modula.digital")
+        XCTAssertEqual(founder.map(\.label), [
+            "Overview", "Builder Programme", "My publishing", "Packages", "Install codes",
+            "Accounts", "Builder governance", "Signing grants", "Release approval", "Vault recovery", "Security"
+        ])
+        XCTAssertTrue(founder.allSatisfy { !$0.hint.isEmpty })
+        let common: [StudioTool] = [.overview, .programme, .publishing, .packages, .codes, .security]
+        XCTAssertEqual(StudioTool.sections(for: "builder"), common)
+        XCTAssertEqual(StudioTool.sections(for: "nicola"), common.dropLast() + [.approval, .security])
+        XCTAssertEqual(StudioTool.sections(for: "muse"), common.dropLast() + [.builders, .grants, .security])
+        XCTAssertEqual(StudioTool.shortcuts(for: "modula.digital").first, .accounts)
+        for actor in ["modula.digital", "muse", "builder", "nicola"] {
+            let links = StudioTool.shortcuts(for: actor)
+            XCTAssertEqual(Set(links), Set(StudioTool.sections(for: actor)).subtracting([.overview, .publishing]))
+            XCTAssertEqual(Set(links).count, links.count)
+        }
+    }
+
+    func testOverviewRoutesToFirstMissingPrerequisiteAndRejectsChangedAccounts() throws {
+        var board: JSONValue = .object(["profile": .null, "programme": .null, "counts": .object(["products": .number(0)])])
+        func summary() throws -> StudioActivity { try StudioActivity(board, account: "me") }
+        XCTAssertEqual(try summary().next, "Create your developer profile")
+        board = replacing(board, "profile", .object(["accountId": .string("me"), "status": .string("SUSPENDED")]))
+        XCTAssertEqual(try summary().next, "Review your profile status")
+        board = replacing(board, "profile", .object(["accountId": .string("me"), "status": .string("ACTIVE")]))
+        XCTAssertEqual(try summary().next, "Join the Builder Programme")
+        board = replacing(board, "programme", .object(["state": .string("PENDING")]))
+        XCTAssertEqual(try summary().destination, .programme)
+        board = replacing(board, "programme", .object(["state": .string("ACTIVE")]))
+        XCTAssertEqual(try summary().destination, .publishing)
+        XCTAssertEqual(try summary().next, "Create your first product")
+        board = replacing(board, "counts", .object(["products": .number(7), "builds": .number(-1),
+                                                  "pendingReviews": .number(0.5), "releases": .number(12)]))
+        let ready = try summary()
+        XCTAssertEqual(ready.next, "Manage products and releases")
+        XCTAssertEqual(ready.products, 7)
+        XCTAssertEqual(ready.releases, 12)
+        XCTAssertNil(ready.pendingReviews)
+        XCTAssertNil(ready.builds)
+        XCTAssertThrowsError(try StudioActivity(board, account: "other"))
+        board = replacing(board, "programme", .object(["state": .string("ACTIVE"), "accountId": .string("other")]))
+        XCTAssertThrowsError(try summary())
+        XCTAssertThrowsError(try StudioActivity(.null, account: ""))
+    }
+
+    func testGuidePreservesStepNumbersAndDoesNotGrantAccessByRoleFilter() {
+        XCTAssertEqual(StudioGuide.Kind.allCases.map(\.rawValue), ["React Native", "Module", "Panel", "Game", "Other"])
+        XCTAssertTrue(StudioGuide.Kind.allCases.allSatisfy { !$0.detail.isEmpty })
+        XCTAssertEqual(StudioGuide.steps(role: .all, query: "").map(\.id), Array(1...26))
+        XCTAssertEqual(StudioGuide.steps(role: .tester, query: "").map(\.id), [1, 10, 24, 25, 26])
+        XCTAssertEqual(StudioGuide.steps(role: .approver, query: " CANDIDATE ").map(\.id), [18])
+        XCTAssertEqual(StudioGuide.steps(role: .founder, query: "vault").map(\.tool), [.recovery])
+        XCTAssertFalse(StudioGuide.steps(role: .founder, query: "vault").contains { $0.tool.visible(to: "builder") })
+        XCTAssertTrue(StudioGuide.steps(role: .tester, query: "grant operator").isEmpty)
+        XCTAssertTrue(StudioGuide.all.allSatisfy { !$0.title.isEmpty && !$0.detail.isEmpty && !$0.action.isEmpty })
+    }
+
+    func testAccountGrantAndPublisherHistoryUseMatchingEpisodesAndDenyStaleChanges() throws {
+        let deadline = "2026-12-28T01:02:03.000Z"
+        let one: JSONValue = .object(["grantId": .string("grant-01"), "publisherId": .string("tools"),
+            "state": .string("ACTIVE"), "firstPartyAuthorized": .bool(true), "kind": .string("STANDARD"),
+            "validUntil": .string(deadline)])
+        let many: JSONValue = .object(["grant_id": .string("grant-01"), "publisher_id": .string("tools"),
+            "account_id": .string("alice"), "grant_kind": .string("STANDARD"), "state": .string("ACTIVE"),
+            "first_party_authorized": .bool(true), "valid_until": .string(deadline), "closed_at": .null])
+        let record = try XCTUnwrap(StudioGrantRecord(one, source: .account("alice")))
+        let end = try XCTUnwrap(record.expiry)
+        let before = end.addingTimeInterval(-1)
+        XCTAssertEqual(record, StudioGrantRecord(many, source: .publisher("tools")))
+        XCTAssertNotEqual(record, StudioGrantRecord(one, source: .account("bob")))
+        XCTAssertNotEqual(record, StudioGrantRecord(replacing(one, "grantId", .string("grant-02")), source: .account("alice")))
+        XCTAssertNil(StudioGrantRecord(many, source: .publisher("another")))
+        XCTAssertNil(StudioGrantRecord(replacing(one, "grantId", .string("../invalid")), source: .account("alice")))
+        XCTAssertEqual(record.transitions(actor: "grantor", at: before), [.suspend, .revoke])
+        XCTAssertEqual(record.transitions(actor: "ALICE", at: before), [])
+        XCTAssertEqual(record.transitions(actor: "grantor", at: end), [])
+        XCTAssertTrue(record.matches("  EXpIRED ", at: end))
+        XCTAssertTrue(record.matches("grant-01", at: end))
+        XCTAssertFalse(record.matches("alice2", at: end))
+        let suspended = try XCTUnwrap(StudioGrantRecord(replacing(one, "state", .string("SUSPENDED")), source: .account("alice")))
+        XCTAssertEqual(suspended.transitions(actor: "grantor", at: before), [.resume, .revoke])
+        XCTAssertEqual(suspended.transitions(actor: "grantor", at: end), [])
+        for state in ["REVOKED", "CLOSED", "EXPIRED", "unknown"] {
+            let row = try XCTUnwrap(StudioGrantRecord(replacing(one, "state", .string(state)), source: .account("alice")))
+            XCTAssertTrue(row.transitions(actor: "grantor", at: before).isEmpty)
+        }
+        let closed = try XCTUnwrap(StudioGrantRecord(replacing(many, "closed_at", .string(deadline)), source: .publisher("tools")))
+        XCTAssertEqual(closed.status(at: before), "CLOSED")
+        let malformed = try XCTUnwrap(StudioGrantRecord(replacing(one, "validUntil", .null), source: .account("alice")))
+        XCTAssertTrue(malformed.transitions(actor: "grantor", at: before).isEmpty)
+    }
+
+    func testInventorySearchShowsOnlyTheSelectedAccountsReturnedFields() {
+        XCTAssertEqual(StudioAccountTab.allCases.map(\.rawValue), ["Profile", "Membership", "Publisher access", "Signing grants", "Inventory"])
+        let result: JSONValue = .object([
+            "products": .array([.object(["displayName": .string("Clock"), "publisherId": .string("example.tools")])]),
+            "installedModules": .array([.object(["moduleId": .string("clock"), "status": .string("ENABLED")])]),
+            "modulePermissions": .array([.object(["moduleId": .string("clock"), "required": .bool(true), "permission": .string("storage")])]),
+            "entitlements": .array([.object(["productId": .string("clock"), "capabilities": .array([.string("extra.zones")])])]),
+            "organisations": .array([.object(["displayName": .string("Builders"), "role": .string("OWNER")])])
+        ])
+        XCTAssertEqual(StudioInventory.products.entries(in: result, query: "TOOLS").first?.name, "Clock")
+        XCTAssertEqual(StudioInventory.installedModules.entries(in: result, query: "enabled").count, 1)
+        XCTAssertEqual(StudioInventory.modulePermissions.entries(in: result, query: "REQUIRED").count, 1)
+        XCTAssertTrue(StudioInventory.modulePermissions.entries(in: result, query: "optional").isEmpty)
+        XCTAssertEqual(StudioInventory.organisations.entries(in: result, query: " owner ").count, 1)
+        XCTAssertEqual(StudioInventory.entitlements.entries(in: result, query: "zones").count, 1)
+        XCTAssertTrue(StudioInventory.allCases.allSatisfy { $0.entries(in: .null, query: "").isEmpty })
+    }
+
+    func testRunnerGuidanceRequiresRecentEvidenceAndNeverConfusesAFileWithVerification() {
+        let now = Date(timeIntervalSince1970: 12345)
+        func advice(_ status: String, _ credential: String = "present", age: Double = 0) -> StudioRunnerAdvice {
+            StudioRunnerAdvice(sample: .object(["observedAt": .number(12345000 - age), "vault": .string(status),
+                                                 "credential": .string(credential)]), at: now)
+        }
+        XCTAssertEqual(advice("active"), .ready)
+        XCTAssertTrue(StudioRunnerAdvice.ready.guidance.contains("receipt"))
+        XCTAssertEqual(advice("active", "unavailable"), .credential)
+        XCTAssertEqual(advice("sealed"), .sealed)
+        XCTAssertEqual(advice("standby"), .unavailable)
+        XCTAssertEqual(advice("uninitialized"), .uninitialized)
+        XCTAssertEqual(advice("active", age: 90000), .stale)
+        XCTAssertEqual(advice("active", age: 0.1), .stale)
+        XCTAssertEqual(StudioRunnerAdvice(sample: nil, at: now), .stale)
+    }
+
+    func testOpenJobChecksExactPublisherProductAndIdentity() {
+        let row = candidate("awaiting_approval")
+        let id = row.studioText("jobId")
+        XCTAssertEqual(StudioOwnedJob(row, id: id, products: [product])?.job.id, id)
+        XCTAssertNil(StudioOwnedJob(row, id: id, products: []))
+        XCTAssertNil(StudioOwnedJob(row, id: id + "a", products: [product]))
+        XCTAssertNil(StudioOwnedJob(replacing(row, "moduleId", .string("other")), id: id, products: [product]))
+        XCTAssertNil(StudioOwnedJob(replacing(row, "publisherId", .string("other")), id: id, products: [product]))
+        XCTAssertNil(StudioOwnedJob(row, id: id, products: [product, product]))
+    }
+
+    func testManualReleaseReferenceHonoursRegisteredReleaseChecksAndReservedTags() throws {
+        for tag in ["", "modula-main-123", "MODULA-MAIN-test", "x..y", "/escape", "tag?draft=true"] {
+            XCTAssertNil(StudioReleaseReference("tools/clock", tag: tag))
+        }
+        XCTAssertNil(StudioReleaseReference("https://elsewhere.test/tools/clock", tag: "v1"))
+        let reference = try XCTUnwrap(StudioReleaseReference("tools/clock", tag: "v1"))
+        let row: JSONValue = .object(["repository": .string("Tools/Clock"), "releaseTag": .string("v1"),
+            "valid": .bool(true), "hasProvenance": .bool(true), "draft": .bool(false),
+            "existingJobId": .null, "packageAssetName": .string("clock.tgz")])
+        XCTAssertEqual(try reference.check([row])?.tag, "v1")
+        XCTAssertNil(try reference.check([]))
+        XCTAssertThrowsError(try reference.check([row, row]))
+        XCTAssertThrowsError(try reference.check([replacing(row, "draft", .bool(true))]))
+        XCTAssertThrowsError(try reference.check([replacing(row, "existingJobId", .string("prj_test"))]))
+        XCTAssertThrowsError(try reference.check([replacing(row, "hasProvenance", .bool(false))]))
+    }
+
+
+    func testPreflightChecksTheSelectedPublisherSourceAndFirstPartyScope() throws {
+        let publisher: JSONValue = .object([
+            "publisherId": .string(product.publisher), "trustLevel": .string("firstParty"),
+            "status": .string("verified"), "verificationStatus": .string("verified"),
+            "namespaces": .array([.object(["namespace": .string("example.tools"), "verified": .bool(true)])])
+        ])
+        let source: JSONValue = .object(["state": .string("ACTIVE"), "provider": .string("github"),
+            "product_id": .string(product.id), "repository": .string("Tools/Notes"),
+            "signing_verified_at": .string("2026-12-01T00:00:00Z")])
+        let detail: JSONValue = .object(["product": .object(["publisherId": .string(product.publisher),
+            "ownerAccountId": .string("me"), "state": .string(product.state), "productId": .string(product.id)]),
+            "sources": .array([source])])
+        let grant: JSONValue = .object(["grantId": .string("one"), "publisherId": .string(product.publisher),
+            "state": .string("ACTIVE"), "grantKind": .string("STANDARD"), "closedAt": .null,
+            "firstPartyAuthorized": .bool(true), "validFrom": .string("1970-01-01T00:00:01.000Z"),
+            "validUntil": .string("1970-01-01T00:00:03.000Z")])
+        let now = Date(timeIntervalSince1970: 2)
+        func snapshot(owner: JSONValue, grants: JSONValue, detail: JSONValue) throws -> StudioSigningChecks {
+            try StudioSigningChecks(product: product, account: "me", publishers: .array([owner]), detail: detail, grants: grants)
+        }
+        let current = try snapshot(owner: publisher, grants: .array([grant]), detail: detail)
+        XCTAssertTrue(current.issues(repository: "tools/notes", now: now).isEmpty)
+        XCTAssertEqual(current.issues(repository: "tools/notes", now: now.addingTimeInterval(1)).count, 1)
+        XCTAssertEqual(current.issues(repository: "other/notes", now: now).count, 1)
+        let ordinary = replacing(grant, "firstPartyAuthorized", .bool(false))
+        let missing = try snapshot(owner: replacing(publisher, "namespaces", .array([])), grants: .array([ordinary]),
+                                   detail: replacing(detail, "sources", .array([replacing(source, "product_id", .string("wrong"))])))
+        XCTAssertEqual(missing.issues(repository: "tools/notes", now: now).count, 3)
+        XCTAssertThrowsError(try StudioSigningChecks(product: product, account: "other", publishers: .array([publisher]),
+                                                    detail: detail, grants: .array([grant])))
+    }
 }

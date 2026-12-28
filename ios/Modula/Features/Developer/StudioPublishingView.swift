@@ -25,7 +25,7 @@ struct StudioProgrammeView: View {
                     TextField("Public display name", text: $name)
                     TextField("Biography", text: $bio, axis: .vertical)
                     StudioField("Website (optional)", $website).keyboardType(.URL)
-                    Button("Save profile") {
+                    Button(board["profile"] == .null ? "Create my profile" : "Save my profile") {
                         submit("profile", ["displayName": .string(name), "biography": .string(bio),
                                            "website": .string(website)], method: "PUT")
                     }
@@ -36,13 +36,16 @@ struct StudioProgrammeView: View {
                     LabeledContent("Status", value: board["programme"]?["state"]?.string?.capitalized ?? "Not enrolled")
                     if let why = board["programme"]?["stateReason"]?.string { Text(why) }
                     if board["programme"] == .null || board["programme"] == nil {
-                        Button("Submit enrolment") { submit("programme/enrol", [:]) }
+                        Button("Enrol in Builder Programme") { submit("programme/enrol", [:]) }
                             .disabled(board["profile"]?["status"]?.string != "ACTIVE")
                             .accessibilityIdentifier("studio.programme.submit")
                         Text("Save an active profile first. A different operator reviews your application.")
                     }
                 }
                 if board["programme"]?["state"]?.string == "ACTIVE" {
+                    Section {
+                        StudioLink(session: session, tool: .publishing, title: "Manage products and releases")
+                    }
                     publisherSection
                     organisationSection(board.studioRows("organisations"))
                     Section("Signing access") {
@@ -62,7 +65,8 @@ struct StudioProgrammeView: View {
                     }
                 }
             }
-            Button("Refresh programme") { Task { await reload() } }
+            StudioLink(session: session, tool: .builders, title: "Manage other builders")
+            Button("Refresh status") { Task { await reload() } }
         }
         .task { await reload() }
     }
@@ -210,7 +214,7 @@ struct StudioCreateProductView: View {
                         }
                         if !publishers.contains(item.publisher) { Text("Link the publisher \(item.publisher) before creating this draft.") }
                         if item.kind == "tab" { Text("Tabs require a supporting product. Standalone tab registration is unavailable.") }
-                        Button("Use a blank form") { fill(nil); choices = [] }
+                        Button("Clear import") { fill(nil); choices = []; importedSource = nil }
                     }
                 }
                 Section("Product") {
@@ -313,6 +317,8 @@ struct StudioSourceView: View {
     var initialSource: StudioGitHub.Repository?
     @State private var chosen: StudioGitHub.Repository?
     @State private var proofCommits: [String: String] = [:]
+    @State private var proofFile: StudioProofFile?
+    @State private var exportingProof = false
     @State private var initialized = false
     @State private var action = StudioAction()
     @State private var sources: [JSONValue] = []
@@ -393,6 +399,13 @@ struct StudioSourceView: View {
             }
             await action.run { try await reload() }
         }
+        .fileExporter(isPresented: $exportingProof, document: proofFile,
+                      contentType: .json, defaultFilename: "modula-signing-source.json") { result in
+            proofFile = nil
+            if case .failure = result {
+                Task { await action.run { throw StudioFailure.file } }
+            }
+        }
         .confirmationDialog("\(operation.capitalized) \(product.id)?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Request \(operation.lowercased())") {
                 guard canRequest, let audit = try? StudioInput.reason(reason) else { return }
@@ -418,10 +431,15 @@ struct StudioSourceView: View {
         StudioValue(row.studioText("repository") + " · " + row.studioText("default_branch"), id)
         if let time = row["signing_verified_at"]?.string {
             Label("Verified \(time)", systemImage: "checkmark.seal")
-        } else if let challenge = row["signing_challenge"]?.string, !id.isEmpty {
+        } else if row.studioText("state") == "ACTIVE", let challenge = row["signing_challenge"]?.string, !challenge.isEmpty, !id.isEmpty {
             let proof = JSONValue.object(["productId": .string(product.id), "sourceConnectionId": .string(id),
                                           "challenge": .string(challenge)]).studioDescription
             StudioValue("Commit .well-known/modula-signing-source.json", proof)
+            Button("Download proof file") {
+                proofFile = StudioProofFile(bytes: Data(proof.utf8))
+                exportingProof = true
+            }
+            .accessibilityIdentifier("studio.source.export")
             ShareLink(item: proof) { Label("Share control proof", systemImage: "square.and.arrow.up") }
             if let sha = proofCommits[id] { StudioValue("Proof matches this commit. Operator review required.", sha) }
             Button("Check committed proof on GitHub") {
@@ -463,5 +481,15 @@ struct StudioSourceView: View {
         proofCommits = [:]
         sources = result.studioRows("sources").filter { $0.studioText("product_id") == product.id }
         ready = true
+    }
+}
+
+private struct StudioProofFile: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    let bytes: Data
+    init(bytes: Data) { self.bytes = bytes }
+    init(configuration: ReadConfiguration) throws { throw StudioFailure.file }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: bytes)
     }
 }

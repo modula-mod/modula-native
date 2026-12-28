@@ -50,6 +50,10 @@ struct DeveloperStudioView: View {
                         }
                         .accessibilityIdentifier("developer.signIn")
                         Text("Sign in to connect GitHub, join the Builder Programme and manage releases.")
+                        NavigationLink { StudioGuideView(session: nil) } label: {
+                            Label(StudioTool.guide.label, systemImage: StudioTool.guide.icon)
+                        }
+                        .accessibilityIdentifier("developer.guestGuide")
                             .foregroundStyle(.secondary)
                     }
                 } else if builderAccount != nil {

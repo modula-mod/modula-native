@@ -1,8 +1,11 @@
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
 struct StudioCodesView: View {
     let session: BuilderSession
-    let products: [BuilderProduct]
+    @State private var products: [BuilderProduct] = []
+    @State private var copied = false
     @Environment(\.scenePhase) private var phase
     @State private var action = StudioAction()
     @State private var productID = ""
@@ -35,7 +38,7 @@ struct StudioCodesView: View {
                     if !productID.isEmpty { options }
                 }
                 if !productID.isEmpty {
-                    Section("Recent invitations") {
+                    Section("Code history") {
                         ForEach(invitations.indices, id: \.self) { i in
                             let item = invitations[i]
                             let count = item["uses"]?.int ?? 0
@@ -50,6 +53,14 @@ struct StudioCodesView: View {
                         Button("Refresh invitations") { refresh(nil) }
                     }
                 }
+            }
+        }
+        .task {
+            await action.run {
+                let board = try await session.read("/v1/developer/board")
+                try Task.checkCancellation()
+                products = BuilderProduct.owned(on: board, by: session.binding.accountID) ?? []
+                if !products.contains(where: { $0.id == productID }) { productID = "" }
             }
         }
         .onChange(of: productID) { _, value in
@@ -80,7 +91,17 @@ struct StudioCodesView: View {
     @ViewBuilder private var options: some View {
         if let invitation {
             StudioValue("Save this code now. It is shown once.", invitation).privacySensitive()
-            Button("Hide code") { self.invitation = nil }
+            Button {
+                guard phase == .active else { return }
+                UIPasteboard.general.setItems([[UTType.plainText.identifier: invitation]], options: [
+                    .localOnly: true, .expirationDate: Date().addingTimeInterval(60)
+                ])
+                copied = true
+            } label: {
+                Label(copied ? "Copied for 60 seconds" : "Copy code", systemImage: copied ? "checkmark" : "doc.on.doc")
+            }
+            .accessibilityIdentifier("studio.codes.copy")
+            Button("Hide code") { self.invitation = nil; copied = false }
         } else {
             StudioField("Release ID (optional)", $release)
             Stepper("Days valid · \(days)", value: $days, in: 1...90)
@@ -113,6 +134,7 @@ struct StudioCodesView: View {
                 let body = try StudioInput.invitation(days: days, limit: uses, release: release)
                 let result = try await session.studioWrite(try path(), body)
                 guard let code = result["code"]?.string, !code.isEmpty, phase == .active else { throw StudioFailure.changed }
+                copied = false
                 invitation = code
                 invitations = []
                 try await load(nil)
@@ -123,7 +145,9 @@ struct StudioCodesView: View {
     private func refresh(_ cursor: String?) { Task { await action.run { try await load(cursor) } } }
 
     private func load(_ cursor: String?) async throws {
+        let selected = productID
         let page = try await session.read(try path() + "?limit=20" + StudioInput.cursor(cursor))
+        guard selected == productID else { throw StudioFailure.changed }
         invitations = (cursor == nil ? [] : invitations) + page.studioRows("items")
         self.cursor = page["nextCursor"]?.string
     }

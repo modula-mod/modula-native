@@ -34,7 +34,7 @@ struct StudioOverview: Equatable, Sendable {
 
 /// These are presentation hints. The API checks the bound account, session,
 /// step-up, grant and candidate on every privileged operation.
-enum StudioTool: String, CaseIterable, Identifiable, Sendable {
+enum StudioTool: String, CaseIterable, Identifiable, Hashable, Sendable {
     case overview, programme, publishing, packages, codes, accounts, builders, grants, approval, recovery, security, guide
     var id: String { rawValue }
 
@@ -166,7 +166,7 @@ enum StudioInput {
     }
 
     static func freshHealth(_ sample: JSONValue, now: Date) -> Bool {
-        guard let time = sample["observedAt"]?.number, time.isFinite,
+        guard let time = sample["observedAt"]?.number, time.isFinite, time.rounded() == time,
               ["active", "sealed", "standby", "uninitialized", "unknown"].contains(sample["vault"]?.string),
               ["present", "unavailable", "unknown"].contains(sample["credential"]?.string) else { return false }
         let age = now.timeIntervalSince1970 * 1000 - time
@@ -240,5 +240,148 @@ extension BuilderSession {
         }
         guard try await read(candidate.path) == candidate.row else { throw StudioFailure.changed }
         _ = try await studioWrite(candidate.path + (invalidate ? "/invalidate" : "/approve"), body)
+    }
+}
+
+/// Account lookup uses camel case. Publisher history uses database field names.
+/// Each view supplies the independently selected account or publisher to bind the row.
+struct StudioGrantRecord: Identifiable, Equatable, Sendable {
+    enum Source { case account(String), publisher(String) }
+    enum Transition: String { case suspend, resume, revoke }
+    let id: String
+    let publisher: String
+    let grantee: String
+    let kind: String
+    let firstParty: Bool
+    let state: String
+    let until: String
+    let expiry: Date?
+
+    init?(_ row: JSONValue, source: Source) {
+        let account, owner, grant: String
+        switch source {
+        case .account(let selected):
+            account = selected
+            owner = row.studioText("publisherId")
+            grant = row.studioText("grantId")
+            kind = row.studioText("kind")
+            firstParty = row["firstPartyAuthorized"]?.bool == true
+            state = row.studioText("state")
+            until = row.studioText("validUntil")
+        case .publisher(let selected):
+            account = row.studioText("account_id")
+            owner = row.studioText("publisher_id")
+            guard owner == selected, row["closed_at"] != nil else { return nil }
+            grant = row.studioText("grant_id")
+            kind = row.studioText("grant_kind")
+            firstParty = row["first_party_authorized"]?.bool == true
+            state = row["closed_at"] == .null ? row.studioText("state") : "CLOSED"
+            until = row.studioText("valid_until")
+        }
+        guard [account, owner, grant].allSatisfy({ (try? StudioInput.id($0)) == $0 }) else { return nil }
+        id = grant
+        publisher = owner
+        grantee = account
+        let date = ISO8601DateFormatter()
+        date.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        expiry = date.date(from: until) ?? ISO8601DateFormatter().date(from: until)
+    }
+
+    func status(at now: Date) -> String {
+        guard state == "ACTIVE" || state == "SUSPENDED" else { return state }
+        guard let expiry else { return "UNKNOWN" }
+        return now < expiry ? state : "EXPIRED"
+    }
+
+    func transitions(actor: String, at now: Date) -> [Transition] {
+        guard !actor.isEmpty, actor.lowercased() != grantee.lowercased() else { return [] }
+        switch status(at: now) {
+        case "ACTIVE": return [.suspend, .revoke]
+        case "SUSPENDED": return [.resume, .revoke]
+        default: return []
+        }
+    }
+
+    func matches(_ query: String, at now: Date) -> Bool {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty || [grantee, id, publisher, status(at: now)].contains { $0.localizedCaseInsensitiveContains(text) }
+    }
+}
+
+enum StudioAccountTab: String, CaseIterable {
+    case profile = "Profile", membership = "Membership", publishers = "Publisher access"
+    case grants = "Signing grants", inventory = "Inventory"
+}
+
+enum StudioInventory: String, CaseIterable {
+    case products, installedModules, modulePermissions, organisations, entitlements
+
+    var title: String {
+        switch self {
+        case .products: "Products held"
+        case .installedModules: "Installed modules"
+        case .modulePermissions: "Module permissions"
+        case .organisations: "Organisations"
+        case .entitlements: "Entitlements"
+        }
+    }
+
+    struct Item: Equatable {
+        let name: String
+        let details: String
+    }
+
+    func entries(in result: JSONValue, query: String) -> [Item] {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return result.studioRows(rawValue).compactMap { row -> Item? in
+            let name: String
+            var fields: [String]
+            switch self {
+            case .products:
+                name = row.studioText("displayName")
+                fields = ["productId", "publisherId", "kind", "state"].map { row.studioText($0) }
+            case .installedModules:
+                name = row.studioText("moduleId")
+                fields = ["kind", "version", "status"].map { row.studioText($0) }
+            case .modulePermissions:
+                name = row.studioText("moduleId")
+                fields = ["permission", "policyMode", "state"].map { row.studioText($0) }
+                if let required = row["required"]?.bool { fields.append(required ? "Required" : "Optional") }
+            case .organisations:
+                name = row.studioText("displayName")
+                fields = ["role", "state"].map { row.studioText($0) }
+            case .entitlements:
+                name = row.studioText("productId")
+                fields = [row.studioText("source"), row.studioText("state")] + row.studioRows("capabilities").compactMap { $0.string }
+            }
+            let detail = fields.filter { !$0.isEmpty }.joined(separator: " · ")
+            guard text.isEmpty || (name + " " + detail).localizedCaseInsensitiveContains(text) else { return nil }
+            return Item(name: name, details: detail)
+        }
+    }
+}
+
+enum StudioRunnerAdvice: Equatable {
+    case stale, uninitialized, sealed, unavailable, credential, ready
+
+    init(sample: JSONValue?, at now: Date) {
+        guard let sample, StudioInput.freshHealth(sample, now: now) else { self = .stale; return }
+        switch sample.studioText("vault") {
+        case "sealed": self = .sealed
+        case "uninitialized": self = .uninitialized
+        case "active": self = sample.studioText("credential") == "present" ? .ready : .credential
+        default: self = .unavailable
+        }
+    }
+
+    var guidance: String {
+        switch self {
+        case .stale: "No fresh report. Check the runner, clock and health volume, then try again in 30 seconds."
+        case .uninitialized: "Stop and confirm the existing cluster and storage with its custodians. Do not initialize a new Vault."
+        case .sealed: "Ask the custodians to unseal the existing cluster on the trusted console. Keep the key and policy unchanged."
+        case .unavailable: "Confirm the active node, private connection and trusted certificate. Check status again."
+        case .credential: "On the trusted operator console, check Vault Agent authentication. Wait for a new runner report."
+        case .ready: "Vault is active and the credential file is present. Verify a release receipt to confirm that signing works."
+        }
     }
 }
