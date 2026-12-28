@@ -65,7 +65,7 @@ struct BuilderReleaseView: View {
         !app.auth.accountChangeInFlight && app.auth.account?.accountId == session.binding.accountID
     }
 
-    var body: some View {
+    private var releaseForm: some View {
         Form {
             if !sameAccount || unavailable {
                 Text("This product or account changed. Go back and select it again.")
@@ -128,40 +128,44 @@ struct BuilderReleaseView: View {
                 }
             }
         }
-        .navigationTitle(product.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .disabled(busy || phase != .active)
-        .modifier(StudioWorkspaceMenu(session: session, tool: .publishing,
-                                      enabled: sameAccount && !busy && phase == .active))
-        .privacySensitive()
-        .task { await load() }
-        .refreshable { await load() }
-        .onChange(of: phase) { _, value in
-            if value != .active { reviewed = false; confirm = nil; lifecycle = nil; creating = false }
-            if value == .active { Task { await load() } }
-        }
-        .confirmationDialog("Confirm this release", isPresented: Binding(
-            get: { confirm != nil }, set: { if !$0 { confirm = nil } }
-        ), titleVisibility: .visible, presenting: confirm) { step in
-            if let job {
-                Button(title(step)) { Task { await advance(job, step: step) } }
+    }
+
+    var body: some View {
+        releaseForm
+            .navigationTitle(product.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .disabled(busy || phase != .active)
+            .modifier(StudioWorkspaceMenu(session: session, tool: .publishing,
+                                          enabled: sameAccount && !busy && phase == .active))
+            .privacySensitive()
+            .task { await load() }
+            .refreshable { await load() }
+            .onChange(of: phase) { _, value in
+                if value != .active { reviewed = false; confirm = nil; lifecycle = nil; creating = false }
+                if value == .active { Task { await load() } }
             }
-            Button("Cancel", role: .cancel) {}
-        } message: { step in
-            Text("\(job?.tag ?? "") · \(step == .publish ? "Publish to Product Hub · \(product.visibility.capitalized)" : "Request online signing for these exact bytes")")
-        }
-        .confirmationDialog("Change this release job?", isPresented: Binding(
-            get: { lifecycle != nil }, set: { if !$0 { lifecycle = nil } }
-        ), titleVisibility: .visible, presenting: lifecycle) { item in
-            if let control = item.control {
-                Button(control == .cancel ? "Cancel release job" : "Resume job", role: control == .cancel ? .destructive : nil) {
-                    Task {
-                        guard item == job, phase == .active, sameAccount, !busy else { return }
-                        await update { try await session.change(item, for: product, control: control) }
+            .confirmationDialog("Confirm this release", isPresented: Binding(
+                get: { confirm != nil }, set: { if !$0 { confirm = nil } }
+            ), titleVisibility: .visible, presenting: confirm) { step in
+                if let job {
+                    Button(title(step)) { Task { await advance(job, step: step) } }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { step in
+                Text("\(job?.tag ?? "") · \(step == .publish ? "Publish to Product Hub · \(product.visibility.capitalized)" : "Request online signing for these exact bytes")")
+            }
+            .confirmationDialog("Change this release job?", isPresented: Binding(
+                get: { lifecycle != nil }, set: { if !$0 { lifecycle = nil } }
+            ), titleVisibility: .visible, presenting: lifecycle) { item in
+                if let control = item.control {
+                    Button(control == .cancel ? "Cancel release job" : "Resume job", role: control == .cancel ? .destructive : nil) {
+                        Task {
+                            guard item == job, phase == .active, sameAccount, !busy else { return }
+                            await update { try await session.change(item, for: product, control: control) }
+                        }
                     }
                 }
-            }
-        } message: { item in Text(item.tag + "\n" + item.id) }
+            } message: { item in Text(item.tag + "\n" + item.id) }
     }
 
     @ViewBuilder private var releasePicker: some View {
@@ -231,7 +235,6 @@ struct BuilderReleaseView: View {
             }
         }
     }
-
 
     @ViewBuilder private func review(_ job: BuilderJob) -> some View {
         Section("Package") {
@@ -343,6 +346,12 @@ struct BuilderReleaseView: View {
         } catch {
             if !Task.isCancelled { unavailable = true }
         }
+    }
+
+    private func advance(_ item: BuilderJob, step: BuilderJob.Step) async {
+        guard !busy, sameAccount, phase == .active, item == job else { return }
+        let checked = reviewed
+        await update { try await session.advance(item, for: product, grantID: grantID, step: step, reviewed: checked) }
     }
 
     private func update(_ action: @MainActor () async throws -> BuilderJob) async {
