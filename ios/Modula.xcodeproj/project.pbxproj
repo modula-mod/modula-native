@@ -415,6 +415,7 @@
 		M9010000000000000000000B /* AiGenerateService.swift in Sources */ = {isa = PBXBuildFile; fileRef = M8010000000000000000000B /* AiGenerateService.swift */; };
 		M9010000000000000000000C /* ProductUICanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = M8010000000000000000000C /* ProductUICanvasView.swift */; };
 		M90100000000000000000008 /* ModuleProjectGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000008 /* ModuleProjectGenerator.swift */; };
+		7D461F8F9D1F47A1AB990DF2 /* StudioLocalData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D461F8F9D1F47A1AB990DF1 /* StudioLocalData.swift */; };
 		B7F0803D79C993F64808F671 /* BuilderSigning.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDAAB97A9E402CFBE3232BDE /* BuilderSigning.swift */; };
 		3240B6B84CEF3F74E09A3FAA /* BuilderSigningView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */; };
 		86D866944CABF7E6FDA5415E /* BuilderStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */; };
@@ -1535,6 +1536,7 @@
 		M8010000000000000000000B /* AiGenerateService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AiGenerateService.swift; path = ModuleRuntime/AiGenerateService.swift; sourceTree = "<group>"; };
 		M8010000000000000000000C /* ProductUICanvasView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductUICanvasView.swift; path = ModuleRuntime/ProductUICanvasView.swift; sourceTree = "<group>"; };
 		M80100000000000000000008 /* ModuleProjectGenerator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleProjectGenerator.swift; path = Features/Developer/ModuleProjectGenerator.swift; sourceTree = "<group>"; };
+		7D461F8F9D1F47A1AB990DF1 /* StudioLocalData.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StudioLocalData.swift; path = ModuleRuntime/StudioLocalData.swift; sourceTree = "<group>"; };
 		DDAAB97A9E402CFBE3232BDE /* BuilderSigning.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderSigning.swift; path = Features/Developer/BuilderSigning.swift; sourceTree = "<group>"; };
 		96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderSigningView.swift; path = Features/Developer/BuilderSigningView.swift; sourceTree = "<group>"; };
 		FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderStudio.swift; path = Features/Developer/BuilderStudio.swift; sourceTree = "<group>"; };
@@ -3163,6 +3165,7 @@
 				C90100000000000000000021 /* NodusComposerStudio.swift */,
 				C90100000000000000000022 /* NodusLibraryBrowser.swift */,
 				M80100000000000000000008 /* ModuleProjectGenerator.swift */,
+				7D461F8F9D1F47A1AB990DF1 /* StudioLocalData.swift */,
 				DDAAB97A9E402CFBE3232BDE /* BuilderSigning.swift */,
 				96B9D95F19D39B13312D8661 /* BuilderSigningView.swift */,
 				FC5DD9AB81C26F481CD84EAC /* BuilderStudio.swift */,
@@ -4324,6 +4327,7 @@
 				M9010000000000000000000B /* AiGenerateService.swift in Sources */,
 				M9010000000000000000000C /* ProductUICanvasView.swift in Sources */,
 				M90100000000000000000008 /* ModuleProjectGenerator.swift in Sources */,
+				7D461F8F9D1F47A1AB990DF2 /* StudioLocalData.swift in Sources */,
 				B7F0803D79C993F64808F671 /* BuilderSigning.swift in Sources */,
 				3240B6B84CEF3F74E09A3FAA /* BuilderSigningView.swift in Sources */,
 				86D866944CABF7E6FDA5415E /* BuilderStudio.swift in Sources */,

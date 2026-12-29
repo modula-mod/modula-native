@@ -32,6 +32,8 @@ struct ProductUIRecord: Identifiable, Equatable, Sendable {
         let value = fieldValue(path)
         if path.hasSuffix("plainTextProjection") { return StructuredDocument.excerpt(from: value) }
         if path.hasSuffix("document") { return StructuredDocument.excerpt(from: value, limit: 250_000) }
+        if let flag = value?.bool { return flag ? "Yes" : "No" }
+        if let items = value?.array { return items.compactMap(\.string).joined(separator: ", ") }
         return value?.string ?? value?.number.map { String(Int($0)) } ?? ""
     }
 
@@ -168,7 +170,10 @@ final class ProductUIRuntime {
     }
     var mutationHandler: ((ProductUIMutation) throws -> ProductUIRecord)?
 
-    init(document: ProductUIDocument, session: ModuleSession, initialPath: String?) {
+    let studioData: StudioLocalData?
+
+    init(document: ProductUIDocument, session: ModuleSession, initialPath: String?, studioPreview: Bool = false) {
+        studioData = StudioLocalData.forSession(session, preview: studioPreview)
         self.document = document
         self.session = session
         self.route = initialPath?.isEmpty == false ? initialPath! : "/"
@@ -440,6 +445,21 @@ final class ProductUIRuntime {
             lastError = "This screen needs a newer version of modula."
             return
         }
+        // Old Studio builds shared one Save button on /new and /…/:id/edit.
+        // On the edit route use that form's selected record, never a stale
+        // detail selection or a duplicate create when the record disappeared.
+        if studioData != nil, family == "record.create", actionId == "createRecord",
+           currentView?["id"]?.string == "editor", route.hasSuffix("/edit"),
+           let type = action["recordType"]?.string, let id = routeParams["\(type)Id"] {
+            guard let item = selected["itemForm"], item.id == id,
+                  let update = document.action(id: "updateRecord"),
+                  update["family"]?.string == "record.update", update["recordType"]?.string == type else {
+                lastError = "Reopen the record before saving changes."
+                return
+            }
+            mutate(kind: "record.update", action: update, actionId: "updateRecord", record: item)
+            return
+        }
         let target = record ?? boundRecord(action)
         switch family {
         case "route.open":
@@ -567,7 +587,7 @@ final class ProductUIRuntime {
             pendingShare = ProductUIShareRequest(title: title, text: body)
         case "settings.update":
             lastAction = family
-            guard online else {
+            guard online || studioData != nil else {
                 lastError = "Reconnect to save these settings."
                 return
             }
@@ -579,6 +599,17 @@ final class ProductUIRuntime {
             )
             guard !values.isEmpty else {
                 lastError = "Nothing to save."
+                return
+            }
+            if let studioData {
+                do {
+                    try validateLocalSession()
+                    try studioData.saveSettings(values)
+                    settingsValues.merge(values) { _, value in value }
+                    clearSavedDraft()
+                    refresh()
+                    lastMessage = "Settings saved locally."
+                } catch { lastError = error.localizedDescription }
                 return
             }
             pendingSettingsPatch = values
@@ -1102,6 +1133,26 @@ final class ProductUIRuntime {
             id: UUID().uuidString, actionId: actionId, family: kind, recordType: type, recordId: record?.id,
             expectedRevision: record?.revision, payload: payload, queuedOffline: !online
         )
+        if let studioData {
+            do {
+                try validateLocalSession()
+                let request = try ProductUIRecords.prepare(
+                    moduleId: document.productId, mutation: mutation, action: action,
+                    fields: ProductUIRecords.fieldNodes(in: currentView), existing: record
+                ).get()
+                try studioData.apply(type: type, family: kind, id: record?.id,
+                                     revision: record?.revision, body: request.body)
+                clearSavedDraft()
+                if kind == "record.update" || kind == "record.delete" { goBack() }
+                else if kind == "record.create" { open("/") }
+                reloadStudioData()
+            } catch let error as ProductUIWriteError {
+                lastError = error.message
+            } catch {
+                lastError = error.localizedDescription
+            }
+            return
+        }
         if let mutationHandler {
             pendingMutations.append(mutation)
             do {
@@ -1125,6 +1176,53 @@ final class ProductUIRuntime {
             return
         }
         serverMutation = mutation
+    }
+
+    /// Local projects never fall through to a cloud collection, including on failure.
+    func reloadStudioData() {
+        guard let studioData else { return }
+        do {
+            try validateLocalSession()
+            var loaded: [String: [ProductUIRecord]] = [:]
+            for type in document.declaredRecordTypes {
+                let rows = try studioData.rows(type: type).map {
+                    ProductUIRecord(id: $0.id, revision: $0.revision, data: $0.data,
+                                    deleted: $0.deletedAt != nil, createdAt: $0.createdAt,
+                                    updatedAt: $0.updatedAt, deletedAt: $0.deletedAt ?? "")
+                }
+                loaded["\(type)|active"] = rows.filter { !$0.deleted }
+                loaded["\(type)|deleted"] = rows.filter(\.deleted)
+            }
+            if currentView?["kind"]?.string == "settings" {
+                settingsDefaults = [:]
+                for field in ProductUIRecords.fieldNodes(in: currentView) where field["type"]?.string == "boolean" {
+                    if let id = field["id"]?.string { settingsDefaults[id] = .bool(false) }
+                }
+                settingsValues = try studioData.settings()
+            }
+            serverRecords = loaded
+            refresh()
+        } catch {
+            serverRecords = [:]
+            records = [:]
+            selected = [:]
+            settingsValues = [:]
+            viewState = "error"
+            lastError = error.localizedDescription
+        }
+    }
+
+    private func validateLocalSession() throws {
+        guard session.isValid, session.state == .ready, session.expiresAt > Date(),
+              session.manifest.id == document.productId, session.manifest.version == document.releaseVersion
+        else { throw StudioLocalData.Failure.access }
+        if let release = session.cachedRelease {
+            guard release.accountID == session.accountID, release.slot == .active,
+                  release.moduleId == document.productId, release.version == document.releaseVersion,
+                  release.frontendSha256 == document.sha256, release.descriptor == nil,
+                  release.releaseId == "local:\(release.moduleId)@\(release.version)"
+            else { throw StudioLocalData.Failure.access }
+        }
     }
 
     private func upsert(_ record: ProductUIRecord, type: String) {

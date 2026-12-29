@@ -26,12 +26,12 @@ struct ProductUIHostView: View {
     @State private var photoSelection: PhotosPickerItem?
     @State private var pendingMediaReplacement: PendingMediaReplacement?
 
-    init(session: ModuleSession, document: ProductUIDocument, hidesTabBar: Bool = true) {
+    init(session: ModuleSession, document: ProductUIDocument, hidesTabBar: Bool = true, studioPreview: Bool = false) {
         self.session = session
         self.document = document
         self.hidesTabBar = hidesTabBar
         let runtime = ProductUIRuntime(
-            document: document, session: session, initialPath: session.initialLocalPath
+            document: document, session: session, initialPath: session.initialLocalPath, studioPreview: studioPreview
         )
         if let release = session.cachedRelease, release.modulePackageSha256 != nil || release.panelPackageSha256 != nil {
             let store = ModuleArtifactStore()
@@ -123,7 +123,7 @@ struct ProductUIHostView: View {
             #else
             runtime.online = app.auth.account != nil
             #endif
-            if let source = app.runtime.productUIRecordSource {
+            if runtime.studioData == nil, let source = app.runtime.productUIRecordSource {
                 runtime.recordSource = source
             }
             runtime.refresh()
@@ -137,6 +137,7 @@ struct ProductUIHostView: View {
             await loadModuleSettings()
         }
         .task(id: "\(runtime.query)|\(runtime.sort)") {
+            guard runtime.studioData == nil else { return }
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             await loadInstalledRecords()
@@ -552,6 +553,7 @@ struct ProductUIHostView: View {
 
     /// Writes the form into the signed-in account's module records, then reloads that account's list.
     private func performRecordWrite(_ mutation: ProductUIMutation) async {
+        guard runtime.studioData == nil else { return }
         runtime.serverMutation = nil
         guard let accountID = app.auth.account?.accountId else {
             runtime.lastError = "Sign in to modula to save."
@@ -684,6 +686,7 @@ struct ProductUIHostView: View {
     /// open view is a settings view. Values seed the form drafts; the server
     /// merges on save, so the host only ever sends changed, known keys.
     private func loadModuleSettings() async {
+        guard runtime.studioData == nil else { return }
         guard let accountID = app.auth.account?.accountId,
               runtime.currentView?["kind"]?.string == "settings",
               GreenfieldClient.modulePath(session.manifest.id) != nil else { return }
@@ -704,6 +707,7 @@ struct ProductUIHostView: View {
 
     /// Sends the pending settings patch, then reloads so the form shows the saved values.
     private func saveModuleSettings() async {
+        guard runtime.studioData == nil else { return }
         guard let patch = runtime.pendingSettingsPatch,
               let accountID = app.auth.account?.accountId else { return }
         runtime.pendingSettingsPatch = nil
@@ -753,6 +757,10 @@ struct ProductUIHostView: View {
 
     /// Reads the installed module's records for this account. Capability bindings are not collections.
     private func loadInstalledRecords() async {
+        if runtime.studioData != nil {
+            runtime.reloadStudioData()
+            return
+        }
         guard let accountID = app.auth.account?.accountId else { return }
         let moduleID = session.manifest.id
         guard GreenfieldClient.modulePath(moduleID) != nil else { return }
@@ -904,6 +912,7 @@ struct ProductUIHostView: View {
     }
 
     private func loadNextPage(_ key: String) async {
+        guard runtime.studioData == nil else { return }
         // The key names one load of the open view — a governed binding's
         // own, or a shared legacy one — so a next page can never be
         // another shelf's query with this shelf's cursor.
@@ -1046,7 +1055,7 @@ struct ProductUIViewCanvas: View {
                 } else if let root = view["root"] {
                     ProductUINode(node: root, runtime: runtime, provenance: .native)
                 }
-                if let error = runtime.lastError, runtime.viewState != "error" {
+                if let error = runtime.lastError, runtime.viewState != "error" || runtime.studioData != nil {
                     Text(error).font(.footnote).foregroundStyle(.secondary)
                 }
                 if let message = runtime.lastMessage {

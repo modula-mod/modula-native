@@ -326,6 +326,10 @@ jobs:
             -parallel-testing-enabled NO \
             -resultBundlePath artifacts/studio.xcresult \
             -only-testing:ModulaTests/BuilderSigningTests \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioPreviewIsTemporaryAndDoesNotSubmit \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioTasksLocalLifecycleAndUpdate \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioDataRejectsOtherAccountsStaleEditorsAndMissingGrants \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioExistingTasksBuildEditsWithoutDuplicating \
             -only-testing:ModulaTests/StudioGitHubTests \
             -only-testing:ModulaTests/BoardWidgets1214Tests/testNewKindsAreRegisteredWithSizesAndStableIDs \
             -test-timeouts-enabled YES \

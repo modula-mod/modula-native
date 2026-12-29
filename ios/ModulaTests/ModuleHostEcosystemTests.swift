@@ -743,6 +743,175 @@ final class ModuleHostEcosystemTests: XCTestCase {
         XCTAssertEqual(runtime.drafts["title"], "Second")
     }
 
+    // MARK: Developer Studio local projects
+
+    private func studioRuntime(directory: URL? = nil, account: String = "alice",
+                               preview: Bool = false, version: String = "0.1.1",
+                               omit: String? = nil, legacyEditor: Bool = false) throws -> ProductUIRuntime {
+        var draft = DeveloperModuleDraft.new(name: "Tasks", template: "records")
+        draft.version = version
+        draft.fields.append(DeveloperField(id: "done", label: "Done", kind: "boolean"))
+        draft.fields.append(DeveloperField(id: "labels", label: "Labels", kind: "tags"))
+        let generated = ModuleProjectGenerator.generate(draft)
+        var frontend = generated.frontend
+        if legacyEditor {
+            // Previous Studio versions sent both create and edit to the
+            // same form, whose only button called the create action.
+            var raw = try XCTUnwrap(try JSONSerialization.jsonObject(with: frontend) as? [String: Any])
+            var routes = try XCTUnwrap(raw["routes"] as? [[String: Any]])
+            let edit = try XCTUnwrap(routes.firstIndex { ($0["path"] as? String)?.hasSuffix("/edit") == true })
+            routes[edit]["viewId"] = "editor"
+            raw["routes"] = routes
+            var views = try XCTUnwrap(raw["views"] as? [[String: Any]])
+            let editor = try XCTUnwrap(views.firstIndex { $0["id"] as? String == "editor" })
+            let original = try XCTUnwrap(views.first { $0["id"] as? String == "editItem" })
+            views[editor]["bindings"] = original["bindings"]
+            raw["views"] = views.filter { $0["id"] as? String != "editItem" }
+            frontend = try JSONSerialization.data(withJSONObject: raw)
+        }
+        let document = try ProductUIDocument.parse(data: frontend, productId: draft.moduleId, version: version)
+        let manifest = ModuleManifest(
+            id: draft.moduleId, name: draft.name, version: version, runtime: "declarative",
+            entry: "product-ui", permissions: ModuleProjectGenerator.permissions(draft).map(\.id).filter { $0 != omit },
+            minHostVersion: ">=1.0.0", minBridgeVersion: "0.1.0", collections: ["task"])
+        let session = ModuleSession(manifest: manifest, environment: environment, accountID: account)
+        session.state = .ready
+        session.runtimeKind = .declarativeProductUI
+        if let directory {
+            let slot = directory.appendingPathComponent("ACTIVE")
+            try FileManager.default.createDirectory(at: slot, withIntermediateDirectories: true)
+            session.cachedRelease = ModuleCachedRelease(
+                moduleId: draft.moduleId, version: version, releaseId: "local:\(draft.moduleId)@\(version)",
+                accountID: account, frontendSha256: document.sha256,
+                frontendMediaType: ProductUIDocument.mediaType, gameSha256: nil, runtimeSha256: nil,
+                modulePackageSha256: nil, hostManifest: manifest, descriptor: nil, slot: .active, directory: slot)
+        }
+        let runtime = ProductUIRuntime(document: document, session: session, initialPath: "/", studioPreview: preview)
+        runtime.online = false
+        runtime.reloadStudioData()
+        return runtime
+    }
+
+    func testStudioPreviewIsTemporaryAndDoesNotSubmit() throws {
+        let runtime = try studioRuntime(preview: true)
+        XCTAssertEqual(runtime.viewState, "empty")
+        runtime.perform(actionId: "createOpen")
+        runtime.drafts["title"] = "Temporary task"
+        runtime.perform(actionId: "createRecord")
+        XCTAssertNil(runtime.serverMutation)
+        XCTAssertTrue(runtime.pendingMutations.isEmpty)
+        XCTAssertEqual(runtime.bindingRecords("items").first?.value("title"), "Temporary task")
+        XCTAssertTrue(try studioRuntime(preview: true).bindingRecords("items").isEmpty)
+        let ordinary = try studioRuntime()
+        XCTAssertNil(ordinary.studioData)
+        ordinary.online = true
+        ordinary.perform(actionId: "createOpen")
+        ordinary.drafts["title"] = "Online task"
+        ordinary.perform(actionId: "createRecord")
+        XCTAssertNotNil(ordinary.serverMutation)
+    }
+
+    func testStudioTasksLocalLifecycleAndUpdate() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = try studioRuntime(directory: root)
+        XCTAssertEqual(runtime.viewState, "empty")
+        runtime.perform(actionId: "createOpen")
+        XCTAssertEqual(runtime.route, "/new")
+        runtime.drafts = ["title": "Pick up milk", "done": "true", "labels": "home, errands"]
+        runtime.perform(actionId: "createRecord")
+        XCTAssertEqual(runtime.route, "/")
+        let record = try XCTUnwrap(runtime.bindingRecords("items").first)
+        XCTAssertEqual(record.data["done"], .bool(true))
+        XCTAssertEqual(record.data["labels"], .array([.string("home"), .string("errands")]))
+        runtime.perform(actionId: "openRecord", record: record)
+        runtime.perform(actionId: "editOpen")
+        XCTAssertEqual(runtime.drafts["title"], "Pick up milk")
+        XCTAssertEqual(runtime.currentView?["root"]?["children"]?.array?.last?["action"]?.string, "updateRecord")
+        runtime.drafts["title"] = "Pick up bread"
+        runtime.perform(actionId: "updateRecord")
+        XCTAssertNil(runtime.lastError)
+        let updated = try studioRuntime(directory: root, version: "0.1.2")
+        XCTAssertEqual(updated.bindingRecords("items").count, 1)
+        let revised = try XCTUnwrap(updated.bindingRecords("items").first)
+        XCTAssertEqual(revised.id, record.id)
+        XCTAssertEqual(revised.revision, 2)
+        XCTAssertEqual(revised.value("title"), "Pick up bread")
+        updated.perform(actionId: "openRecord", record: revised)
+        updated.perform(actionId: "deleteRecord")
+        XCTAssertTrue(updated.bindingRecords("items").isEmpty)
+        updated.perform(actionId: "openHistory")
+        let deleted = try XCTUnwrap(updated.bindingRecords("history").first)
+        XCTAssertTrue(deleted.deleted)
+        updated.perform(actionId: "restoreRecord", record: deleted)
+        updated.open("/")
+        XCTAssertEqual(updated.bindingRecords("items").first?.id, record.id)
+        updated.perform(actionId: "openSettings")
+        updated.reloadStudioData()
+        updated.drafts["compactHome"] = "true"
+        updated.perform(actionId: "saveSettings")
+        XCTAssertNil(updated.pendingSettingsPatch)
+        XCTAssertEqual(try studioRuntime(directory: root).studioData?.settings()["compactHome"], .bool(true))
+        XCTAssertNil(updated.serverMutation)
+        try FileManager.default.removeItem(at: root)
+        XCTAssertThrowsError(try updated.studioData?.saveSettings(["compactHome": .bool(false)]))
+        XCTAssertEqual(try studioRuntime(directory: root).viewState, "empty")
+    }
+
+    func testStudioDataRejectsOtherAccountsStaleEditorsAndMissingGrants() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = try studioRuntime(directory: root)
+        runtime.perform(actionId: "createOpen")
+        runtime.drafts["title"] = "Mine"
+        runtime.perform(actionId: "createRecord")
+        let row = try XCTUnwrap(runtime.bindingRecords("items").first)
+        let user = try studioRuntime(directory: root, account: "bob")
+        XCTAssertEqual(user.viewState, "error")
+        XCTAssertTrue(user.bindingRecords("items").isEmpty)
+        let other = try studioRuntime(directory: root, omit: "records:module.digital.modula.tasks.task:read")
+        XCTAssertEqual(other.viewState, "error")
+        let reader = try studioRuntime(directory: root, omit: "records:module.digital.modula.tasks.task:write")
+        reader.perform(actionId: "deleteRecord", record: row)
+        XCTAssertNotNil(reader.lastError)
+        XCTAssertNil(reader.serverMutation)
+        runtime.perform(actionId: "deleteRecord", record: row)
+        let stale = try XCTUnwrap(runtime.studioData)
+        XCTAssertThrowsError(try stale.apply(type: "task", family: "record.update", id: row.id,
+                                             revision: 1, body: .object(["data": .object([:])])))
+        XCTAssertThrowsError(try stale.rows(type: "other"))
+        runtime.session.isValid = false
+        runtime.reloadStudioData()
+        XCTAssertEqual(runtime.viewState, "error")
+        XCTAssertTrue(runtime.serverRecords.isEmpty)
+        let file = root.appendingPathComponent("studio-data-v1.json")
+        let corrupt = Data("invalid".utf8)
+        try corrupt.write(to: file)
+        let invalid = try studioRuntime(directory: root)
+        XCTAssertEqual(invalid.viewState, "error")
+        XCTAssertThrowsError(try invalid.studioData?.saveSettings(["compactHome": .bool(false)]))
+        XCTAssertEqual(try Data(contentsOf: file), corrupt)
+    }
+
+
+    func testStudioExistingTasksBuildEditsWithoutDuplicating() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = try studioRuntime(directory: root, legacyEditor: true)
+        runtime.perform(actionId: "createOpen")
+        runtime.drafts["title"] = "Test"
+        runtime.perform(actionId: "createRecord")
+        let first = try XCTUnwrap(runtime.bindingRecords("items").first)
+        runtime.perform(actionId: "openRecord", record: first)
+        runtime.perform(actionId: "editOpen")
+        runtime.drafts["title"] = "Test again"
+        runtime.perform(actionId: "createRecord")
+        let reopened = try studioRuntime(directory: root, legacyEditor: true)
+        XCTAssertEqual(reopened.bindingRecords("items").map(\.id), [first.id])
+        XCTAssertEqual(reopened.bindingRecords("items").first?.value("title"), "Test again")
+        XCTAssertNil(runtime.serverMutation)
+    }
+
     func testInAppTemplatesGenerateHostParsableFrontends() throws {
         for template in DeveloperModuleDraft.templates {
             var draft = DeveloperModuleDraft.new(name: "Sample", template: template)

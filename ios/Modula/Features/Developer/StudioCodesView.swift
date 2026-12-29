@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct StudioCodesView: View {
     let session: BuilderSession
+    @Environment(AppEnvironment.self) private var app
     @State private var products: [BuilderProduct] = []
     @State private var copied = false
     @Environment(\.scenePhase) private var phase
@@ -19,15 +20,26 @@ struct StudioCodesView: View {
     @State private var testerProduct = ""
     @State private var redemption = ""
     @State private var issuing = false
+    @State private var redeemedProduct: String?
 
     var body: some View {
         StudioPage(session: session, tool: .codes, action: action) {
-            Section("Redeem an invitation") {
+            Section("Activate test access") {
+                Text("Enter the product ID and the private code from its developer. An invitation grants install access only.")
+                    .font(.footnote).foregroundStyle(.secondary)
                 StudioField("Product ID", $testerProduct)
                 SecureField("Install code", text: $redemption)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("Redeem code") { redeem() }
-                    .disabled((try? StudioInput.id(testerProduct)) == nil || redemption.isEmpty)
+                    .disabled((try? StudioInput.id(testerProduct)) == nil || redemption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if let redeemedProduct {
+                    Button {
+                        app.navigation.open(.productHub(.module(redeemedProduct, .overview)))
+                    } label: { Label("View in Product Hub", systemImage: "square.grid.2x2") }
+                    .accessibilityIdentifier("studio.codes.product")
+                    Text("Test access is active for \(redeemedProduct). Installation also requires a compatible, verified release.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             if !products.isEmpty {
                 Section("Invite testers") {
@@ -39,12 +51,18 @@ struct StudioCodesView: View {
                 }
                 if !productID.isEmpty {
                     Section("Code history") {
+                        if invitations.isEmpty {
+                            Text("No invitations loaded for this product.").foregroundStyle(.secondary)
+                        }
                         ForEach(invitations.indices, id: \.self) { i in
                             let item = invitations[i]
                             let count = item["uses"]?.int ?? 0
                             let limit = item["maxUses"]?.int ?? 0
                             StudioValue("\(item.studioText("status").capitalized) · \(count) of \(limit) used",
                                         item.studioText("expiresAt"))
+                            if let scoped = item["developerReleaseId"]?.string {
+                                StudioValue("Release", scoped)
+                            }
                             if item.studioText("status") == "active" {
                                 Button("Revoke code", role: .destructive) { revoke = item["installCodeId"]?.string }
                             }
@@ -63,6 +81,7 @@ struct StudioCodesView: View {
                 if !products.contains(where: { $0.id == productID }) { productID = "" }
             }
         }
+        .onChange(of: testerProduct) { _, _ in redeemedProduct = nil }
         .onChange(of: productID) { _, value in
             release = ""; invitations = []; cursor = nil; revoke = nil
             if !value.isEmpty { refresh(nil) }
@@ -85,7 +104,9 @@ struct StudioCodesView: View {
                     }
                 }
             }
-        } message: { id in Text("\(productID) · \(id)") }
+        } message: { id in
+            Text("\(productID) · \(id)\nThis stops new redemptions. Existing testers keep their install access.")
+        }
     }
 
     @ViewBuilder private var options: some View {
@@ -104,9 +125,16 @@ struct StudioCodesView: View {
             Button("Hide code") { self.invitation = nil; copied = false }
         } else {
             StudioField("Release ID (optional)", $release)
+            Menu {
+                Button("Single tester · 1 day") { days = 1; uses = 1 }
+                Button("Small group · 7 days · 10 accounts") { days = 7; uses = 10 }
+                Button("Beta · 30 days · 100 accounts") { days = 30; uses = 100 }
+            } label: { Label("Choose a preset", systemImage: "slider.horizontal.3") }
+            .accessibilityIdentifier("studio.codes.presets")
             Stepper("Days valid · \(days)", value: $days, in: 1...90)
             Stepper("Uses and accounts · \(uses)", value: $uses, in: 1...1000)
-            Text("Install access is for testing. It grants no signing or publication rights.")
+            Text("Expiry and revocation stop new redemptions. Existing testers keep access. This code cannot sign or publish.")
+                .font(.footnote).foregroundStyle(.secondary)
             Button("Issue install code") { issuing = true }
         }
     }
@@ -117,23 +145,33 @@ struct StudioCodesView: View {
     }
 
     private func redeem() {
+        let product = testerProduct
         let entered = redemption.trimmingCharacters(in: .whitespacesAndNewlines)
+        redeemedProduct = nil
         redemption = ""
         Task {
             await action.run("Install access confirmed.") {
-                let id = try StudioInput.id(testerProduct)
-                _ = try await session.studioWrite("/v1/developer/products/\(id)/redeem", ["code": .string(entered)])
+                let id = try StudioInput.id(product)
+                let result = try await session.studioWrite("/v1/developer/products/\(id)/redeem", ["code": .string(entered)])
+                guard product == testerProduct, result["productId"]?.string == id,
+                      result["accountId"]?.string == session.binding.accountID else { throw StudioFailure.changed }
+                redeemedProduct = id
             }
         }
     }
 
     private func issue() {
+        let product = productID
+        let validity = days
+        let limit = uses
+        let version = release
         Task {
             await action.run {
-                guard invitation == nil else { throw StudioFailure.changed }
-                let body = try StudioInput.invitation(days: days, limit: uses, release: release)
+                guard invitation == nil, product == productID, phase == .active else { throw StudioFailure.changed }
+                let body = try StudioInput.invitation(days: validity, limit: limit, release: version)
                 let result = try await session.studioWrite(try path(), body)
-                guard let code = result["code"]?.string, !code.isEmpty, phase == .active else { throw StudioFailure.changed }
+                guard product == productID, result["productId"]?.string == product,
+                      let code = result["code"]?.string, !code.isEmpty, phase == .active else { throw StudioFailure.changed }
                 copied = false
                 invitation = code
                 invitations = []

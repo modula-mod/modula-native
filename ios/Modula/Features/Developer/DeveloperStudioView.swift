@@ -34,6 +34,8 @@ struct DeveloperStudioView: View {
     @State private var previewDocument: ProductUIDocument?
     @State private var newParagraph = ""
     @State private var newFieldLabel = ""
+    @State private var newFieldKind = "string"
+    @State private var fieldIssue: String?
     @State private var projectQuery = ""
 
     var body: some View {
@@ -74,6 +76,10 @@ struct DeveloperStudioView: View {
         }
         .onAppear { reload() }
         .task(id: builderAccount) { await bindStudioSession() }
+        .onChange(of: builderAccount) { _, _ in
+            showPreview = false
+            previewDocument = nil
+        }
         .onChange(of: phase) { _, value in
             if value == .active { Task { await bindStudioSession() } }
         }
@@ -105,6 +111,13 @@ struct DeveloperStudioView: View {
             }) { project in
                 Button {
                     draft = project
+                    issues = []
+                    status = ""
+                    newParagraph = ""
+                    newFieldLabel = ""
+                    newFieldKind = "string"
+                    fieldIssue = nil
+                    showPreview = false
                     editing = true
                     refreshPreview()
                 } label: {
@@ -184,24 +197,36 @@ struct DeveloperStudioView: View {
             if ModuleProjectGenerator.usesRecords(draft) {
                 Section("Record fields") {
                     ForEach($draft.fields) { $field in
-                        TextField("Label", text: $field.label)
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                            TextField("Label", text: $field.label)
+                            Text(fieldTypeLabel(field.kind)).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     .onDelete { draft.fields.remove(atOffsets: $0) }
-                    TextField("New field label", text: $newFieldLabel)
+                    .onMove { draft.fields.move(fromOffsets: $0, toOffset: $1) }
+                    EditButton()
+                }
+                Section("Add a field") {
+                    TextField("Field label", text: $newFieldLabel)
+                    Picker("Type", selection: $newFieldKind) {
+                        ForEach(["string", "multilineText", "boolean", "tags"], id: \.self) { kind in
+                            Text(fieldTypeLabel(kind)).tag(kind)
+                        }
+                    }
                     Button("Add field") { addField() }
+                        .disabled(newFieldLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if let fieldIssue { Text(fieldIssue).font(.footnote).foregroundStyle(.secondary) }
                 }
             }
-            Section("What it will ask to access") {
-                ForEach(ProductHubPermissionLanguage.groups(
-                    ModuleProjectGenerator.permissions(draft).map {
-                        ModuleListing.Permission(permission: $0.id, risk: "unknown", reason: $0.reason)
-                    })) { group in
-                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                        Label(group.title, systemImage: group.symbol).font(.subheadline.weight(.semibold))
-                        Text(group.line).font(.caption).foregroundStyle(.secondary)
-                    }
+            Section("Data on this iPhone") {
+                if ModuleProjectGenerator.usesRecords(draft) {
+                    Label("Local records", systemImage: "internaldrive")
+                    Text("Records and settings stay on this iPhone for this account. Updating keeps them. Uninstalling removes them.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Text("Settings are saved locally for this installation.")
                 }
-                DisclosureGroup("Technical details") {
+                DisclosureGroup("Declared permissions") {
                     ForEach(ModuleProjectGenerator.permissions(draft), id: \.id) { permission in
                         VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                             Text(permission.id).font(.caption.monospaced())
@@ -210,7 +235,7 @@ struct DeveloperStudioView: View {
                     }
                     Text(draft.moduleId).font(.caption.monospaced()).foregroundStyle(.secondary)
                 }
-                Text("Installing here allows exactly this list — there is no separate confirmation step, so read it first. A draft on its own grants itself nothing.")
+                Text("Review these permissions before installing. Preview data is temporary. Publishing requires a separate review.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Check and install here") {
@@ -231,11 +256,12 @@ struct DeveloperStudioView: View {
             }
             if showPreview, let previewDocument {
                 Section("Native preview") {
-                    Text("The actual renderer, in your current appearance.")
+                    Text("Try your changes here. Preview records and settings disappear when you close or rebuild the preview.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     // Embedded preview inside a Studio screen: the Studio keeps its tab bar.
-                    ProductUIHostView(session: previewSession(previewDocument), document: previewDocument, hidesTabBar: false)
+                    ProductUIHostView(session: previewSession(previewDocument), document: previewDocument, hidesTabBar: false, studioPreview: true)
+                        .id(previewDocument.sha256)
                         .frame(minHeight: 420)
                         .accessibilityIdentifier("developer.studio.native-preview")
                 }
@@ -253,12 +279,28 @@ struct DeveloperStudioView: View {
         projects = DeveloperModuleStore.list()
     }
 
+    private func fieldTypeLabel(_ kind: String) -> String {
+        switch kind {
+        case "string": "Text"
+        case "multilineText": "Long text"
+        case "boolean": "On or off"
+        case "tags": "Tags"
+        default: kind
+        }
+    }
+
     private func addField() {
         let label = newFieldLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !label.isEmpty else { return }
-        let id = label.lowercased().filter { $0.isLetter || $0.isNumber }
-        guard !id.isEmpty else { return }
-        draft.fields.append(DeveloperField(id: id, label: label, kind: "string"))
+        let key = label.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        let id = key.isEmpty ? "field" + UUID().uuidString.prefix(8).lowercased()
+            : key.first?.isLetter == true ? key : "field" + key
+        guard !draft.fields.contains(where: { $0.id == id }) else {
+            fieldIssue = "This field already exists. Choose a different label."
+            return
+        }
+        fieldIssue = nil
+        draft.fields.append(DeveloperField(id: id, label: label, kind: newFieldKind))
         newFieldLabel = ""
     }
 
@@ -279,8 +321,15 @@ struct DeveloperStudioView: View {
     /// A local build, named as one. It submits nothing, publishes nothing
     /// and writes no marketing copy into your module.
     private func buildLocalVersion() {
-        draft.version = draft.bumpedVersion()
+        let original = draft.version
+        let next = draft.bumpedVersion()
+        guard next != original else {
+            issues = ["Choose a new version before building."]
+            return
+        }
+        draft.version = next
         generate(install: true)
+        if !issues.isEmpty { draft.version = original }
     }
 
     /// Leaving never silently drops edits: a valid draft is saved first,
@@ -330,6 +379,7 @@ struct DeveloperStudioView: View {
         guard generated.issues.isEmpty,
               let document = try? ProductUIDocument.parse(data: generated.frontend, productId: draft.moduleId, version: draft.version) else {
             previewDocument = nil
+            issues = generated.issues.isEmpty ? ["This preview could not be opened. Check the project and try again."] : generated.issues
             return
         }
         previewDocument = document

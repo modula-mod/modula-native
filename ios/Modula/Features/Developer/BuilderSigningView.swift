@@ -14,6 +14,7 @@ struct BuilderSigningSection: View {
             }
             .accessibilityIdentifier("developer.signing")
             StudioLink(session: session, tool: .publishing)
+            StudioLink(session: session, tool: .codes, title: "Test access and activation codes")
             NavigationLink {
                 StudioProgrammeView(session: session)
             } label: {

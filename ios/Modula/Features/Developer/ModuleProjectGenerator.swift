@@ -60,6 +60,7 @@ struct DeveloperModuleDraft: Codable, Equatable, Sendable, Identifiable {
         let core = version.split(separator: "-").first.map(String.init) ?? version
         var parts = core.split(separator: ".").map { Int($0) ?? 0 }
         while parts.count < 3 { parts.append(0) }
+        guard parts[2] < Int.max else { return version }
         parts[2] += 1
         return parts.map(String.init).joined(separator: ".")
     }
@@ -90,6 +91,12 @@ enum ModuleProjectGenerator {
         }
         if !DeveloperModuleDraft.templates.contains(draft.template) {
             issues.append("Unknown template \(draft.template).")
+        }
+        if usesRecords(draft) && draft.fields.isEmpty {
+            issues.append("Add a field before building this collection.")
+        }
+        if draft.fields.contains(where: { $0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            issues.append("Give each field a label.")
         }
         let fieldIDs = draft.fields.map(\.id)
         if Set(fieldIDs).count != fieldIDs.count {
@@ -147,7 +154,7 @@ enum ModuleProjectGenerator {
             let param = "\(recordType(draft))Id"
             routes.append(["path": "/new", "viewId": "editor", "presentation": "sheet"])
             routes.append(["path": "/\(collection)/:\(param)", "viewId": "detail"])
-            routes.append(["path": "/\(collection)/:\(param)/edit", "viewId": "editor", "presentation": "sheet"])
+            routes.append(["path": "/\(collection)/:\(param)/edit", "viewId": "editItem", "presentation": "sheet"])
             routes.append(["path": "/history", "viewId": "history"])
         case "intelligence":
             routes.append(["path": "/task", "viewId": "task"])
@@ -163,7 +170,8 @@ enum ModuleProjectGenerator {
         switch draft.template {
         case "records", "document":
             views.append(detailView(draft))
-            views.append(editorView(draft))
+            views.append(editorView(draft, editing: false))
+            views.append(editorView(draft, editing: true))
             views.append(historyView(draft))
         case "intelligence":
             views.append(intelligenceView(draft))
@@ -197,6 +205,7 @@ enum ModuleProjectGenerator {
                 "action": "openRecord",
                 "accessibility": ["label": draft.name, "role": "list"],
             ])
+            children.append(["type": "button", "text": "Recently deleted", "action": "openHistory"])
         case "dashboard":
             children.append(["type": "metadata", "text": "Records come from the host. This module does not invent analytics."])
             children.append(["type": "badge", "text": draft.version])
@@ -259,6 +268,7 @@ enum ModuleProjectGenerator {
             ["type": "metadata", "text": field.label, "binding": "item", "valuePath": field.id]
         }
         rows.append(["type": "button", "text": "Edit", "action": "editOpen"])
+        rows.append(["type": "button", "text": "Delete", "action": "deleteRecord"])
         return [
             "id": "detail",
             "kind": "detail",
@@ -269,18 +279,18 @@ enum ModuleProjectGenerator {
         ]
     }
 
-    private static func editorView(_ draft: DeveloperModuleDraft) -> [String: Any] {
+    private static func editorView(_ draft: DeveloperModuleDraft, editing: Bool) -> [String: Any] {
         let fields: [[String: Any]] = draft.fields.map { field in
             ["type": "field", "binding": "itemForm", "field": ["id": field.id, "type": field.kind, "label": field.label]]
         }
         return [
-            "id": "editor",
+            "id": editing ? "editItem" : "editor",
             "kind": "form",
-            "title": "Edit \(draft.name)",
-            "bindings": [["id": "itemForm", "source": "record.detail", "recordType": recordType(draft), "recordIdParam": "\(recordType(draft))Id"]],
+            "title": editing ? "Edit \(draft.name)" : draft.primaryAction,
+            "bindings": editing ? [["id": "itemForm", "source": "record.detail", "recordType": recordType(draft), "recordIdParam": "\(recordType(draft))Id"]] : [],
             "root": [
                 "type": "section",
-                "children": fields + [["type": "button", "text": "Save", "action": "createRecord"]],
+                "children": fields + [["type": "button", "text": editing ? "Save changes" : "Save", "action": editing ? "updateRecord" : "createRecord"]],
             ],
             "states": states(draft.name),
         ]
@@ -333,9 +343,10 @@ enum ModuleProjectGenerator {
             let collection = collectionSlug(draft)
             actions.append(["id": "createOpen", "family": "route.open", "label": draft.primaryAction, "route": "/new"])
             actions.append(["id": "openRecord", "family": "route.open", "label": "Open", "route": "/\(collection)/:\(type)Id"])
+            actions.append(["id": "openHistory", "family": "route.open", "label": "Recently deleted", "route": "/history"])
             actions.append(["id": "editOpen", "family": "route.open", "label": "Edit", "route": "/\(collection)/:\(type)Id/edit"])
             actions.append(["id": "createRecord", "family": "record.create", "label": "Save", "recordType": type, "inputBinding": "itemForm"])
-            actions.append(["id": "updateRecord", "family": "record.update", "label": "Save changes", "recordType": type, "recordIdBinding": "item", "inputBinding": "itemForm"])
+            actions.append(["id": "updateRecord", "family": "record.update", "label": "Save changes", "recordType": type, "recordIdBinding": "itemForm", "inputBinding": "itemForm"])
             actions.append(["id": "deleteRecord", "family": "record.delete", "label": "Delete", "recordType": type, "recordIdBinding": "item", "confirm": true])
             actions.append(["id": "restoreRecord", "family": "record.restore", "label": "Restore", "recordType": type, "recordIdBinding": "history"])
         case "intelligence":
