@@ -331,6 +331,7 @@ jobs:
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioTemplateCopyAndConflictingDraftWrites \
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioDataRejectsOtherAccountsStaleEditorsAndMissingGrants \
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioExistingTasksBuildEditsWithoutDuplicating \
+            -only-testing:ModulaTests/RNLocalImportHarnessTests \
             -only-testing:ModulaTests/StudioGitHubTests \
             -only-testing:ModulaTests/BoardWidgets1214Tests/testNewKindsAreRegisteredWithSizesAndStableIDs \
             -test-timeouts-enabled YES \
