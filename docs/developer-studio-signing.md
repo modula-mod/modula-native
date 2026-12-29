@@ -20,7 +20,7 @@ Tap **Workspace menu** in the top right of Overview to switch sections. Your acc
 | Vault recovery | Check service health and follow the operator instructions. Recovery secrets stay off the phone. |
 | Security | Enrol an authenticator and confirm your identity for sensitive changes. |
 
-Open **Step-by-step guide** from Developer Studio even before signing in. Pick a product type and search the 26 steps by role or text. Tap a step's action to open its tool when signed in. Filtering by role changes the instructions you see and leaves permissions unchanged.
+Open **Step-by-step guide** from Developer Studio even before signing in. Pick a product type and search the 31 steps by role or text. Tap a step's action to open its tool when signed in. Filtering by role changes the instructions you see and leaves permissions unchanged.
 
 ## Connect GitHub on iPhone
 

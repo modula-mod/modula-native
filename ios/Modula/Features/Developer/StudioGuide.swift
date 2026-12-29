@@ -92,14 +92,17 @@ enum StudioGuide {
         let detail: String
         let tool: StudioTool
         let action: String
+        let offersLocalImport: Bool
 
-        init(_ number: Int, _ role: Role, _ title: String, _ detail: String, _ tool: StudioTool, _ action: String) {
+        init(_ number: Int, _ role: Role, _ title: String, _ detail: String, _ tool: StudioTool, _ action: String,
+             offersLocalImport: Bool = false) {
             self.id = number
             self.role = role
             self.title = title
             self.detail = detail
             self.tool = tool
             self.action = action
+            self.offersLocalImport = offersLocalImport
         }
     }
 
@@ -119,24 +122,29 @@ enum StudioGuide {
         Step(5, .builder, "Request membership", "Choose Enrol in Builder Programme. A pending application needs another operator to review it.", .programme, "Open Builder Programme"),
         Step(6, .operatorRole, "Review the application", "Find the pending membership, check the account ID and record the reason. Activate only an eligible builder. Check publisher ownership and namespace separately.", .builders, "Review memberships"),
         Step(7, .builder, "Register a publisher", "Check your existing links before registering. Request verification of the namespace that contains the product ID.", .programme, "View publishers"),
-        Step(8, .builder, "Load a product manifest", "Use Add a product to select modula.product.json. Check the ID, kind, publisher and audience. You can also create a module or panel here. Save a draft.", .publishing, "Load a manifest"),
-        Step(9, .builder, "Check a React Native build", "Choose the original .modula or .tgz file. Check the package and three bundle digests against the build you intended to test.", .packages, "Check a React Native package"),
-        Step(10, .tester, "Try a private iOS build", "In Debug, choose Test on this iPhone for a compatible private package. For a test ZIP, unzip in Files and select the iOS bundle and JSON descriptor together in Local RN import.", .packages, "Check a test package"),
-        Step(11, .builder, "Connect GitHub", "Select the product and open Product setup. Confirm the repository and branch, connect the source, then commit the control proof at the exact path shown.", .publishing, "Connect a source"),
-        Step(12, .builder, "Request activation", "In Product setup choose Activate. Submit a reason for the review. The operator must verify the source and namespace.", .publishing, "Open product requests"),
-        Step(13, .operatorRole, "Verify and activate", "Check publisher ownership, namespace, GitHub proof and the product request. Approve only after verifying the evidence.", .builders, "Open governance"),
-        Step(14, .operatorRole, "Issue signing access", "Review the publisher and builder IDs, scope and term. Enter an audit reason. A probationary grant allows previews only. Never grant to yourself.", .grants, "Manage grants"),
-        Step(15, .builder, "Check the release files", "Choose the original package and matching provenance together. Check the repository, commit, version and package SHA-256.", .packages, "Check a package"),
-        Step(16, .builder, "Choose a GitHub release", "Select an eligible release with the package and provenance. Check the repository and immutable tag before creating a job. Eligible Studio products can also build from main without a GitHub release.", .publishing, "Select the release"),
-        Step(17, .builder, "Validate the release", "Save the job ID and request validation. Refresh, check permissions and share the job ID with the independent approver.", .publishing, "Check job status"),
-        Step(18, .approver, "Check the exact candidate", "Load the job. Inspect its publisher, commit, package hash, approval facts and permission changes. Record the evidence reference and approve only the reviewed digest.", .approval, "Review a release"),
-        Step(19, .founder, "Check Vault before signing", "Confirm your identity and check the latest runner report. Keep recovery shares, private keys and tokens on the trusted operator console.", .recovery, "Open Vault recovery"),
-        Step(20, .builder, "Request an online signature", "Refresh the approved job. Verify the version, package digest, audience and permissions before asking the runner to sign.", .publishing, "Open release jobs"),
-        Step(21, .builder, "Publish the verified release", "Wait for independent verification. Check the receipt and exact release again before requesting publication to Product Hub.", .publishing, "Open publication"),
-        Step(22, .builder, "Invite a tester if needed", "Choose the product and optional release, set the validity and use limits and share the code privately. Revoke unused invitations.", .codes, "Manage codes"),
-        Step(23, .builder, "Prepare game dependencies", "Check the game engine, required runtime versions and all dependency packages. Resolve missing or incompatible dependencies before inviting testers.", .publishing, "Check my release"),
-        Step(24, .tester, "Check a device", "Enter the product, version, platform and installed Modula version. Check the plan for missing dependencies and required space.", .packages, "Check a package plan"),
-        Step(25, .tester, "Install on another account", "On an eligible second account, redeem the invitation if required. Find the verified version in Product Hub and test opening, updating and removal.", .codes, "Redeem a code"),
-        Step(26, .tester, "Download the installed version", "Use the installing account. Load installed packages, compare the version and digest, and save the verified archive to Files.", .packages, "Download a package")
+        Step(8, .builder, "Create a module or panel", "In My publishing, choose Create a module or panel. Pick a surface and publisher, enter a unique product ID and the GitHub repository, then add one checklist item per line. For a private preview, turn on iPhone test build and choose Build private package.", .publishing, "Open My publishing"),
+        Step(9, .builder, "Choose who can install", "Turn off iPhone test build and build a private package for your beta version. Choose Set up this product. Keep the audience Private for your team or choose Beta for invited testers. Save the draft and check the audience before connecting the source.", .publishing, "Set up a product"),
+        Step(10, .builder, "Load a product manifest", "Use Add a product to select modula.product.json. Check the ID, kind, publisher and audience. You can also create a module or panel here. Save a draft.", .publishing, "Load a manifest"),
+        Step(11, .builder, "Check a React Native build", "Choose the original .modula or .tgz file. Check the package and three bundle digests against the build you intended to test.", .packages, "Check a React Native package"),
+        Step(12, .tester, "Try a private iOS build", "In Debug, choose Test on this iPhone for a compatible private package. For a test ZIP, unzip in Files and select the iOS bundle and JSON descriptor together in Local RN import.", .packages, "Check a test package", offersLocalImport: true),
+        Step(13, .builder, "Connect GitHub", "Select the product and open Product setup. Confirm the repository and branch, connect the source, then commit the control proof at the exact path shown.", .publishing, "Connect a source"),
+        Step(14, .builder, "Request activation", "In Product setup choose Activate. Submit a reason for the review. The operator must verify the source and namespace.", .publishing, "Open product requests"),
+        Step(15, .operatorRole, "Verify and activate", "Check publisher ownership, namespace, GitHub proof and the product request. Approve only after verifying the evidence.", .builders, "Open governance"),
+        Step(16, .operatorRole, "Issue signing access", "Review the publisher and builder IDs, scope and term. Enter an audit reason. A probationary grant allows previews only. Never grant to yourself.", .grants, "Manage grants"),
+        Step(17, .builder, "Build directly from main", "Select an active Private or Beta product in My publishing. Choose Build from main, then Build private copy. Your verified repository needs committed iOS, Android and web bundles. Compare the commit and digest, then save the .modula file. This path creates no GitHub tag or release.", .publishing, "Choose a product"),
+        Step(18, .builder, "Submit a beta from main", "Check the version, artwork, screenshots, release notes, links and permissions. Commit your changes and choose Check beta from main. Confirm your identity and compare the commit, digest and audience before submitting for review. If main changes, check again.", .publishing, "Check a beta"),
+        Step(19, .builder, "Submit a Studio beta", "For a generated checklist, return to Create a module or panel. Turn off iPhone test build. Enter the support page and release notes, then choose Check beta candidate. Confirm your identity and verify the revision, repository and digest. Tap Create prerelease and submit for review. Studio creates a private GitHub prerelease and starts validation.", .publishing, "Open My publishing"),
+        Step(20, .builder, "Check the release files", "Choose the original package and matching provenance together. Check the repository, commit, version and package SHA-256.", .packages, "Check a package"),
+        Step(21, .builder, "Choose a GitHub release", "Select an eligible release with the package and provenance. Check the repository and immutable tag before creating a job. Eligible Studio products can also build from main without a GitHub release.", .publishing, "Select the release"),
+        Step(22, .builder, "Validate the release", "Save the job ID and request validation. Refresh, check permissions and share the job ID with the independent approver.", .publishing, "Check job status"),
+        Step(23, .approver, "Check the exact candidate", "Load the job. Inspect its publisher, commit, package hash, approval facts and permission changes. Record the evidence reference and approve only the reviewed digest.", .approval, "Review a release"),
+        Step(24, .founder, "Check Vault before signing", "Confirm your identity and check the latest runner report. Keep recovery shares, private keys and tokens on the trusted operator console.", .recovery, "Open Vault recovery"),
+        Step(25, .builder, "Request an online signature", "Refresh the approved job. Verify the version, package digest, audience and permissions before asking the runner to sign.", .publishing, "Open release jobs"),
+        Step(26, .builder, "Publish the verified release", "Wait for independent verification. Check the receipt and exact release again before requesting publication to Product Hub.", .publishing, "Open publication"),
+        Step(27, .builder, "Invite a tester if needed", "Choose the product and optional release, set the validity and use limits and share the code privately. Revoke unused invitations.", .codes, "Manage codes"),
+        Step(28, .builder, "Prepare game dependencies", "Check the game engine, required runtime versions and all dependency packages. Resolve missing or incompatible dependencies before inviting testers.", .publishing, "Check my release"),
+        Step(29, .tester, "Check a device", "Enter the product, version, platform and installed Modula version. Check the plan for missing dependencies and required space.", .packages, "Check a package plan"),
+        Step(30, .tester, "Install on another account", "On an eligible second account, redeem the invitation if required. Find the verified version in Product Hub and test opening, updating and removal.", .codes, "Redeem a code"),
+        Step(31, .tester, "Download the installed version", "Use the installing account. Load installed packages, compare the version and digest, and save the verified archive to Files.", .packages, "Download a package")
     ]
 }

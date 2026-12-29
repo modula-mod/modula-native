@@ -234,7 +234,7 @@ struct StudioGuideView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let session { StudioLink(session: session, tool: step.tool, title: step.action) }
                 #if DEBUG
-                if step.id == 10, session != nil {
+                if step.offersLocalImport, session != nil {
                     NavigationLink("Local RN import") { RNLocalImportHarnessView() }
                 }
                 #endif

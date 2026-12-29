@@ -629,12 +629,20 @@ extension BuilderSigningTests {
     func testGuidePreservesStepNumbersAndDoesNotGrantAccessByRoleFilter() {
         XCTAssertEqual(StudioGuide.Kind.allCases.map(\.rawValue), ["React Native", "Module", "Panel", "Game", "Other"])
         XCTAssertTrue(StudioGuide.Kind.allCases.allSatisfy { !$0.detail.isEmpty })
-        XCTAssertEqual(StudioGuide.steps(role: .all, query: "").map(\.id), Array(1...26))
-        XCTAssertEqual(StudioGuide.steps(role: .tester, query: "").map(\.id), [1, 10, 24, 25, 26])
-        XCTAssertEqual(StudioGuide.steps(role: .approver, query: " CANDIDATE ").map(\.id), [18])
+        XCTAssertEqual(StudioGuide.steps(role: .all, query: "").map(\.id), Array(1...31))
+        XCTAssertEqual(StudioGuide.steps(role: .tester, query: "").map(\.id), [1, 12, 29, 30, 31])
+        XCTAssertEqual(StudioGuide.steps(role: .approver, query: " CANDIDATE ").map(\.id), [23])
         XCTAssertEqual(StudioGuide.steps(role: .founder, query: "vault").map(\.tool), [.recovery])
         XCTAssertFalse(StudioGuide.steps(role: .founder, query: "vault").contains { $0.tool.visible(to: "builder") })
         XCTAssertTrue(StudioGuide.steps(role: .tester, query: "grant operator").isEmpty)
+        let added = StudioGuide.all.filter { [8, 9, 17, 18, 19].contains($0.id) }
+        XCTAssertEqual(added.map(\.title), [
+            "Create a module or panel", "Choose who can install", "Build directly from main",
+            "Submit a beta from main", "Submit a Studio beta",
+        ])
+        XCTAssertTrue(added.allSatisfy { $0.role == .builder && $0.tool == .publishing })
+        XCTAssertEqual(StudioGuide.all.filter(\.offersLocalImport).map(\.title), ["Try a private iOS build"])
+        XCTAssertTrue(StudioGuide.steps(role: .builder, query: "from main").contains { $0.id == 17 })
         XCTAssertTrue(StudioGuide.all.allSatisfy { !$0.title.isEmpty && !$0.detail.isEmpty && !$0.action.isEmpty })
     }
 
