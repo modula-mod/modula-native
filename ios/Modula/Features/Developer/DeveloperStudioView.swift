@@ -27,7 +27,10 @@ struct DeveloperStudioView: View {
     @State private var draft = DeveloperModuleDraft.new(name: "", template: "records")
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var editing = false
+    @State private var savedDraft: DeveloperModuleDraft?
+    @State private var templateName: String?
+    @State private var confirmReload = false
+    private var editing: Bool { savedDraft != nil }
     @State private var issues: [String] = []
     @State private var status = ""
     @State private var showPreview = false
@@ -72,6 +75,27 @@ struct DeveloperStudioView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Projects") { leaveEditor() }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Reload saved project", systemImage: "arrow.clockwise") {
+                            confirmReload = true
+                        }
+                    } label: {
+                        Label("Project options", systemImage: "ellipsis.circle")
+                    }
+                }
+            }
+        }
+        .confirmationDialog("Discard unsaved edits?", isPresented: $confirmReload, titleVisibility: .visible) {
+            Button("Reload saved project", role: .destructive) {
+                let id = draft.moduleId
+                resetCreator()
+                reload()
+                if let latest = projects.first(where: { $0.moduleId == id }) {
+                    savedDraft = latest
+                    draft = latest
+                    refreshPreview()
+                }
             }
         }
         .onAppear { reload() }
@@ -102,7 +126,7 @@ struct DeveloperStudioView: View {
                 Text("No local drafts yet. Make one below — it lives on this iPhone and can be installed here. Nothing is submitted or published.")
                     .foregroundStyle(.secondary)
             }
-            if projects.count > 4 {
+            if projects.count > 4 || !projectQuery.isEmpty {
                 TextField("Search drafts", text: $projectQuery)
                     .autocorrectionDisabled()
             }
@@ -118,7 +142,8 @@ struct DeveloperStudioView: View {
                     newFieldKind = "string"
                     fieldIssue = nil
                     showPreview = false
-                    editing = true
+                    savedDraft = project
+                    templateName = nil
                     refreshPreview()
                 } label: {
                     VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
@@ -135,6 +160,25 @@ struct DeveloperStudioView: View {
 
     private var creator: some View {
         Section("Create module") {
+            if !projects.isEmpty {
+                Menu {
+                    Button("Start fresh") { resetCreator() }
+                    ForEach(projects) { project in
+                        Button(project.name) {
+                            resetCreator()
+                            draft = project.asTemplate(named: "")
+                            templateName = project.name
+                        }
+                    }
+                } label: {
+                    Label(templateName.map { "Using \($0)" } ?? "Use a project as a template", systemImage: "doc.on.doc")
+                }
+                .accessibilityIdentifier("developer.studio.template")
+                if templateName != nil {
+                    Text("Copies the layout, text and fields. Your records, settings and permissions stay with the original.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
             TextField("Name", text: $draft.name)
                 .onChange(of: draft.name) { old, name in
                     // Suggestions follow the name only while they are still
@@ -148,9 +192,16 @@ struct DeveloperStudioView: View {
                         draft.summary = name.isEmpty ? "" : "\(name) created in Modula Developer Studio."
                     }
                 }
-            Picker("Starts as", selection: $draft.template) {
-                ForEach(DeveloperModuleDraft.templates, id: \.self) { template in
-                    Text(DeveloperStudioLanguage.templateTitle(template)).tag(template)
+            if templateName == nil {
+                Picker("Starts as", selection: $draft.template) {
+                    ForEach(DeveloperModuleDraft.templates, id: \.self) { template in
+                        Text(DeveloperStudioLanguage.templateTitle(template)).tag(template)
+                    }
+                }
+                .onChange(of: draft.template) { _, selected in
+                    let defaults = DeveloperModuleDraft.new(name: draft.name, template: selected)
+                    draft.fields = defaults.fields
+                    draft.primaryAction = defaults.primaryAction
                 }
             }
             DisclosureGroup("Advanced") {
@@ -304,14 +355,39 @@ struct DeveloperStudioView: View {
         newFieldLabel = ""
     }
 
+    private func resetCreator() {
+        savedDraft = nil
+        templateName = nil
+        draft = .new(name: "", template: "records")
+        showPreview = false
+        previewDocument = nil
+        projectQuery = ""
+        newParagraph = ""
+        newFieldLabel = ""
+        newFieldKind = "string"
+        fieldIssue = nil
+        issues = []
+        status = ""
+    }
+
     private func generate(install: Bool) {
         do {
-            let generated = try DeveloperModuleStore.save(draft)
+            guard !app.auth.accountChangeInFlight else { throw StudioFailure.changed }
+            if (install || savedDraft == nil), let product = app.catalogue.product(draft.moduleId),
+               product.betaClassification != "local-development" {
+                throw DeveloperModuleError.invalid(["This identifier belongs to a catalogue product. Use a different local identifier."])
+            }
+            let generated = try DeveloperModuleStore.save(draft, replacing: savedDraft)
+            savedDraft = draft
             issues = []
             status = "Saved on this iPhone · version \(draft.version) · build \(generated.frontendSha256.prefix(12))"
             refreshPreview()
             reload()
-            if install { Task { await installCurrent() } }
+            if install {
+                let account = builderAccount
+                let selected = draft
+                Task { await installCurrent(selected, for: account) }
+            }
         } catch {
             issues = [error.localizedDescription]
             status = ""
@@ -344,18 +420,20 @@ struct DeveloperStudioView: View {
         }
         generate(install: false)
         guard issues.isEmpty else { return }
-        editing = false
+        resetCreator()
         reload()
     }
 
-    private func installCurrent() async {
-        let account = app.auth.account?.accountId ?? app.runtime.accountID ?? "local-dev"
+    private func installCurrent(_ selected: DeveloperModuleDraft, for owner: String?) async {
+        guard builderAccount == owner, !app.auth.accountChangeInFlight, draft == selected else { return }
+        let account = owner ?? "local-dev"
         app.runtime.setAccount(account)
         app.catalogue.accountID = account
         app.catalogue.localDevRoots = [DeveloperModuleStore.devRoot()]
         app.catalogue.mergeLocalDevModules()
         let permissions = ModuleProjectGenerator.permissions(draft).map(\.id)
         let installed = await app.catalogue.installLocalDevelopment(draft.moduleId, permissions: permissions, version: draft.version)
+        guard builderAccount == owner, !app.auth.accountChangeInFlight, draft == selected else { return }
         if installed == true {
             status = "Installed \(draft.version). Open it from Product Hub or the button below."
             app.navigation.open(.module(draft.moduleId, localPath: nil))

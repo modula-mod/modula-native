@@ -811,6 +811,38 @@ final class ModuleHostEcosystemTests: XCTestCase {
         XCTAssertNotNil(ordinary.serverMutation)
     }
 
+    func testStudioTemplateCopyAndConflictingDraftWrites() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let builds = root.appendingPathComponent("builds")
+        let projects = root.appendingPathComponent("projects")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var original = DeveloperModuleDraft.new(name: "Tasks", template: "records")
+        original.version = "0.1.1"
+        original.fields.append(DeveloperField(id: "done", label: "Done", kind: "boolean"))
+        original.paragraphs = ["Pick one task."]
+        let saved = try DeveloperModuleStore.save(original, replacing: nil, projects: projects, builds: builds)
+        var copy = original.asTemplate(named: "Errands")
+        XCTAssertEqual(copy.homeTitle, "Errands")
+        XCTAssertEqual(copy.version, "0.1.0")
+        XCTAssertEqual(copy.fields, original.fields)
+        XCTAssertEqual(copy.paragraphs, original.paragraphs)
+        XCTAssertNotEqual(copy.moduleId, original.moduleId)
+        XCTAssertFalse(ModuleProjectGenerator.permissions(copy).contains { $0.id.contains(original.moduleId) })
+        let built = try DeveloperModuleStore.save(copy, replacing: nil, projects: projects, builds: builds)
+        XCTAssertNotEqual(saved.frontendSha256, built.frontendSha256)
+
+        let before = copy
+        copy.intro = "Before you leave"
+        XCTAssertThrowsError(try DeveloperModuleStore.save(copy, replacing: nil, projects: projects, builds: builds))
+        XCTAssertThrowsError(try DeveloperModuleStore.save(copy, replacing: original, projects: projects, builds: builds))
+        let updated = try DeveloperModuleStore.save(copy, replacing: before, projects: projects, builds: builds)
+        XCTAssertThrowsError(try DeveloperModuleStore.save(before, replacing: before, projects: projects, builds: builds))
+        let path = builds.appendingPathComponent("\(copy.moduleId)/\(copy.version)/frontend.manifest.json")
+        XCTAssertEqual(try Data(contentsOf: path), updated.frontend)
+        let originalFile = projects.appendingPathComponent("\(original.moduleId).json")
+        XCTAssertEqual(try JSONDecoder().decode(DeveloperModuleDraft.self, from: Data(contentsOf: originalFile)), original)
+    }
+
     func testStudioTasksLocalLifecycleAndUpdate() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

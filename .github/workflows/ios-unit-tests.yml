@@ -328,6 +328,7 @@ jobs:
             -only-testing:ModulaTests/BuilderSigningTests \
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioPreviewIsTemporaryAndDoesNotSubmit \
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioTasksLocalLifecycleAndUpdate \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioTemplateCopyAndConflictingDraftWrites \
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioDataRejectsOtherAccountsStaleEditorsAndMissingGrants \
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioExistingTasksBuildEditsWithoutDuplicating \
             -only-testing:ModulaTests/StudioGitHubTests \
@@ -380,7 +381,10 @@ jobs:
             while true; do
               date -u
               df -h "$RUNNER_TEMP"
-              vm_stat | sed -n '1,6p'
+              vm_stat | grep -E '^Pages (free|active|inactive|wired down|occupied by compressor)|^Swap(ins|outs)'
+              ps -axo rss=,pcpu=,comm= | awk '
+                /\/Modula$|WebKit|Simulator|xcodebuild/ { n++; rss += $1; cpu += $2 }
+                END { printf "Simulator and test processes=%d RSS_MiB=%.0f CPU_percent=%.1f\n", n, rss/1024, cpu }'
               sleep 120 >/dev/null 2>&1
             done
           ) &

@@ -45,6 +45,19 @@ struct DeveloperModuleDraft: Codable, Equatable, Sendable, Identifiable {
         )
     }
 
+    /// Reuse the authored layout only. A copy starts a fresh local installation.
+    func asTemplate(named title: String) -> DeveloperModuleDraft {
+        var copy = Self.new(name: title, template: template)
+        let defaults = Self.new(name: name, template: template)
+        if homeTitle != defaults.homeTitle { copy.homeTitle = homeTitle }
+        if intro != defaults.intro { copy.intro = intro }
+        if summary != defaults.summary { copy.summary = summary }
+        copy.paragraphs = paragraphs
+        copy.primaryAction = primaryAction
+        copy.fields = fields
+        return copy
+    }
+
     static func suggestedModuleID(name: String) -> String {
         let slug = name.lowercased().map { character -> Character in
             character.isLetter || character.isNumber ? character : "-"
@@ -566,23 +579,39 @@ enum DeveloperModuleStore {
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    // Serialize the comparison and the writes across Studio windows. A new
+    // project must never reuse another draft or an imported package directory.
+    @MainActor
     @discardableResult
-    static func save(_ draft: DeveloperModuleDraft) throws -> GeneratedModuleProject {
+    static func save(
+        _ draft: DeveloperModuleDraft, replacing expected: DeveloperModuleDraft?,
+        projects: URL = projectRoot(), builds: URL = devRoot()
+    ) throws -> GeneratedModuleProject {
         let generated = ModuleProjectGenerator.generate(draft)
         guard generated.issues.isEmpty else {
             throw DeveloperModuleError.invalid(generated.issues)
         }
         let parsed = try ProductUIDocument.parse(data: generated.frontend, productId: draft.moduleId, version: draft.version)
         guard parsed.entry == "home" else { throw DeveloperModuleError.invalid(["Generated frontend is missing its home screen."]) }
-        let folder = devRoot().appendingPathComponent("\(draft.moduleId)/\(draft.version)", isDirectory: true)
+        let file = projects.appendingPathComponent("\(draft.moduleId).json")
+        let root = builds.appendingPathComponent(draft.moduleId, isDirectory: true)
+        if let expected {
+            guard expected.moduleId == draft.moduleId,
+                  let data = try? Data(contentsOf: file),
+                  (try? JSONDecoder().decode(DeveloperModuleDraft.self, from: data)) == expected else {
+                throw DeveloperModuleError.invalid(["This draft changed in another window. Reopen the saved project before editing."])
+            }
+        } else if FileManager.default.fileExists(atPath: file.path) || FileManager.default.fileExists(atPath: root.path) {
+            throw DeveloperModuleError.invalid(["This identifier is in use. Open the saved project or choose a different identifier in Advanced."])
+        }
+        let folder = root.appendingPathComponent(draft.version, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try generated.frontend.write(to: folder.appendingPathComponent("frontend.manifest.json"), options: .atomic)
         try generated.product.write(to: folder.appendingPathComponent("modula.product.json"), options: .atomic)
         try generated.moduleManifest.write(to: folder.appendingPathComponent("modula.module.json"), options: .atomic)
-        let projects = projectRoot()
         try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
         let encoded = try JSONEncoder().encode(draft)
-        try encoded.write(to: projects.appendingPathComponent("\(draft.moduleId).json"), options: .atomic)
+        try encoded.write(to: file, options: .atomic)
         return generated
     }
 }
