@@ -158,7 +158,7 @@ final class ModuleHostEcosystemTests: XCTestCase {
                 activate: version != "0.1.2")
         }
         let directory = controller.store.moduleRoot(accountID: "one", moduleId: id)
-        withExtendedLifetime(WebGameSessionPin(directory)) {
+        try withExtendedLifetime(WebGameSessionPin(directory)) {
             XCTAssertThrowsError(try controller.activate(accountID: "one", moduleId: id)) {
                 XCTAssertEqual($0 as? ModuleActivationError, .activeSession)
             }
