@@ -617,6 +617,7 @@ enum ProductHubCatalogue {
     static func unavailableReason(_ product: CatalogueProduct) -> String {
         if product.latestRevoked { return "Revoked" }
         if product.latestQuarantined { return "Temporarily unavailable" }
+        if product.trustSummary?.verified == false { return "Release verification required" }
         return switch product.installability?.status.lowercased() {
         case "coming_soon", "coming-soon", "comingsoon": "Coming soon"
         case "quarantined": "Temporarily unavailable"

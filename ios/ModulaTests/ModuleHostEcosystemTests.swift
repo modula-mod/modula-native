@@ -124,6 +124,34 @@ final class ModuleHostEcosystemTests: XCTestCase {
         checkSlots("0.1.1", "0.1.0")
     }
 
+    func testRepairKeepsVerifiedFallbackAndRefusesMismatchedMetadata() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        let id = "digital.modula.basic"
+        func install(_ version: String) throws {
+            _ = try controller.installLocalPackage(
+                accountID: "one", moduleId: id, version: version, releaseId: version,
+                frontend: Self.frontend(title: version, version: version), hostManifest: Self.manifest(id, version))
+        }
+        try install("0.1.0")
+        try install("0.1.1")
+        let active = controller.store.slotURL(accountID: "one", moduleId: id, slot: .active)
+        try Data("damaged".utf8).write(to: active.appendingPathComponent("frontend.manifest.json"))
+        try install("0.1.2")
+        XCTAssertEqual(controller.store.index(accountID: "one", moduleId: id).previousGoodReleaseId, "0.1.0")
+        let previous = controller.store.slotURL(accountID: "one", moduleId: id, slot: .previousGood)
+        let meta = previous.appendingPathComponent("release.json")
+        let original = try Data(contentsOf: meta)
+        var record = try XCTUnwrap(JSONSerialization.jsonObject(with: original) as? [String: Any])
+        record["moduleId"] = "digital.modula.other"
+        try JSONSerialization.data(withJSONObject: record).write(to: meta)
+        XCTAssertThrowsError(try controller.rollback(accountID: "one", moduleId: id, reason: "mismatch"))
+        XCTAssertEqual(controller.active(accountID: "one", moduleId: id)?.releaseId, "0.1.2")
+        try original.write(to: meta)
+        XCTAssertEqual(try controller.rollback(accountID: "one", moduleId: id, reason: "restore")?.releaseId, "0.1.0")
+    }
+
     func testRestoreRejectsDamagedPreviousAndPreservesCurrent() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

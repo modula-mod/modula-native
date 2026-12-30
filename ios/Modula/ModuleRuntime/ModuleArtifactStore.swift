@@ -90,7 +90,8 @@ final class ModuleArtifactStore: @unchecked Sendable {
     func index(accountID: String, moduleId: String) -> ModuleCacheIndex {
         let url = moduleRoot(accountID: accountID, moduleId: moduleId).appendingPathComponent("index.json")
         guard let data = try? Data(contentsOf: url),
-              let index = try? JSONDecoder().decode(ModuleCacheIndex.self, from: data) else {
+              let index = try? JSONDecoder().decode(ModuleCacheIndex.self, from: data),
+              index.accountID == accountID, index.moduleId == moduleId else {
             return ModuleCacheIndex(accountID: accountID, moduleId: moduleId)
         }
         return index
@@ -108,13 +109,15 @@ final class ModuleArtifactStore: @unchecked Sendable {
         let metaURL = directory.appendingPathComponent("release.json")
         guard let data = try? Data(contentsOf: metaURL),
               let json = try? JSONDecoder().decode(JSONValue.self, from: data),
+              json["moduleId"]?.string == moduleId,
               let version = json["version"]?.string,
               let releaseId = json["releaseId"]?.string,
               let frontendSha256 = json["frontendSha256"]?.string,
               let mediaType = json["frontendMediaType"]?.string,
               let manifestJSON = json["hostManifest"],
               let manifestData = try? JSONEncoder().encode(manifestJSON),
-              let manifest = try? JSONDecoder().decode(ModuleManifest.self, from: manifestData)
+              let manifest = try? JSONDecoder().decode(ModuleManifest.self, from: manifestData),
+              manifest.id == moduleId, manifest.version == version
         else { return nil }
         var descriptor: ModuleInstallDescriptor?
         if let raw = json["descriptor"] {
@@ -157,6 +160,9 @@ final class ModuleArtifactStore: @unchecked Sendable {
                game: WebGamePackage? = nil, runtimeSha256: String? = nil,
                modulePackage: ModuleContentPackage? = nil,
                panelPackage: PanelContentPackage? = nil) throws {
+        guard hostManifest.id == moduleId, hostManifest.version == version else {
+            throw ModuleActivationError.incompatible
+        }
         let expected = SHA256.hash(data: frontend).map { String(format: "%02x", $0) }.joined()
         guard expected == frontendSha256 else { throw ModuleActivationError.digestMismatch("frontend") }
         // A full Metro bundle is code, not paths: its module map carries
@@ -324,9 +330,13 @@ final class ModuleArtifactStore: @unchecked Sendable {
         guard let previous = release(in: .previousGood, accountID: accountID, moduleId: moduleId) else {
             throw ModuleActivationError.activationHealth
         }
-        _ = try frontendData(for: previous)
-        if previous.gameSha256 != nil { _ = try verifiedGameEntry(for: previous) }
+        try verifyCachedBytes(previous)
         return try promote(previous)
+    }
+
+    private func verifyCachedBytes(_ release: ModuleCachedRelease) throws {
+        _ = try frontendData(for: release)
+        if release.gameSha256 != nil { _ = try verifiedGameEntry(for: release) }
     }
 
     /// Keep displaced files until the new index has been written. Undo only
@@ -346,14 +356,19 @@ final class ModuleArtifactStore: @unchecked Sendable {
             moves.append((source, destination))
         }
         let installing = candidate.slot == .staged
-        let old = release(in: .active, accountID: accountID, moduleId: moduleId)
+        // An interrupted download or damaged cache can still have readable
+        // metadata. Preserve the last working fallback in that case.
+        var keepActive = false
+        if installing, let old = release(in: .active, accountID: accountID, moduleId: moduleId) {
+            keepActive = (try? verifyCachedBytes(old)) != nil
+        }
         var current = index(accountID: accountID, moduleId: moduleId)
         do {
-            if installing, old != nil, fileManager.fileExists(atPath: previous.path) {
+            if keepActive, fileManager.fileExists(atPath: previous.path) {
                 try move(previous, displaced)
             }
             if fileManager.fileExists(atPath: active.path) {
-                try move(active, installing && old != nil ? previous : displaced)
+                try move(active, keepActive ? previous : displaced)
             }
             try move(candidate.directory, active)
             guard let promoted = release(in: .active, accountID: accountID, moduleId: moduleId),

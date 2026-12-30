@@ -1052,6 +1052,10 @@ final class ProductHubStore {
             return await installLocalDevelopment(id, permissions: permissions) ?? false
         }
         guard operations[id] == nil else { return false }
+        if let latest = product(id), !latest.downloadable {
+            lifecycleErrors[id] = ProductHubCatalogue.unavailableReason(latest)
+            return false
+        }
         operations[id] = .installing
         lifecycleErrors[id] = nil
         let islandToken = beginIslandOperation(id)
@@ -1195,6 +1199,12 @@ final class ProductHubStore {
     @discardableResult
     func switchVersion(_ id: String, preview: ModuleVersionPreview, approvedPlan: PackageInstallPlan? = nil) async -> Bool {
         guard operations[id] == nil else { return false }
+        // A review sheet can outlive a catalogue refresh. Apply the
+        // latest row only when it describes the requested version.
+        if let latest = product(id), preview.toVersion == latest.latestVersion, !latest.downloadable {
+            lifecycleErrors[id] = ProductHubCatalogue.unavailableReason(latest)
+            return false
+        }
         operations[id] = .updating
         lifecycleErrors[id] = nil
         let islandToken = beginIslandOperation(id)

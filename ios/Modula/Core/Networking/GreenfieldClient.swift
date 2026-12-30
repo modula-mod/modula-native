@@ -269,8 +269,11 @@ struct CatalogueProduct: Codable, Sendable, Identifiable, Hashable {
     /// What may be offered as a download or an update. The server already
     /// sets `installable` from verified trust; checking the trust summary
     /// too keeps an inconsistent row fail-closed instead of offering a
-    /// revoked or quarantined release.
-    var downloadable: Bool { installable && !latestRevoked && !latestQuarantined }
+    /// revoked, quarantined or explicitly unverified release. Older rows
+    /// without a trust summary still use the server's installability flag.
+    var downloadable: Bool {
+        installable && !latestRevoked && !latestQuarantined && trustSummary?.verified != false
+    }
     struct Installability: Codable, Sendable, Hashable { let status: String; let reasonCode: String?; let reason: String? }
 }
 

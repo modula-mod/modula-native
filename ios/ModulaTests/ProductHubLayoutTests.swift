@@ -43,6 +43,20 @@ final class ProductHubLayoutTests: XCTestCase {
         XCTAssertTrue(ProductHubCatalogue.discoverable([revoked, quarantined, unverified], installed: []).isEmpty)
     }
 
+    func testExplicitlyUnverifiedSummaryOverridesInstallableFlag() {
+        var row = product("conflict", name: "Conflict", installable: true, version: "2.0.0")
+        XCTAssertTrue(row.downloadable, "Older server response")
+        row.trustSummary = .init(revoked: false, quarantined: false, verified: false)
+        XCTAssertFalse(row.downloadable)
+        XCTAssertTrue(ProductHubCatalogue.discoverable([row], installed: []).isEmpty)
+        XCTAssertFalse(ProductHubCatalogue.hasUpdate(row, installations: [
+            row.id: ModuleInstallation(moduleId: row.id, status: "enabled", version: "1.0.0")
+        ]))
+        XCTAssertEqual(ProductHubCatalogue.unavailableReason(row), "Release verification required")
+        row.trustSummary = .init(revoked: false, quarantined: false, verified: true)
+        XCTAssertTrue(row.downloadable)
+    }
+
     func testNotInstallableIsNotComingSoon() {
         let unavailable = product("gone", name: "Gone", installable: false, version: "1.0.0")
         let detail = ModuleDetailPresentation(product: unavailable, installation: nil,
