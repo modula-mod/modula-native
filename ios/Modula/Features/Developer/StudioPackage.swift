@@ -303,6 +303,34 @@ struct StudioLocalCopy: Equatable, Sendable {
     let bundle: Data
     let placement: String
 
+    /// Hand-picked pairs are unsigned. Reading them must not activate a release.
+    static func readPair(_ urls: [URL], placement: RNContributionPlacement) throws -> Self {
+        if urls.count == 1, urls.first?.pathExtension.lowercased() == "zip" {
+            throw RNLocalImportError.bundleRefused("Unzip the kit in Files first. Select both files from one package folder.")
+        }
+        guard urls.count == 2,
+              let json = urls.first(where: { $0.pathExtension.lowercased() == "json" }),
+              let js = urls.first(where: { ["js", "jsbundle"].contains($0.pathExtension.lowercased()) })
+        else {
+            throw RNLocalImportError.bundleRefused("Select both the .json descriptor and its .jsbundle or .js file together.")
+        }
+        let descriptor = try StudioPackage.bytes(json, limit: RNLocalImportHarness.maximumDescriptorBytes)
+        let info = try RNLocalImportDescriptor.parse(descriptor)
+        let bundle = try StudioPackage.bytes(js, limit: RNContributionPackage.maximumBundleBytes)
+        do {
+            try RNContributionPreparer.validateBundle(data: bundle, sha256: info.bundleSha256)
+        } catch let error as RNContributionError {
+            throw RNLocalImportError.bundleRefused(RNLocalImportHarness.describe(error))
+        }
+        return Self(descriptor: descriptor, bundle: bundle, placement: placement.rawValue)
+    }
+
+    private init(descriptor: Data, bundle: Data, placement: String) {
+        self.descriptor = descriptor
+        self.bundle = bundle
+        self.placement = placement
+    }
+
     init?(_ root: JSONValue, checked: StudioPackage, files: [String: Data]) {
         guard let report = checked.readiness, report.privateDevelopment, checked.archiveHash != nil,
               checked.version.wholeMatch(of: /(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})/) != nil,

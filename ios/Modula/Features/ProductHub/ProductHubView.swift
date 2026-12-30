@@ -241,7 +241,8 @@ final class ProductHubStore {
         guard let accountID, let activation else { return }
         for product in products where product.betaClassification == "local-development" {
             guard installations[product.moduleId]?.isPresent != true,
-                  let release = activation.active(accountID: accountID, moduleId: product.moduleId) else { continue }
+                  let release = activation.active(accountID: accountID, moduleId: product.moduleId),
+                  Self.isLocalDevelopmentBuild(release) else { continue }
             installations[product.moduleId] = ModuleInstallation(
                 moduleId: product.moduleId, status: "enabled", version: release.version
             )
@@ -1047,8 +1048,9 @@ final class ProductHubStore {
     }
 
     func install(_ id: String, permissions: [String], approvedPlan: PackageInstallPlan? = nil) async -> Bool {
-        if product(id)?.betaClassification == "local-development",
-           let local = await installLocalDevelopment(id, permissions: permissions) { return local }
+        if product(id)?.betaClassification == "local-development" {
+            return await installLocalDevelopment(id, permissions: permissions) ?? false
+        }
         guard operations[id] == nil else { return false }
         operations[id] = .installing
         lifecycleErrors[id] = nil
@@ -1137,8 +1139,9 @@ final class ProductHubStore {
     @discardableResult
     func update(_ id: String) async -> Bool {
         let reviewed = requestedLocalPermissions(id).map(\.permission)
-        if product(id)?.betaClassification == "local-development",
-           let local = await installLocalDevelopment(id, permissions: reviewed) { return local }
+        if product(id)?.betaClassification == "local-development" {
+            return await installLocalDevelopment(id, permissions: reviewed) ?? false
+        }
         guard operations[id] == nil, let latest = product(id)?.latestVersion else { return false }
         operations[id] = .updating
         lifecycleErrors[id] = nil
@@ -1393,8 +1396,10 @@ final class ProductHubStore {
         }
         let account = accountID ?? "local-dev"
         do {
+            try checkLocalDevelopmentSlots(id, account: account, store: activation.store)
             try activation.removeLocalModule(accountID: account, moduleId: id)
             installations[id] = nil
+            rememberGrants([], moduleId: id)
             return true
         } catch {
             lifecycleErrors[id] = "Couldn’t remove the module. Try again."
@@ -1870,13 +1875,90 @@ final class ProductHubStore {
         }
     }
 
+    /// Studio projects, Debug RN imports and registry installations share the cache.
+    /// A matching product identifier alone does not make a slot a Studio build.
+    private static func isLocalDevelopmentBuild(_ release: ModuleCachedRelease) -> Bool {
+        release.descriptor == nil && release.releaseId == "local:\(release.moduleId)@\(release.version)"
+            && release.frontendMediaType == ProductUIDocument.mediaType
+            && release.hostManifest.id == release.moduleId && release.hostManifest.version == release.version
+            && release.hostManifest.runtime == (release.gameSha256 == nil ? "declarative" : "web-game")
+            && release.modulePackageSha256 == nil && release.panelPackageSha256 == nil
+            && release.runtimeSha256 == nil
+    }
+
+    private func checkLocalDevelopmentSlots(_ id: String, account: String, store: ModuleArtifactStore) throws {
+        for slot in [ModuleCacheSlot.active, .previousGood, .staged] {
+            let path = store.slotURL(accountID: account, moduleId: id, slot: slot)
+            guard FileManager.default.fileExists(atPath: path.path) else { continue }
+            guard let release = store.release(in: slot, accountID: account, moduleId: id),
+                  Self.isLocalDevelopmentBuild(release) else {
+                throw DeveloperModuleError.invalid(["Another installation uses this identifier. Choose a different local identifier."])
+            }
+        }
+    }
+
+    struct LocalRestore: Equatable {
+        let account: String
+        let moduleID: String
+        let currentVersion: String
+        let currentDigest: String
+        let version: String
+        let digest: String
+    }
+
+    func previousStudioBuild(_ id: String, account: String) -> LocalRestore? {
+        guard accountID == account, product(id)?.betaClassification == "local-development",
+              installations[id]?.isRunnable == true, operations[id] == nil,
+              let activation, let current = activation.active(accountID: account, moduleId: id),
+              let previous = activation.store.release(in: .previousGood, accountID: account, moduleId: id),
+              Self.isLocalDevelopmentBuild(current), Self.isLocalDevelopmentBuild(previous),
+              current.gameSha256 == nil, previous.gameSha256 == nil,
+              current.version == installations[id]?.version,
+              current.version != previous.version
+        else { return nil }
+        return LocalRestore(account: account, moduleID: id, currentVersion: current.version,
+                            currentDigest: current.frontendSha256, version: previous.version,
+                            digest: previous.frontendSha256)
+    }
+
+    /// The generic recovery path may return ACTIVE when there is no previous copy.
+    /// A user-requested restore must actually switch to the exact build they saw.
+    func restoreStudioBuild(_ target: LocalRestore) throws {
+        let id = target.moduleID
+        guard let activation, previousStudioBuild(id, account: target.account) == target,
+              let previous = activation.store.release(in: .previousGood, accountID: target.account, moduleId: id)
+        else { throw DeveloperModuleError.invalid(["The installation changed. Check its current version before restoring."]) }
+        try checkLocalDevelopmentSlots(id, account: target.account, store: activation.store)
+        let permissions = previous.hostManifest.permissions
+        guard Set(permissions).isSubset(of: Set(reviewedGrants[id] ?? [])) else {
+            throw ModuleActivationError.permissionReviewRequired
+        }
+        try verifyLocalTrust(moduleId: id, version: previous.version)
+        let data = try activation.store.frontendData(for: previous)
+        guard data == Self.localDevFrontend(moduleId: id, version: previous.version, roots: localDevRoots)
+        else { throw ModuleActivationError.digestMismatch("previous local build") }
+        let document = try ProductUIDocument.parse(data: data, productId: id, version: previous.version)
+        guard SemverRange.satisfies(ModuleRuntimeController.productUIHostVersion, range: document.hostRuntimeRange),
+              document.requiredCapabilities.allSatisfy(ModuleCapabilityBroker.hostSupports)
+        else { throw ModuleActivationError.incompatible }
+        guard let restored = try activation.rollback(accountID: target.account, moduleId: id, reason: "developer-studio"),
+              restored.releaseId == previous.releaseId, restored.frontendSha256 == target.digest
+        else { throw ModuleActivationError.activationHealth }
+        installations[id] = ModuleInstallation(moduleId: id, status: "enabled", version: restored.version)
+        rememberGrants(permissions, moduleId: id)
+        lifecycleErrors[id] = nil
+    }
+
     /// Installs a signed local development package without GreenField. This is
     /// kept separate from the registry path and never marks a QA release trusted.
     func installLocalDevelopment(_ id: String, permissions: [String], version: String? = nil) async -> Bool? {
         let chosen = version
             ?? localDevVersions[id]?.last
             ?? product(id)?.latestVersion
-        guard let chosen, let bytes = Self.localDevFrontend(moduleId: id, version: chosen, roots: localDevRoots) else {
+        lifecycleErrors[id] = nil
+        guard product(id)?.betaClassification == "local-development", let chosen,
+              let bytes = Self.localDevFrontend(moduleId: id, version: chosen, roots: localDevRoots) else {
+            lifecycleErrors[id] = "This local build is missing. Save and check the project in Developer Studio."
             return nil
         }
         guard let activation else { return false }
@@ -1901,15 +1983,24 @@ final class ProductHubStore {
             minBridgeVersion: "0.1.0", collections: ["item"]
         )
         do {
+            try checkLocalDevelopmentSlots(id, account: account, store: activation.store)
             try verifyLocalTrust(moduleId: id, version: chosen)
             let frontendDigest = VerifiedFrontendSelection.sha256(bytes)
-            try activation.stageVerified(
-                accountID: account, moduleId: id, version: chosen, releaseId: "local:\(id)@\(chosen)",
-                frontend: bytes, frontendSha256: frontendDigest, mediaType: ProductUIDocument.mediaType,
-                hostManifest: manifest, descriptor: nil,
-                gameArchive: gameArchive?.0, gameSha256: gameArchive?.1
-            )
-            _ = try activation.activate(accountID: account, moduleId: id)
+            // Reinstalling identical bytes must not destroy the previous build.
+            let unchanged = activation.active(accountID: account, moduleId: id).map { active in
+                gameArchive == nil && active.gameSha256 == nil && active.version == chosen
+                    && active.frontendSha256 == frontendDigest && active.hostManifest.permissions == permissions
+                    && (try? activation.store.frontendData(for: active)) == bytes
+            } ?? false
+            if !unchanged {
+                try activation.stageVerified(
+                    accountID: account, moduleId: id, version: chosen, releaseId: "local:\(id)@\(chosen)",
+                    frontend: bytes, frontendSha256: frontendDigest, mediaType: ProductUIDocument.mediaType,
+                    hostManifest: manifest, descriptor: nil,
+                    gameArchive: gameArchive?.0, gameSha256: gameArchive?.1
+                )
+                _ = try activation.activate(accountID: account, moduleId: id)
+            }
             activation.reviews.record(ModulePermissionReview(
                 moduleId: id, releaseId: "local:\(id)@\(chosen)", descriptorRevision: "local",
                 granted: permissions, denied: [], reviewedAt: Date()

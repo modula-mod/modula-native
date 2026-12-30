@@ -328,6 +328,8 @@ jobs:
             -only-testing:ModulaTests/BuilderSigningTests \
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioPreviewIsTemporaryAndDoesNotSubmit \
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioTasksLocalLifecycleAndUpdate \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioRestoreChecksTheExactCopyAndUpdatesProductHub \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioRestoreRefusesAdditionalPermissionsOrDamagedBytes \
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioTemplateCopyAndConflictingDraftWrites \
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioDataRejectsOtherAccountsStaleEditorsAndMissingGrants \
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioExistingTasksBuildEditsWithoutDuplicating \

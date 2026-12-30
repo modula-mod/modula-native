@@ -61,9 +61,20 @@ The same creator is available under **My publishing** on the signing site after 
 
 ## Try a package without publishing
 
-For a new checklist, open **Create a module or panel** in Debug. Select **iPhone test build** and build a private package. Version 0.0.0 is reserved for that preview. The beta version and release notes remain in the editor. Choose **Test on this iPhone**, check the ID, permissions and iOS digest, confirm the local import and tap **Open**. Switching off the test option clears the preview and restores the beta form. Public release approval remains a separate action.
+For a new checklist, open **Create a module or panel** in Debug. Select **iPhone test build** and build a private package. Version 0.0.0 is reserved for that preview. The beta version and release notes remain in the editor. Choose **Test on this iPhone**, check the ID, permissions and iOS digest, then choose **Import and open** or **Import only**. Switching off the test option clears the preview and restores the beta form. Public release approval remains a separate action.
 
-For existing files, open **Developer Studio → Check a package**. Eligible private development modules and panels offer the same test button. In **Local RN import**, you can also select a single private .modula archive or both files from the website’s iPhone test ZIP. Use trusted sources only. Confirm import and tap **Open** once. In Calculator, check that 2 + 3 gives 5. Close the sheet and verify the import is still listed. Choose **Uninstall → Cancel** and open it again. Only **Uninstall → Uninstall** should remove the local copy and its settings. Check the name and version before confirming. Verify a switched account cannot see the previous selection.
+### Test an existing package on iPhone
+
+1. In a Debug build, open **Settings → Runtime diagnostics → Local RN import**. For a private development archive, choose one `.modula` file. Eligible archives also offer **Test on this iPhone** in Developer Studio.
+2. For the website’s test ZIP, unzip it in Files first. Set **Placement** to Module, Tab or Panel. Tap **Choose a package or bundle pair** and select the JavaScript bundle and matching JSON descriptor from the same folder together.
+3. Check the name, version, placement, digest, permissions and record collections. An existing copy may be replaced. Choose **Discard selection** to leave it untouched. These unsigned tests run code on the phone, so only use files you trust.
+4. Choose **Import and open as module** for Calculator, or **Import only** to save it for later. Check that 2 + 3 gives 5. Close the sheet and verify the import is still listed. Choose **Uninstall → Cancel** and open it again. Only **Uninstall → Uninstall** should remove the copy and its settings. Verify a switched account cannot see the previous selection.
+
+### Restore a local Studio project
+
+In **Developer Studio → Projects**, open a saved project. Compare **Draft version** with **Installed on this iPhone**. Install one version, edit it and choose **Build a new local version**. Close the running module before restoring. Tap **Restore** and check both versions. Cancel to leave the current copy alone, or confirm and use **Open installed version**. Product Hub should show the restored version. The draft stays at the newer version. A missing, changed or incompatible build cannot be restored. These actions do not publish anything.
+
+### Check a release archive
 
 1. Save a generator-built MPS 1.1 React Native archive to Files. Open **Packages → Choose package**. Select the original `.modula` or `.tgz` file, up to 50 MiB.
 2. Check the version, package digest, bundle-set digest and three platform sizes. This reads the archive locally without running it. It does not prove a trusted publisher or an installed release.

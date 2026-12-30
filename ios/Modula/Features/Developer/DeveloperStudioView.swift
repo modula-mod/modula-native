@@ -30,6 +30,19 @@ struct DeveloperStudioView: View {
     @State private var savedDraft: DeveloperModuleDraft?
     @State private var templateName: String?
     @State private var confirmReload = false
+    @State private var restore: ProductHubStore.LocalRestore?
+    @State private var previousBuild: ProductHubStore.LocalRestore?
+    private var localAccount: String? {
+        guard !app.auth.accountChangeInFlight else { return nil }
+        return builderAccount ?? "local-dev"
+    }
+    private func localVersion(_ id: String) -> String? {
+        guard let localAccount, app.catalogue.accountID == localAccount,
+              let installation = app.catalogue.installations[id], installation.isRunnable,
+              app.catalogue.product(id)?.betaClassification == "local-development" else { return nil }
+        return installation.version
+    }
+    private var installedVersion: String? { localVersion(draft.moduleId) }
     private var editing: Bool { savedDraft != nil }
     @State private var issues: [String] = []
     @State private var status = ""
@@ -98,9 +111,21 @@ struct DeveloperStudioView: View {
                 }
             }
         }
+        .alert("Restore local build?", isPresented: Binding(
+            get: { restore != nil }, set: { if !$0 { restore = nil } }
+        ), presenting: restore) { selection in
+            Button("Cancel", role: .cancel) {}
+            Button("Restore") { rollback(selection) }
+        } message: { selection in
+            Text("Switch \(draft.name) from \(selection.currentVersion) to \(selection.version) on this iPhone? Your draft stays at \(draft.version). Existing records are kept.")
+        }
         .onAppear { reload() }
         .task(id: builderAccount) { await bindStudioSession() }
         .onChange(of: builderAccount) { _, _ in
+            restore = nil
+            previousBuild = nil
+            status = ""
+            issues = []
             showPreview = false
             previewDocument = nil
         }
@@ -148,9 +173,17 @@ struct DeveloperStudioView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text(project.name).font(.headline)
-                        Text(DeveloperStudioLanguage.projectLine(template: project.template, version: project.version, installedHere: app.catalogue.installedIDs.contains(project.moduleId)))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        let installed = localVersion(project.moduleId)
+                        Text(DeveloperStudioLanguage.projectLine(
+                            template: project.template, version: project.version, installedHere: installed == project.version
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        if let installed, installed != project.version {
+                            Text("Installed on this iPhone · \(installed)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .accessibilityIdentifier("developer.project.\(project.moduleId)")
@@ -224,9 +257,9 @@ struct DeveloperStudioView: View {
     private var editor: some View {
         Group {
             Section("Module") {
-                LabeledContent("State", value: app.catalogue.installedIDs.contains(draft.moduleId) ? "Installed on this iPhone" : "Local draft")
+                LabeledContent("Draft version", value: draft.version)
+                LabeledContent("Installed on this iPhone", value: installedVersion ?? "Not installed")
                 LabeledContent("Starts as", value: DeveloperStudioLanguage.templateTitle(draft.template))
-                LabeledContent("Version", value: draft.version)
                 TextField("Home title", text: $draft.homeTitle)
                 TextField("Introduction", text: $draft.intro, axis: .vertical)
                 TextField("Description", text: $draft.summary, axis: .vertical)
@@ -296,8 +329,20 @@ struct DeveloperStudioView: View {
                     .accessibilityIdentifier("developer.studio.install")
                 Button("Build a new local version") { buildLocalVersion() }
                     .accessibilityIdentifier("developer.studio.update")
-                Button("Go back to the previous local version") { rollback() }
-                    .accessibilityIdentifier("developer.studio.rollback")
+                if let installedVersion {
+                    Button("Open installed version \(installedVersion)") {
+                        app.navigation.open(.module(draft.moduleId, localPath: nil))
+                    }
+                    .accessibilityIdentifier("developer.studio.open-installed")
+                    .task(id: [localAccount, draft.moduleId, installedVersion]) {
+                        previousBuild = localAccount.flatMap { app.catalogue.previousStudioBuild(draft.moduleId, account: $0) }
+                    }
+                    if let previous = previousBuild, previous.account == localAccount,
+                       previous.moduleID == draft.moduleId, previous.currentVersion == installedVersion {
+                        Button("Restore \(previous.version) · \(previous.digest.prefix(8))") { restore = previous }
+                            .accessibilityIdentifier("developer.studio.rollback")
+                    }
+                }
                 Button(showPreview ? "Hide native preview" : "Preview on this device") { showPreview.toggle(); refreshPreview() }
                     .accessibilityIdentifier("developer.studio.preview")
                 if !status.isEmpty {
@@ -435,19 +480,24 @@ struct DeveloperStudioView: View {
         let installed = await app.catalogue.installLocalDevelopment(draft.moduleId, permissions: permissions, version: draft.version)
         guard builderAccount == owner, !app.auth.accountChangeInFlight, draft == selected else { return }
         if installed == true {
-            status = "Installed \(draft.version). Open it from Product Hub or the button below."
+            status = "Installed \(draft.version) on this iPhone."
             app.navigation.open(.module(draft.moduleId, localPath: nil))
         } else {
             issues = [app.catalogue.lifecycleErrors[draft.moduleId] ?? "Install did not activate."]
         }
     }
 
-    private func rollback() {
-        let account = app.auth.account?.accountId ?? app.catalogue.accountID ?? "local-dev"
+    private func rollback(_ target: ProductHubStore.LocalRestore) {
         do {
-            let restored = try app.catalogue.activation?.rollback(accountID: account, moduleId: draft.moduleId, reason: "developer-studio")
-            status = restored.map { "Restored \($0.version)" } ?? "No previous good release."
+            guard localAccount == target.account, draft.moduleId == target.moduleID else { throw StudioFailure.changed }
+            guard !app.runtime.sessions.values.contains(where: { $0.manifest.id == draft.moduleId }) else {
+                throw DeveloperModuleError.invalid(["Close the running module before restoring another version."])
+            }
+            try app.catalogue.restoreStudioBuild(target)
+            issues = []
+            status = "Restored \(target.version) on this iPhone. Your draft is unchanged."
         } catch {
+            status = ""
             issues = [error.localizedDescription]
         }
     }

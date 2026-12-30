@@ -843,6 +843,87 @@ final class ModuleHostEcosystemTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(DeveloperModuleDraft.self, from: Data(contentsOf: originalFile)), original)
     }
 
+    func testStudioRestoreChecksTheExactCopyAndUpdatesProductHub() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProductHubStore(client: GreenfieldClient(baseURL: nil))
+        let account = UUID().uuidString
+        let id = "digital.modula.basic"
+        store.accountID = account
+        let dev = root.appendingPathComponent("projects")
+        store.localDevRoots = [dev]
+        let activation = ModuleActivationController(store: ModuleArtifactStore(root: root.appendingPathComponent("cache")))
+        store.activation = activation
+        func install(_ version: String) async throws {
+            let folder = dev.appendingPathComponent(id).appendingPathComponent(version)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Self.frontend(title: version, version: version).write(to: folder.appendingPathComponent("frontend.manifest.json"))
+            store.mergeLocalDevModules()
+            let success = await store.install(id, permissions: ["settings:read"])
+            XCTAssertTrue(success)
+        }
+        try await install("0.1.0")
+        XCTAssertNil(store.previousStudioBuild(id, account: account))
+        try await install("0.1.1")
+        let choice = try XCTUnwrap(store.previousStudioBuild(id, account: account))
+        XCTAssertEqual(choice.version, "0.1.0")
+        try await install("0.1.1")
+        XCTAssertEqual(store.previousStudioBuild(id, account: account), choice)
+        XCTAssertNil(store.previousStudioBuild(id, account: "another"))
+        try await install("0.1.2")
+        XCTAssertThrowsError(try store.restoreStudioBuild(choice))
+        let current = try XCTUnwrap(store.previousStudioBuild(id, account: account))
+        XCTAssertEqual(current.version, "0.1.1")
+        try store.restoreStudioBuild(current)
+        XCTAssertEqual(store.installations[id]?.version, "0.1.1")
+        XCTAssertEqual(activation.active(accountID: account, moduleId: id)?.version, "0.1.1")
+        XCTAssertNil(store.previousStudioBuild(id, account: account))
+        XCTAssertThrowsError(try store.restoreStudioBuild(current))
+        XCTAssertEqual(store.reviewedGrants[id], ["settings:read"])
+
+        // Do not sacrifice another install's incomplete slot to a Studio update.
+        let staged = activation.store.slotURL(accountID: account, moduleId: id, slot: .staged)
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+        let success = await store.install(id, permissions: ["settings:read"])
+        XCTAssertFalse(success)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path))
+        XCTAssertEqual(activation.active(accountID: account, moduleId: id)?.version, "0.1.1")
+        XCTAssertEqual(store.installations[id]?.version, "0.1.1")
+    }
+
+    func testStudioRestoreRefusesAdditionalPermissionsOrDamagedBytes() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProductHubStore(client: GreenfieldClient(baseURL: nil))
+        let account = UUID().uuidString
+        let id = "digital.modula.basic"
+        let dev = root.appendingPathComponent("projects")
+        let activation = ModuleActivationController(store: ModuleArtifactStore(root: root.appendingPathComponent("cache")))
+        store.accountID = account
+        store.activation = activation
+        store.localDevRoots = [dev]
+        for version in ["0.1.0", "0.1.1", "0.1.2"] {
+            let folder = dev.appendingPathComponent(id).appendingPathComponent(version)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Self.frontend(title: version, version: version).write(to: folder.appendingPathComponent("frontend.manifest.json"))
+            store.mergeLocalDevModules()
+            let ok = await store.install(id, permissions: version == "0.1.0" ? ["settings:read"] : [])
+            XCTAssertTrue(ok)
+            if version == "0.1.1" {
+                let choice = try XCTUnwrap(store.previousStudioBuild(id, account: account))
+                XCTAssertThrowsError(try store.restoreStudioBuild(choice)) {
+                    XCTAssertEqual($0 as? ModuleActivationError, .permissionReviewRequired)
+                }
+            }
+        }
+        let choice = try XCTUnwrap(store.previousStudioBuild(id, account: account))
+        let previous = activation.store.slotURL(accountID: account, moduleId: id, slot: .previousGood)
+        try Data("damaged".utf8).write(to: previous.appendingPathComponent("frontend.manifest.json"))
+        XCTAssertThrowsError(try store.restoreStudioBuild(choice))
+        XCTAssertEqual(activation.active(accountID: account, moduleId: id)?.version, "0.1.2")
+        XCTAssertEqual(store.installations[id]?.version, "0.1.2")
+    }
+
     func testStudioTasksLocalLifecycleAndUpdate() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

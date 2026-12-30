@@ -70,7 +70,7 @@ enum RNLocalImportError: Error, Equatable, LocalizedError {
         case .permissionNotAllowed(let permission):
             "A local import may not declare \(permission)."
         case .existingReleaseNotLocal(let id):
-            "\(id) already has a cached release that is not a local import, so it was not overwritten."
+            "Couldn’t verify all cached copies of \(id) as local imports. Nothing was replaced."
         case .tooManyImports:
             "At most \(RNLocalImportHarness.maximumImports) local RN modules per account. Remove one first."
         case .notALocalImport(let id):
@@ -228,7 +228,26 @@ enum RNLocalImportHarness {
 
     nonisolated static func isLocalRN(_ release: ModuleCachedRelease) -> Bool {
         release.frontendMediaType == RNContributionPackage.mediaType
-            && release.releaseId.hasPrefix("local:")
+            && release.releaseId.hasPrefix("local:rn:")
+            && release.descriptor == nil && release.hostManifest.runtime == "react-native"
+            && release.hostManifest.id == release.moduleId && release.hostManifest.version == release.version
+            && release.modulePackageSha256 == nil && release.panelPackageSha256 == nil
+            && release.gameSha256 == nil && release.runtimeSha256 == nil
+    }
+
+    /// Missing metadata and an empty slot both decode as nil. Only an absent
+    /// directory is safe to treat as empty before replacing or removing files.
+    private static func localSlots(accountID: String, moduleID: String,
+                                   store: ModuleArtifactStore) -> [ModuleCachedRelease]? {
+        var releases: [ModuleCachedRelease] = []
+        for slot in [ModuleCacheSlot.active, .staged, .previousGood] {
+            let directory = store.slotURL(accountID: accountID, moduleId: moduleID, slot: slot)
+            guard FileManager.default.fileExists(atPath: directory.path) else { continue }
+            guard let release = store.release(in: slot, accountID: accountID, moduleId: moduleID),
+                  isLocalRN(release) else { return nil }
+            releases.append(release)
+        }
+        return releases
     }
 
     /// This account's local imports, from the cache itself. There is no
@@ -272,14 +291,23 @@ enum RNLocalImportHarness {
             throw RNLocalImportError.bundleRefused(describe(error))
         }
         let store = activation.store
-        let existing = [ModuleCacheSlot.active, .staged, .previousGood]
-            .compactMap { store.release(in: $0, accountID: accountID, moduleId: descriptor.id) }
-        guard existing.allSatisfy(isLocalRN) else {
+        guard let existing = localSlots(accountID: accountID, moduleID: descriptor.id, store: store) else {
             throw RNLocalImportError.existingReleaseNotLocal(descriptor.id)
         }
         if existing.isEmpty,
            localModuleCount(accountID: accountID, store: store) >= maximumImports {
             throw RNLocalImportError.tooManyImports
+        }
+        // A second import of the exact same copy should not rotate out
+        // PREVIOUS_GOOD. Re-read the digest before reusing a cache hit.
+        if let current = existing.first(where: { $0.slot == .active }),
+           current.releaseId == "local:rn:\(descriptor.bundleSha256)",
+           current.version == descriptor.version, current.hostManifest.name == descriptor.name,
+           current.hostManifest.permissions == descriptor.permissions,
+           current.hostManifest.collections == descriptor.collections,
+           current.frontendSha256 == descriptor.bundleSha256,
+           (try? store.frontendData(for: current)) == bundleData {
+            return current
         }
         let manifest = ModuleManifest(
             id: descriptor.id, name: descriptor.name, version: descriptor.version,
@@ -307,9 +335,8 @@ enum RNLocalImportHarness {
     /// first, so no realm outlives its bytes.
     static func remove(moduleID: String, accountID: String,
                        activation: ModuleActivationController) throws {
-        let slots = [ModuleCacheSlot.active, .staged, .previousGood]
-            .compactMap { activation.store.release(in: $0, accountID: accountID, moduleId: moduleID) }
-        guard !slots.isEmpty, slots.allSatisfy(isLocalRN) else {
+        guard let slots = localSlots(accountID: accountID, moduleID: moduleID, store: activation.store),
+              !slots.isEmpty else {
             throw RNLocalImportError.notALocalImport(moduleID)
         }
         try activation.removeLocalModule(accountID: accountID, moduleId: moduleID)
@@ -351,6 +378,9 @@ struct RNLocalImportActions {
                 && active.releaseId == release.releaseId
                 && active.frontendSha256 == release.frontendSha256
                 && active.version == release.version
+                && active.hostManifest.name == release.hostManifest.name
+                && active.hostManifest.permissions == release.hostManifest.permissions
+                && active.hostManifest.collections == release.hostManifest.collections
         }
     }
 
@@ -383,12 +413,14 @@ struct RNLocalImportHarnessView: View {
     @State private var review: StudioLocalCopy?
     @State private var reviewAccount: String?
     @State private var selectionAccount: String?
-    @State private var reading = false
+    @State private var readID: UUID?
+    private var reading: Bool { readID != nil }
     @Environment(\.scenePhase) private var phase
 
     init(copy: StudioLocalCopy? = nil, forAccount account: String? = nil) {
         _review = State(initialValue: copy)
         _reviewAccount = State(initialValue: account)
+        _placement = State(initialValue: copy.flatMap { RNContributionPlacement(rawValue: $0.placement) } ?? .module)
     }
 
     private var accountID: String? {
@@ -397,25 +429,41 @@ struct RNLocalImportHarnessView: View {
         return current
     }
 
-    @ViewBuilder private var reviewSection: some View {
+    @ViewBuilder private func reviewSection(imports: [ModuleCachedRelease]) -> some View {
         if let copy = review, let accountID, accountID == reviewAccount {
             Section {
                 if let info = try? RNLocalImportDescriptor.parse(copy.descriptor) {
                     LabeledContent(info.name, value: info.version)
                     StudioValue(copy.placement.capitalized, info.id)
                     StudioValue("iOS bundle SHA-256", info.bundleSha256)
-                    Label("Report when the screen is ready", systemImage: "checkmark.circle")
-                    if info.permissions.contains("settings.own") {
-                        Label("Read and save its own settings on this account", systemImage: "gearshape")
+                    StudioValue("Requested permissions", info.permissions.joined(separator: ", "))
+                    if !info.collections.isEmpty {
+                        StudioValue("Record collections", info.collections.joined(separator: ", "))
                     }
-                    if imports.contains(where: { $0.moduleId == info.id }) {
-                        Text("Importing replaces this account’s local test copy. Its settings are kept.")
+                    let previous = imports.first(where: { $0.moduleId == info.id })
+                    if let previous {
+                        Label("Already on this iPhone · \(previous.version)", systemImage: "arrow.triangle.2.circlepath")
+                        Text("Importing a changed copy replaces the local build and keeps its settings.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        let added = info.permissions.filter { !previous.hostManifest.permissions.contains($0) }
+                        if !added.isEmpty {
+                            StudioValue("New permissions", added.joined(separator: ", "))
+                        }
                     }
-                    Text("Unsigned code runs inside this Debug app. Use a package you trust. Opening is a separate step.")
+                    Text("Unsigned code runs in this Debug app. Use a package you trust. Only import if you agree to the permissions above.")
                         .font(.footnote).foregroundStyle(.secondary)
-                    Button("Import for local testing") { confirm(copy, account: accountID) }
-                        .disabled(phase != .active || reading)
-                        .accessibilityIdentifier("rn.local-import.confirm")
+                    Button {
+                        confirm(copy, account: accountID, previous: previous, open: true)
+                    } label: {
+                        Label("Import and open as \(copy.placement)", systemImage: "play.circle")
+                    }
+                    .disabled(phase != .active || reading)
+                    .accessibilityIdentifier("rn.local-import.confirm-open")
+                    Button("Import only") {
+                        confirm(copy, account: accountID, previous: previous, open: false)
+                    }
+                    .disabled(phase != .active || reading)
+                    .accessibilityIdentifier("rn.local-import.confirm")
                 } else {
                     Text("The iOS descriptor was refused. Check the ID, version and permissions.")
                 }
@@ -433,35 +481,63 @@ struct RNLocalImportHarnessView: View {
         reviewAccount = nil
     }
 
-    private func confirm(_ copy: StudioLocalCopy, account: String) {
+    private func confirm(_ copy: StudioLocalCopy, account: String, previous: ModuleCachedRelease?, open: Bool) {
         guard phase == .active, !reading, account == accountID, account == reviewAccount,
-              review == copy, let target = RNContributionPlacement(rawValue: copy.placement) else { return }
+              review == copy, actions.opening == nil, actions.pendingRemoval == nil,
+              let info = try? RNLocalImportDescriptor.parse(copy.descriptor),
+              let target = RNContributionPlacement(rawValue: copy.placement) else { return }
+        guard !app.runtime.sessions.values.contains(where: { $0.manifest.id == info.id }) else {
+            status = "Close the running copy before replacing it."
+            return
+        }
+        let activation = app.moduleActivation
+        let unchanged = previous.map {
+            RNLocalImportActions.Target(release: $0).isCurrent(accountID: account, activation: activation)
+        } ?? (activation.active(accountID: account, moduleId: info.id) == nil)
+        guard unchanged else {
+            status = "The installed copy changed. Check the current version and permissions before importing."
+            refresh += 1
+            return
+        }
         do {
             let item = try RNLocalImportHarness.importBundle(
                 descriptorData: copy.descriptor, bundleData: copy.bundle, accountID: account,
                 bundledIDs: Set(app.runtime.manifests.map(\.id)), activation: app.moduleActivation)
             placement = target
-            status = "Imported \(item.hostManifest.name). Choose Open to test it as a \(copy.placement)."
+            status = "Imported \(item.hostManifest.name) \(item.version) for local testing."
+            if open { actions.open(item) }
             discard()
             refresh += 1
         } catch { status = error.localizedDescription }
     }
 
-    private func chooseArchive(_ file: URL, account: String) {
-        reading = true
+    private func choose(_ urls: [URL], account: String) {
+        let request = UUID()
+        readID = request
+        let selected = placement
         Task {
-            defer { reading = false }
+            defer { if readID == request { readID = nil } }
             do {
-                let items = try await StudioPackage.read(file)
-                guard !Task.isCancelled, accountID == account, selectionAccount == account else { return }
-                guard items.count == 1, let copy = items.first?.localCopy else {
-                    status = "Choose a private development .modula with a three-part version. This importer supports modules and panels with no backend and, optionally, their own settings."
-                    return
+                let copy: StudioLocalCopy
+                if urls.count == 1, let file = urls.first, file.pathExtension.lowercased() == "modula" {
+                    let items = try await StudioPackage.read(file)
+                    guard items.count == 1, let checked = items.first?.localCopy else {
+                        throw RNLocalImportError.bundleRefused("Choose a private module or panel with a three-part version and no backend.")
+                    }
+                    copy = checked
+                } else {
+                    copy = try await Task.detached(priority: .userInitiated) {
+                        try StudioLocalCopy.readPair(urls, placement: selected)
+                    }.value
                 }
+                guard !Task.isCancelled, readID == request, accountID == account else { return }
                 review = copy
                 reviewAccount = account
+                placement = RNContributionPlacement(rawValue: copy.placement) ?? selected
             } catch {
-                if accountID == account { status = "The archive or its bundle inventory could not be verified." }
+                guard readID == request, accountID == account else { return }
+                status = (error as? RNLocalImportError)?.localizedDescription
+                    ?? "Couldn’t read this selection. Download the files to your iPhone and check their size and format."
             }
         }
     }
@@ -473,8 +549,14 @@ struct RNLocalImportHarnessView: View {
     }
 
     var body: some View {
+        let localImports = imports
         List {
-            reviewSection
+            if !status.isEmpty {
+                Section("Result") {
+                    Text(status).accessibilityIdentifier("rn.local-import.status")
+                }
+            }
+            reviewSection(imports: localImports)
             Section {
                 Text("Local tests are unsigned and stay off Product Hub. Use trusted files only. Record requests go to the real server and may be refused.")
                     .font(.footnote)
@@ -491,8 +573,8 @@ struct RNLocalImportHarnessView: View {
                     }
                     .disabled(reading)
                     .accessibilityIdentifier("rn.local-import.pick")
-                    if reading { ProgressView("Checking all three bundles…") }
-                    Text("Choose one private .modula for review, or import a production iOS bundle (.js or .jsbundle) with its matching .json descriptor.")
+                    if reading { ProgressView("Checking the selected files…") }
+                    Text("Choose a private .modula file. For a test ZIP, unzip in Files, set the placement below, then select the .jsbundle or .js and matching .json from one folder together.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -505,18 +587,19 @@ struct RNLocalImportHarnessView: View {
                         .init(id: .panel, title: "Panel"),
                     ],
                     selection: $placement, accessibilityLabel: "Placement")
+                .disabled(reading || review != nil)
                 .accessibilityIdentifier("rn.local-import.placement")
             }
             Section("Local imports") {
-                if imports.isEmpty {
+                if localImports.isEmpty {
                     Text("None on this identity.").foregroundStyle(.secondary)
                 }
-                ForEach(imports, id: \.moduleId) { release in
+                ForEach(localImports, id: \.moduleId) { release in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(release.hostManifest.name).font(.headline)
                         Text("\(release.moduleId) \(release.version)")
                             .font(.footnote).foregroundStyle(.secondary)
-                        Text("sha256 \(String(release.frontendSha256.prefix(16)))… · \(release.hostManifest.permissions.count) permissions · \((release.hostManifest.collections ?? []).joined(separator: ", "))")
+                        Text("SHA-256 \(String(release.frontendSha256.prefix(16)))… · \(release.hostManifest.permissions.count) permissions")
                             .font(.footnote).foregroundStyle(.secondary)
                         HStack {
                             Button("Open") { actions.open(release) }
@@ -530,17 +613,13 @@ struct RNLocalImportHarnessView: View {
                     }
                 }
             }
-            if !status.isEmpty {
-                Section("Result") {
-                    Text(status).accessibilityIdentifier("rn.local-import.status")
-                }
-            }
         }
         .privacySensitive()
         .onChange(of: accountID) { _, _ in
             discard()
             status = ""
             selectionAccount = nil
+            readID = nil
             showingImporter = false
             actions = RNLocalImportActions()
         }
@@ -553,15 +632,12 @@ struct RNLocalImportHarnessView: View {
         }
         .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.data],
                       allowsMultipleSelection: true) { result in
+            guard let accountID, selectionAccount == accountID else { return }
+            selectionAccount = nil
             switch result {
-            case .success(let urls):
-                guard let accountID, selectionAccount == accountID else { return }
-                if urls.count == 1, let url = urls.first, url.pathExtension.lowercased() == "modula" {
-                    chooseArchive(url, account: accountID)
-                } else {
-                    importFiles(urls)
-                }
-            case .failure(let error): status = error.localizedDescription
+            case .success(let urls): choose(urls, account: accountID)
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled { status = "Couldn’t open the file picker. Try again." }
             }
         }
         .sheet(item: $actions.opening) { target in
@@ -578,46 +654,6 @@ struct RNLocalImportHarnessView: View {
             Text("Remove \(target.release.hostManifest.name) \(target.release.version), its cached versions and local settings from this account? Server records will stay.")
         }
         .accessibilityIdentifier("rn.local-import.harness")
-    }
-
-    private func importFiles(_ urls: [URL]) {
-        guard let accountID else { status = "Sign in first."; return }
-        let descriptors = urls.filter { $0.pathExtension.lowercased() == "json" }
-        let bundles = urls.filter { ["js", "jsbundle"].contains($0.pathExtension.lowercased()) }
-        guard urls.count == 2, descriptors.count == 1, bundles.count == 1 else {
-            status = "Pick exactly one .json descriptor and one .js or .jsbundle bundle."
-            return
-        }
-        do {
-            let descriptorData = try read(descriptors[0],
-                                          maximum: RNLocalImportHarness.maximumDescriptorBytes)
-            let bundleData = try read(bundles[0],
-                                      maximum: RNContributionPackage.maximumBundleBytes)
-            let release = try RNLocalImportHarness.importBundle(
-                descriptorData: descriptorData, bundleData: bundleData,
-                accountID: accountID,
-                bundledIDs: Set(app.runtime.manifests.map(\.id)),
-                activation: app.moduleActivation)
-            status = "Imported \(release.hostManifest.name) \(release.version), sha256 \(String(release.frontendSha256.prefix(16)))…. Not proven until it mounts and works on this phone."
-        } catch {
-            status = error.localizedDescription
-        }
-        refresh += 1
-    }
-
-    /// Bounded before the bytes are in memory: a picked file is not
-    /// trusted to be the size its name suggests.
-    private func read(_ url: URL, maximum: Int) throws -> Data {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maximum {
-            throw RNLocalImportError.bundleRefused("\(url.lastPathComponent) is \(size) bytes, over \(maximum)")
-        }
-        let data = try Data(contentsOf: url)
-        guard data.count <= maximum else {
-            throw RNLocalImportError.bundleRefused("\(url.lastPathComponent) is over \(maximum) bytes")
-        }
-        return data
     }
 
     private func uninstall(_ target: RNLocalImportActions.Target) {
