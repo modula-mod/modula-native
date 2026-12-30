@@ -173,6 +173,6 @@ struct ProfileBadgeClaimSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .modulaSystemSheetSize(.form)
     }
 }

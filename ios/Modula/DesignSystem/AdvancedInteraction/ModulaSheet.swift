@@ -1,6 +1,27 @@
 import SwiftUI
 import UIKit
 
+/// System presenters with their own navigation, editor or 3D stage
+/// already supply the sheet body. Share sizing without nesting containers.
+enum ModulaSystemSheetSize {
+    case form, full, stage, stageDetail
+
+    var detents: Set<PresentationDetent> {
+        switch self {
+        case .form: [.medium, .large]
+        case .full: [.large]
+        case .stage: [.medium, .fraction(0.72)]
+        case .stageDetail: [.fraction(0.72), .large]
+        }
+    }
+}
+
+extension View {
+    func modulaSystemSheetSize(_ size: ModulaSystemSheetSize) -> some View {
+        presentationDetents(size.detents)
+    }
+}
+
 enum ModulaSheetDetent: String, CaseIterable, Identifiable, Sendable {
     case content
     case compact

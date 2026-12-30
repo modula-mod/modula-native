@@ -188,6 +188,9 @@ struct WidgetsSettingsHost: View {
 
 struct LabsSettingsHost: View {
     let route: LabsSettingsRoute
+    #if DEBUG
+    @AppStorage(MolibooGameFlags.enabledKey) private var molibooGameSystems = false
+    #endif
     @AppStorage("settings.labs.debugOverlays") private var debugOverlays = false
     @AppStorage("settings.labs.verboseLogging") private var verboseLogging = false
     @AppStorage(SpatialNavigationFeature.enabledKey) private var gestureNavigation = SpatialNavigationFeature.defaultValue
@@ -205,6 +208,16 @@ struct LabsSettingsHost: View {
                     }
                 }
                 #if DEBUG
+                SettingsGroup(title: "Moliboo Studio", subtitle: "Show Outfits and Care in Studio. These use your account’s inventory and quests on Greenfield. Server support is required.") {
+                    SettingsToggleCard {
+                        if MolibooGameFlags.forcedByLaunch {
+                            Toggle("Outfits and Care (launch override)", isOn: .constant(true)).disabled(true)
+                        } else {
+                            Toggle("Outfits and Care", isOn: $molibooGameSystems)
+                                .accessibilityIdentifier("settings.labs.molibooGameSystems")
+                        }
+                    }
+                }
                 SettingsGroup(title: "Diagnostics", subtitle: "Debug builds only. For understanding a problem. Off is the normal state.") {
                     SettingsToggleCard {
                         Toggle("Debug overlay", isOn: $debugOverlays)

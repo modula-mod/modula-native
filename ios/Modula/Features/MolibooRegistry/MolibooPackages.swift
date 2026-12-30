@@ -299,18 +299,26 @@ final class MolibooPackageStore: @unchecked Sendable {
     }
 
     private func safe(_ s: String) -> String { String(s.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0) ? Character($0) : "_" }) }
+    private func validComponent(_ name: String) -> Bool {
+        !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && !name.contains("\\") && !name.contains("\0")
+    }
+
     func packageDir(_ id: String) -> URL { root.appendingPathComponent(safe(id), isDirectory: true) }
     func versionDir(_ id: String, _ v: String) -> URL { packageDir(id).appendingPathComponent(safe(v), isDirectory: true) }
 
     func index(_ id: String) -> MolibooPackageIndex {
         let url = packageDir(id).appendingPathComponent("index.json")
-        guard let data = try? Data(contentsOf: url), let i = try? JSONDecoder().decode(MolibooPackageIndex.self, from: data) else {
+        guard validComponent(id), let data = try? Data(contentsOf: url),
+              let i = try? JSONDecoder().decode(MolibooPackageIndex.self, from: data),
+              i.packageId == id, i.active.map(validComponent) != false, i.previous.map(validComponent) != false else {
             return MolibooPackageIndex(packageId: id, active: nil, previous: nil, history: [])
         }
         return i
     }
 
     func writeIndex(_ i: MolibooPackageIndex) throws {
+        guard validComponent(i.packageId), i.active.map(validComponent) != false,
+              i.previous.map(validComponent) != false else { throw MolibooPackageError.corrupt("index") }
         let dir = packageDir(i.packageId)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         try JSONEncoder().encode(i).write(to: dir.appendingPathComponent("index.json"), options: [.atomic])
@@ -325,6 +333,9 @@ final class MolibooPackageStore: @unchecked Sendable {
 
     /// Writes a verified container into a fresh staging directory. Nothing outside the package directory is touched.
     func stage(_ c: MolibooAssetPackContainer, descriptor: MolibooPackageDescriptor) throws -> URL {
+        guard validComponent(c.packageId), validComponent(c.version) else {
+            throw MolibooPackageError.corrupt("package identity")
+        }
         let staging = packageDir(c.packageId).appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         do {
@@ -345,6 +356,9 @@ final class MolibooPackageStore: @unchecked Sendable {
 
     /// Moves staging into its immutable version directory, then flips `active` with one atomic index write.
     func activate(staging: URL, packageId: String, version: String) throws -> MolibooPackageIndex {
+        guard validComponent(packageId), validComponent(version) else {
+            throw MolibooPackageError.corrupt("package identity")
+        }
         let dest = versionDir(packageId, version)
         defer { try? fm.removeItem(at: staging) }
         guard let (candidate, _) = readPatch(in: staging, id: packageId, version: version) else {
@@ -381,12 +395,16 @@ final class MolibooPackageStore: @unchecked Sendable {
         return i
     }
 
-    func rollback(_ id: String) throws -> MolibooPackageIndex {
+    func rollback(
+        _ id: String, validate: (MolibooPackageDescriptor, MolibooCharacterPatch) throws -> Void
+    ) throws -> MolibooPackageIndex {
         var i = index(id)
         guard let prev = i.previous, fm.fileExists(atPath: versionDir(id, prev).path) else { throw MolibooPackageError.nothingToRollBack }
-        guard prev != i.active, readPatch(in: versionDir(id, prev), id: id, version: prev) != nil else {
+        guard prev != i.active, let (descriptor, patch) = readPatch(in: versionDir(id, prev), id: id, version: prev) else {
             throw MolibooPackageError.corrupt("previous artwork")
         }
+        // Never retire the current art until the renderer accepts its replacement.
+        try validate(descriptor, patch)
         let broken = i.active
         i.active = prev
         i.previous = nil
@@ -396,7 +414,11 @@ final class MolibooPackageStore: @unchecked Sendable {
         return i
     }
 
-    func remove(_ id: String) throws { if fm.fileExists(atPath: packageDir(id).path) { try fm.removeItem(at: packageDir(id)) } }
+    func remove(_ id: String) throws {
+        guard validComponent(id), safe(id) == id else { throw MolibooPackageError.corrupt("package identity") }
+        do { try fm.removeItem(at: packageDir(id)) }
+        catch CocoaError.fileNoSuchFile { return } // Already removed.
+    }
 
     /// Bytes of one file in the active package, or nil when it is not installed.
     /// Paths that leave the package directory are refused. The caller draws the whole image; nothing here crops it.
@@ -781,7 +803,7 @@ final class MolibooPackageManager {
                 try store.remove(d.packageId)
                 throw MolibooPackageError.invalidPatch("activation health check failed. Using built-in artwork.")
             }
-            _ = try store.rollback(d.packageId)
+            _ = try store.rollback(d.packageId, validate: validateRestoredArtwork)
             status = .rolledBack(d.packageId)
             throw MolibooPackageError.invalidPatch("activation health check failed; previous version restored")
         }
@@ -825,10 +847,17 @@ final class MolibooPackageManager {
         return kind.palette.mid != Color.clear
     }
 
+    private func validateRestoredArtwork(_ descriptor: MolibooPackageDescriptor, _ patch: MolibooCharacterPatch) throws {
+        try MolibooPackageValidator.validate(patch: patch, descriptor: descriptor, registry: registry)
+        guard healthCheck?(patch) ?? Self.renders(patch) else {
+            throw MolibooPackageError.invalidPatch("previous artwork failed its display check")
+        }
+    }
+
     func rollback(_ packageId: String) {
         do {
             status = .rollingBack(packageId)
-            let i = try runtime.store.rollback(packageId)
+            let i = try runtime.store.rollback(packageId, validate: validateRestoredArtwork)
             runtime.reload()
             status = .rolledBack("\(packageId)@\(i.active ?? "built-in")")
             lastError = nil
@@ -840,9 +869,17 @@ final class MolibooPackageManager {
 
     /// Reclaims storage. The built-in artwork remains, so the character never disappears.
     func remove(_ packageId: String) {
-        try? runtime.store.remove(packageId)
-        runtime.reload()
-        status = installedVersions.isEmpty ? .notInstalled : .installed("ready")
+        do {
+            try runtime.store.remove(packageId)
+            runtime.reload()
+            status = installedVersions.isEmpty ? .notInstalled : .installed("ready")
+            lastError = nil
+        } catch {
+            runtime.reload()
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            lastError = message
+            status = .failed(message)
+        }
     }
 
     private static func decodeDescriptor(_ value: JSONValue) throws -> MolibooPackageDescriptor {

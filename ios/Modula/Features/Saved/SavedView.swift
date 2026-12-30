@@ -563,7 +563,7 @@ struct SavedView: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .modulaSystemSheetSize(.form)
     }
 
     /// Find 698 + 754: the real selected count rolls in the direction it

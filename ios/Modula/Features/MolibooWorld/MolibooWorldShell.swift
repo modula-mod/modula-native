@@ -65,9 +65,7 @@ struct MolibooShellPanel<Content: View>: View {
 
     private var header: some View {
         ZStack {
-            Capsule()
-                .fill(Color.primary.opacity(0.28))
-                .frame(width: 40, height: 5)
+            ModulaSheetHandle(topPadding: 0, bottomPadding: 0)
             HStack(spacing: ModulaSpacing.sm) {
                 Text(title)
                     .font(.headline)

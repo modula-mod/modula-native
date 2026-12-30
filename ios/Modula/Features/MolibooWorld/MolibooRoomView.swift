@@ -293,10 +293,10 @@ struct MolibooRoomView: View {
     }
 
     private func panelHandle(fullHeight: CGFloat) -> some View {
-        Capsule()
-            .fill(Color.primary.opacity(0.28))
-            .frame(width: 40, height: 5)
-            .padding(.vertical, 9)
+        ZStack {
+            ModulaSheetHandle(topPadding: ModulaSpacing.sm, bottomPadding: ModulaSpacing.sm)
+        }
+            .accessibilityElement(children: .ignore)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .gesture(panelDragGesture(fullHeight: fullHeight))
