@@ -2573,7 +2573,15 @@ enum ModulaBrowserWarmup {
     /// Replaceable (not a `let`): `clearBrowsingData()` swaps in a fresh
     /// instance, so a same-process account switch never keeps sharing the
     /// previous account's in-memory store at all.
-    private(set) static var privateStore: WKWebsiteDataStore = .nonPersistent()
+    // A wipe of an unused browser should not create a network process
+    // solely to throw away an empty, nonpersistent store.
+    private static var transientStore: WKWebsiteDataStore?
+    static var privateStore: WKWebsiteDataStore {
+        if let transientStore { return transientStore }
+        let store = WKWebsiteDataStore.nonPersistent()
+        transientStore = store
+        return store
+    }
 
     /// The persistent store: cookies and cached pages written to disk, shared
     /// across launches. Used only while the switch is on, and wiped when it
@@ -2593,7 +2601,11 @@ enum ModulaBrowserWarmup {
     /// Resolved per call, so the switch takes effect for the next open, not
     /// for a page already open. The shared process pool is unaffected:
     /// pool ≠ store — toggling never respawns the WebContent process.
-    static var sharedStore: WKWebsiteDataStore { persistentCacheEnabled ? persistentStore : privateStore }
+    static var sharedStore: WKWebsiteDataStore {
+        // Never hand the outgoing account's persistent data to a new page
+        // while WebKit is processing an erase.
+        persistentCacheEnabled && wipeTask == nil ? persistentStore : privateStore
+    }
     /// One process pool for every browser web view in the app. A fresh
     /// WKWebViewConfiguration gets its own default pool — i.e. its own cold
     /// WebContent process on every browser open — so every browser
@@ -2621,6 +2633,7 @@ enum ModulaBrowserWarmup {
     /// can overlap, and a slow earlier wipe must never land after a later
     /// one has finished and new browsing has begun.
     private static var wipeTask: Task<Void, Never>?
+    private static var wipeGeneration: UInt64 = 0
 
     /// The Settings toggle changed (the new value is already saved).
     /// Off erases the retained browsing data, persistent WebKit store
@@ -2637,7 +2650,7 @@ enum ModulaBrowserWarmup {
             ModulaBrowserExtensions.shared.clearSiteDecisions()
             return
         }
-        await wipeRetainedBrowsingData()
+        await beginWipe().value
     }
 
     /// Launch check. The toggle defaults off, so most people never turn
@@ -2648,7 +2661,7 @@ enum ModulaBrowserWarmup {
     /// nothing can use it in the meantime.
     static func enforceRetentionPolicy() async {
         guard !persistentCacheEnabled else { return }
-        await wipeRetainedBrowsingData()
+        await beginWipe().value
     }
 
     /// Settings, Links, Clear browsing data: everything the in-app
@@ -2659,7 +2672,9 @@ enum ModulaBrowserWarmup {
     /// It cannot clear Safari or data held by websites, and the
     /// Settings copy says so.
     static func clearBrowsingData() async {
-        await clearBrowsingData(includeReaderSettings: true)
+        resetReaderSettings()
+        ModulaBrowserExtensions.shared.clearAll()
+        await beginWipe().value
     }
 
     /// The account-change funnel: the same erase, including the
@@ -2667,14 +2682,17 @@ enum ModulaBrowserWarmup {
     /// Reader appearance, which is a device preference and survives an
     /// account change like the retention toggle itself.
     static func clearBrowsingDataForAccountChange() async {
-        await clearBrowsingData(includeReaderSettings: false)
+        await beginAccountChange().value
     }
 
-    private static func clearBrowsingData(includeReaderSettings: Bool) async {
-        ModulaBrowserPreload.discard()
-        if includeReaderSettings { resetReaderSettings() }
+    /// The account-change callback is synchronous. Detach the old stores
+    /// before returning to the run loop, even if a prior erase is pending.
+    @discardableResult
+    static func beginAccountChange() -> Task<Void, Never> {
+        ModulaBrowserPresenter.shared.dismissBrowser(then: {})
+        ModulaBrowserExtensions.shared.resetForAccountChange()
         ModulaBrowserExtensions.shared.clearAll()
-        await wipeRetainedBrowsingData()
+        return beginWipe()
     }
 
     /// Reader appearance and sites set to always use Reader.
@@ -2685,39 +2703,39 @@ enum ModulaBrowserWarmup {
         ModulaReaderAutoDomains.clear()
     }
 
-    private static func wipeRetainedBrowsingData() async {
+    private static func beginWipe() -> Task<Void, Never> {
         ModulaBrowserPreload.discard()
-        let previous = wipeTask
-        let task = Task { @MainActor in
-            await previous?.value
-            await Self.performWipeRetainedBrowsingData()
-        }
-        wipeTask = task
-        await task.value
-    }
-
-    private static func performWipeRetainedBrowsingData() async {
-        // Again, inside the serialised wipe: a preload requested while an
-        // earlier wipe ran must not load into a store about to be erased,
-        // or hand its page over afterwards.
-        ModulaBrowserPreload.discard()
+        warmView?.stopLoading()
+        warmView = nil
+        warmed = false
         ModulaBrowserHistory.clear() // history and reading positions
         ModulaReaderExactPosition.clearAll()
         ModulaBrowserSiteZoom.clear()
         ModulaReaderAutoDomains.clear()
         ModulaBrowserExtensions.shared.clearSiteDecisions()
-        // Drop the in-memory store itself before erasing it: emptying it
-        // is not enough for an account change, because every browser view
-        // in this process shares this one instance, and swapping first
-        // means a browser opened during the erase gets the fresh store.
-        let oldPrivateStore = privateStore
-        privateStore = .nonPersistent()
-        await oldPrivateStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-        await persistentStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        let oldPrivateStore = transientStore
+        transientStore = nil
+        let previous = wipeTask
+        wipeGeneration &+= 1
+        let generation = wipeGeneration
+        let task = Task { @MainActor in
+            await previous?.value
+            let types = WKWebsiteDataStore.allWebsiteDataTypes()
+            if let oldPrivateStore {
+                await oldPrivateStore.removeData(ofTypes: types, modifiedSince: .distantPast)
+            }
+            await persistentStore.removeData(ofTypes: types, modifiedSince: .distantPast)
+            if wipeGeneration == generation {
+                ModulaBrowserPreload.discard()
+                wipeTask = nil
+            }
+        }
+        wipeTask = task
+        return task
     }
 
     static func warm() {
-        guard !warmed else { return }
+        guard !warmed, wipeTask == nil else { return }
         warmed = true
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: makeConfiguration())
         view.loadHTMLString("<html></html>", baseURL: nil)
@@ -3196,6 +3214,7 @@ final class ModulaBrowserExtensions {
     /// extensionID → host → decision. Per-site permission (asked once) and per-site toggle.
     private(set) var siteDecisions: [String: [String: SiteDecision]] = ModulaBrowserExtensions.loadDecisions()
     @ObservationIgnored private var probed = false
+    @ObservationIgnored private var accountGeneration: UInt64 = 0
     @ObservationIgnored private var compiled: [String: WKContentRuleList] = [:]
 
     static let capabilitiesPath = "/v1/browser-extensions/capabilities"
@@ -3204,14 +3223,24 @@ final class ModulaBrowserExtensions {
     func probeIfNeeded(client: GreenfieldClient?) async {
         guard !probed, let client else { return }
         probed = true
-        guard let caps = try? await client.json("GET", path: Self.capabilitiesPath),
-              caps["enabled"]?.bool == true, (caps["schemaVersion"]?.int ?? 1) <= 1 else { return }
+        let generation = accountGeneration
+        guard let caps = try? await client.json("GET", path: Self.capabilitiesPath) else {
+            if generation == accountGeneration { probed = false }
+            return
+        }
+        guard generation == accountGeneration, caps["enabled"]?.bool == true, (caps["schemaVersion"]?.int ?? 1) <= 1 else { return }
         enabled = true
         await refreshCatalog(client: client)
     }
 
     func refreshCatalog(client: GreenfieldClient) async {
-        guard enabled, let value = try? await client.json("GET", path: Self.catalogPath) else { return }
+        guard enabled else { return }
+        let generation = accountGeneration
+        guard let value = try? await client.json("GET", path: Self.catalogPath) else {
+            if generation == accountGeneration { probed = false }
+            return
+        }
+        guard generation == accountGeneration else { return }
         let items = value["items"]?.array ?? value.array ?? []
         let decoded: [BrowserExtensionManifest] = items.compactMap { item in
             guard let data = try? JSONEncoder().encode(item) else { return nil }
@@ -3221,7 +3250,13 @@ final class ModulaBrowserExtensions {
         await compileRules()
     }
 
-    func resetForAccountChange() { probed = false; enabled = false; catalog = [] }
+    func resetForAccountChange() {
+        accountGeneration &+= 1
+        probed = false
+        enabled = false
+        catalog = []
+        compiled = [:]
+    }
 
     /// Site permissions name visited sites, so they are retained browsing
     /// data: erased when retention is turned off, at launch while it is
@@ -3355,12 +3390,14 @@ final class ModulaBrowserExtensions {
     // MARK: Storage / compile
 
     private func compileRules() async {
-        guard let store = WKContentRuleListStore.default() else { return }
+        let generation = accountGeneration
         for ext in catalog where installedIDs.contains(ext.id) {
             let key = ext.id + "@" + ext.version
             guard compiled[key] == nil, let rules = ext.blockRules, case .array(let array) = rules, !array.isEmpty, array.count <= 5_000,
                   let data = try? JSONEncoder().encode(rules), let json = String(data: data, encoding: .utf8) else { continue }
+            guard let store = WKContentRuleListStore.default() else { return }
             if let list = try? await store.compileContentRuleList(forIdentifier: "modula.ext." + key, encodedContentRuleList: json) {
+                guard generation == accountGeneration, installedIDs.contains(ext.id) else { return }
                 compiled[key] = list
             }
         }

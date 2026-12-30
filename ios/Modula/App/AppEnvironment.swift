@@ -387,7 +387,7 @@ final class AppEnvironment {
                     self.navigation.resetAllForSignOut()
                     self.gate.clearPendingDestination()
                     ModulaIntentInbox.clear()
-                    Task { await ModulaBrowserWarmup.clearBrowsingDataForAccountChange() }
+                    ModulaBrowserWarmup.beginAccountChange()
                     self.accountScopeWasReset = true
                 }
                 if account != nil, self.accountScopeWasReset {
