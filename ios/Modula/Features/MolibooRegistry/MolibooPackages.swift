@@ -346,24 +346,53 @@ final class MolibooPackageStore: @unchecked Sendable {
     /// Moves staging into its immutable version directory, then flips `active` with one atomic index write.
     func activate(staging: URL, packageId: String, version: String) throws -> MolibooPackageIndex {
         let dest = versionDir(packageId, version)
-        if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: staging) }   // immutable: same version already present
-        else { try fm.moveItem(at: staging, to: dest) }
+        defer { try? fm.removeItem(at: staging) }
+        guard let (candidate, _) = readPatch(in: staging, id: packageId, version: version) else {
+            throw MolibooPackageError.corrupt("staging")
+        }
+        let backup = packageDir(packageId).appendingPathComponent(".replaced-\(UUID().uuidString)")
+        let replacing = fm.fileExists(atPath: dest.path)
+        if replacing {
+            // Repair only the same immutable artifact. An unreadable descriptor
+            // needs explicit removal before its version can be installed again.
+            let data = try Data(contentsOf: dest.appendingPathComponent("descriptor.json"))
+            let prior = try JSONDecoder().decode(MolibooPackageDescriptor.self, from: data)
+            guard prior.packageId == packageId, prior.version == version,
+                  prior.artifact.sha256 == candidate.artifact.sha256 else {
+                throw MolibooPackageError.corrupt("version conflict")
+            }
+            try fm.moveItem(at: dest, to: backup)
+        }
         var i = index(packageId)
-        if i.active != version { i.previous = i.active }
+        if i.active != version, activePatch(packageId) != nil { i.previous = i.active }
         i.active = version
         if !i.history.contains(version) { i.history.append(version) }
-        try writeIndex(i)
+        var moved = false
+        do {
+            try fm.moveItem(at: staging, to: dest)
+            moved = true
+            try writeIndex(i)
+        } catch {
+            if moved { try fm.moveItem(at: dest, to: staging) }
+            if replacing { try fm.moveItem(at: backup, to: dest) }
+            throw error
+        }
+        if replacing { try? fm.removeItem(at: backup) }
         return i
     }
 
     func rollback(_ id: String) throws -> MolibooPackageIndex {
         var i = index(id)
         guard let prev = i.previous, fm.fileExists(atPath: versionDir(id, prev).path) else { throw MolibooPackageError.nothingToRollBack }
+        guard prev != i.active, readPatch(in: versionDir(id, prev), id: id, version: prev) != nil else {
+            throw MolibooPackageError.corrupt("previous artwork")
+        }
         let broken = i.active
         i.active = prev
         i.previous = nil
+        if let broken { i.history.removeAll { $0 == broken } }
         try writeIndex(i)
-        if let broken, broken != prev { try? fm.removeItem(at: versionDir(id, broken)); i.history.removeAll { $0 == broken }; try writeIndex(i) }
+        if let broken { try? fm.removeItem(at: versionDir(id, broken)) }
         return i
     }
 
@@ -385,11 +414,16 @@ final class MolibooPackageStore: @unchecked Sendable {
     func activePatch(_ id: String) -> (MolibooPackageDescriptor, MolibooCharacterPatch)? {
         let i = index(id)
         guard let v = i.active else { return nil }
-        let dir = versionDir(id, v)
+        return readPatch(in: versionDir(id, v), id: id, version: v)
+    }
+
+    private func readPatch(in dir: URL, id: String, version: String) -> (MolibooPackageDescriptor, MolibooCharacterPatch)? {
         guard let dd = try? Data(contentsOf: dir.appendingPathComponent("descriptor.json")),
               let d = try? JSONDecoder().decode(MolibooPackageDescriptor.self, from: dd),
               let pd = try? Data(contentsOf: dir.appendingPathComponent("character.json")),
-              let p = try? JSONDecoder().decode(MolibooCharacterPatch.self, from: pd) else { return nil }
+              let p = try? JSONDecoder().decode(MolibooCharacterPatch.self, from: pd),
+              d.packageId == id, d.version == version, p.characterId == d.moliboo.characterId,
+              p.schemaVersion == MolibooCharacterPatch.schemaVersion else { return nil }
         return (d, p)
     }
 
@@ -648,7 +682,11 @@ final class MolibooPackageManager {
     }
 
     var installedVersions: [String: String] {
-        Dictionary(uniqueKeysWithValues: runtime.store.installedPackageIDs().compactMap { id in runtime.store.index(id).active.map { (id, $0) } })
+        var result = [String: String]()
+        for id in runtime.store.installedPackageIDs() {
+            result[id] = runtime.store.activePatch(id)?.0.version
+        }
+        return result
     }
 
     func storageBytes() -> Int64 { runtime.store.sizeOnDisk() }
@@ -738,8 +776,12 @@ final class MolibooPackageManager {
         let healthy = store.activePatch(d.packageId).map { healthCheck?($0.1) ?? Self.renders($0.1) } ?? false
         if !healthy {
             status = .rollingBack(d.packageId)
-            if (try? store.rollback(d.packageId)) == nil { try? store.remove(d.packageId) }
-            runtime.reload()
+            defer { runtime.reload() }
+            if store.index(d.packageId).previous == nil {
+                try store.remove(d.packageId)
+                throw MolibooPackageError.invalidPatch("activation health check failed. Using built-in artwork.")
+            }
+            _ = try store.rollback(d.packageId)
             status = .rolledBack(d.packageId)
             throw MolibooPackageError.invalidPatch("activation health check failed; previous version restored")
         }
@@ -827,7 +869,13 @@ final class MolibooPackageManager {
         var order: [MolibooPackageDescriptor] = []
         var visiting = Set<String>(), done = Set<String>()
         func visit(_ descriptor: MolibooPackageDescriptor) async throws {
-            if done.contains(descriptor.packageId) || installedVersions[descriptor.packageId] == descriptor.version { return }
+            if done.contains(descriptor.packageId) { return }
+            if let (current, _) = runtime.store.activePatch(descriptor.packageId), current.version == descriptor.version {
+                guard current.artifact.sha256 == descriptor.artifact.sha256 else {
+                    throw MolibooPackageError.corrupt("version conflict")
+                }
+                return
+            }
             if !visiting.insert(descriptor.packageId).inserted { throw MolibooPackageError.dependencyCycle(descriptor.packageId) }
             for dependency in descriptor.dependencies {
                 guard let candidate = latestByPackage[dependency.packageId] else { throw MolibooPackageError.dependency(dependency.packageId) }

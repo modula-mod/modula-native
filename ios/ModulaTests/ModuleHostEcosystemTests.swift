@@ -87,6 +87,95 @@ final class ModuleHostEcosystemTests: XCTestCase {
         XCTAssertEqual(controller.lastRollbackReason, "health")
     }
 
+    func testFailedActivationKeepsBothGoodSlots() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        let account = "one"
+        let id = "digital.modula.basic"
+        func install(_ version: String, activate: Bool = true) throws {
+            _ = try controller.installLocalPackage(
+                accountID: account, moduleId: id, version: version, releaseId: version,
+                frontend: Self.frontend(title: version, version: version),
+                hostManifest: Self.manifest(id, version), activate: activate
+            )
+        }
+        func checkSlots(_ active: String?, _ previous: String?) {
+            XCTAssertEqual(controller.active(accountID: account, moduleId: id)?.releaseId, active)
+            XCTAssertEqual(controller.store.release(in: .previousGood, accountID: account, moduleId: id)?.releaseId, previous)
+            let index = controller.store.index(accountID: account, moduleId: id)
+            XCTAssertEqual(index.activeReleaseId, active)
+            XCTAssertEqual(index.previousGoodReleaseId, previous)
+        }
+        controller.failNextActivationHealth = true
+        XCTAssertThrowsError(try install("0.1.0"))
+        checkSlots(nil, nil)
+        try install("0.1.0")
+        try install("0.1.1")
+        XCTAssertThrowsError(try controller.activate(accountID: account, moduleId: id))
+        checkSlots("0.1.1", "0.1.0")
+        controller.failNextActivationHealth = true
+        XCTAssertThrowsError(try install("0.1.2"))
+        checkSlots("0.1.1", "0.1.0")
+        try install("0.1.2", activate: false)
+        let staged = controller.store.slotURL(accountID: account, moduleId: id, slot: .staged)
+        try Data("incomplete".utf8).write(to: staged.appendingPathComponent("release.json"))
+        XCTAssertThrowsError(try controller.activate(accountID: account, moduleId: id))
+        checkSlots("0.1.1", "0.1.0")
+    }
+
+    func testRestoreRejectsDamagedPreviousAndPreservesCurrent() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        let id = "digital.modula.basic"
+        for version in ["0.1.0", "0.1.1"] {
+            _ = try controller.installLocalPackage(
+                accountID: "one", moduleId: id, version: version, releaseId: version,
+                frontend: Self.frontend(title: version, version: version), hostManifest: Self.manifest(id, version))
+            if version == "0.1.0" {
+                XCTAssertNil(try controller.rollback(accountID: "one", moduleId: id, reason: "missing"))
+            }
+        }
+        let old = controller.store.slotURL(accountID: "one", moduleId: id, slot: .previousGood)
+        for file in ["frontend.manifest.json", "release.json"] {
+            try Data("incomplete".utf8).write(to: old.appendingPathComponent(file))
+            XCTAssertThrowsError(try controller.rollback(accountID: "one", moduleId: id, reason: "damaged"))
+            XCTAssertEqual(controller.active(accountID: "one", moduleId: id)?.version, "0.1.1")
+            XCTAssertEqual(controller.store.index(accountID: "one", moduleId: id).activeReleaseId, "0.1.1")
+        }
+    }
+
+    func testIndexWriteFailureUnwindsActivationMoves() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        let id = "digital.modula.basic"
+        for version in ["0.1.0", "0.1.1", "0.1.2"] {
+            _ = try controller.installLocalPackage(
+                accountID: "one", moduleId: id, version: version, releaseId: version,
+                frontend: Self.frontend(title: version, version: version), hostManifest: Self.manifest(id, version),
+                activate: version != "0.1.2")
+        }
+        let directory = controller.store.moduleRoot(accountID: "one", moduleId: id)
+        try withExtendedLifetime(WebGameSessionPin(directory)) {
+            XCTAssertThrowsError(try controller.activate(accountID: "one", moduleId: id)) {
+                XCTAssertEqual($0 as? ModuleActivationError, .activeSession)
+            }
+            XCTAssertThrowsError(try controller.rollback(accountID: "one", moduleId: id, reason: "busy")) {
+                XCTAssertEqual($0 as? ModuleActivationError, .activeSession)
+            }
+        }
+        let index = directory.appendingPathComponent("index.json")
+        try FileManager.default.removeItem(at: index)
+        try FileManager.default.createDirectory(at: index, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try controller.activate(accountID: "one", moduleId: id))
+        XCTAssertEqual(controller.active(accountID: "one", moduleId: id)?.version, "0.1.1")
+        XCTAssertEqual(controller.store.release(in: .previousGood, accountID: "one", moduleId: id)?.version, "0.1.0")
+        XCTAssertEqual(controller.store.release(in: .staged, accountID: "one", moduleId: id)?.version, "0.1.2")
+    }
+
+
     func testBadStagedReleaseKeepsActive() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("modula-cache-\(UUID().uuidString)", isDirectory: true)
         let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
