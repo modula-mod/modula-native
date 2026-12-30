@@ -309,47 +309,71 @@ final class ModuleArtifactStore: @unchecked Sendable {
     }
     #endif
 
-    /// ACTIVE ← STAGED, previous ACTIVE becomes PREVIOUS_GOOD.
+    /// ACTIVE ← STAGED. An absent or unreadable candidate must never move ACTIVE.
     func activateStaged(accountID: String, moduleId: String) throws -> ModuleCachedRelease {
-        let staged = slotURL(accountID: accountID, moduleId: moduleId, slot: .staged)
-        let active = slotURL(accountID: accountID, moduleId: moduleId, slot: .active)
-        let previous = slotURL(accountID: accountID, moduleId: moduleId, slot: .previousGood)
-        guard fileManager.fileExists(atPath: staged.path) else { throw ModuleActivationError.missingStaged }
-        if fileManager.fileExists(atPath: previous.path) { try fileManager.removeItem(at: previous) }
-        if fileManager.fileExists(atPath: active.path) {
-            try fileManager.moveItem(at: active, to: previous)
+        guard let staged = release(in: .staged, accountID: accountID, moduleId: moduleId) else {
+            throw ModuleActivationError.missingStaged
         }
-        try fileManager.moveItem(at: staged, to: active)
-        guard let release = release(in: .active, accountID: accountID, moduleId: moduleId) else {
-            try rollbackToPreviousGood(accountID: accountID, moduleId: moduleId)
-            throw ModuleActivationError.activationHealth
-        }
-        var current = index(accountID: accountID, moduleId: moduleId)
-        current.previousGoodReleaseId = current.activeReleaseId
-        current.activeReleaseId = release.releaseId
-        current.stagedReleaseId = nil
-        try writeIndex(current)
-        ModuleInstallationChanges.shared.record()
-        return release
+        return try promote(staged)
     }
 
     @discardableResult
     func rollbackToPreviousGood(accountID: String, moduleId: String) throws -> ModuleCachedRelease? {
+        let path = slotURL(accountID: accountID, moduleId: moduleId, slot: .previousGood)
+        guard fileManager.fileExists(atPath: path.path) else { return nil }
+        guard let previous = release(in: .previousGood, accountID: accountID, moduleId: moduleId) else {
+            throw ModuleActivationError.activationHealth
+        }
+        _ = try frontendData(for: previous)
+        if previous.gameSha256 != nil { _ = try verifiedGameEntry(for: previous) }
+        return try promote(previous)
+    }
+
+    /// Keep displaced files until the new index has been written. Undo only
+    /// moves made by this attempt. A failed operation is not a request to
+    /// restore a different release.
+    private func promote(_ candidate: ModuleCachedRelease) throws -> ModuleCachedRelease {
+        let accountID = candidate.accountID
+        let moduleId = candidate.moduleId
+        let root = moduleRoot(accountID: accountID, moduleId: moduleId)
+        guard !WebGameSessionPins.shared.contains(root) else { throw ModuleActivationError.activeSession }
         let active = slotURL(accountID: accountID, moduleId: moduleId, slot: .active)
         let previous = slotURL(accountID: accountID, moduleId: moduleId, slot: .previousGood)
-        guard fileManager.fileExists(atPath: previous.path) else { return release(in: .active, accountID: accountID, moduleId: moduleId) }
-        let broken = slotURL(accountID: accountID, moduleId: moduleId, slot: .staged)
-            .deletingLastPathComponent().appendingPathComponent("BROKEN-\(UUID().uuidString)", isDirectory: true)
-        if fileManager.fileExists(atPath: active.path) {
-            try fileManager.moveItem(at: active, to: broken)
+        let displaced = root.appendingPathComponent("DISPLACED-\(UUID().uuidString)", isDirectory: true)
+        var moves: [(source: URL, destination: URL)] = []
+        func move(_ source: URL, _ destination: URL) throws {
+            try fileManager.moveItem(at: source, to: destination)
+            moves.append((source, destination))
         }
-        try fileManager.moveItem(at: previous, to: active)
+        let installing = candidate.slot == .staged
+        let old = release(in: .active, accountID: accountID, moduleId: moduleId)
         var current = index(accountID: accountID, moduleId: moduleId)
-        current.activeReleaseId = release(in: .active, accountID: accountID, moduleId: moduleId)?.releaseId
-        current.previousGoodReleaseId = nil
-        try writeIndex(current)
-        ModuleInstallationChanges.shared.record()
-        return release(in: .active, accountID: accountID, moduleId: moduleId)
+        do {
+            if installing, old != nil, fileManager.fileExists(atPath: previous.path) {
+                try move(previous, displaced)
+            }
+            if fileManager.fileExists(atPath: active.path) {
+                try move(active, installing && old != nil ? previous : displaced)
+            }
+            try move(candidate.directory, active)
+            guard let promoted = release(in: .active, accountID: accountID, moduleId: moduleId),
+                  promoted.releaseId == candidate.releaseId,
+                  promoted.frontendSha256 == candidate.frontendSha256 else {
+                throw ModuleActivationError.activationHealth
+            }
+            current.activeReleaseId = promoted.releaseId
+            current.previousGoodReleaseId = release(in: .previousGood, accountID: accountID, moduleId: moduleId)?.releaseId
+            if installing { current.stagedReleaseId = nil }
+            try writeIndex(current)
+            ModuleInstallationChanges.shared.record()
+            if fileManager.fileExists(atPath: displaced.path) { try? fileManager.removeItem(at: displaced) }
+            return promoted
+        } catch {
+            for step in moves.reversed() {
+                try fileManager.moveItem(at: step.destination, to: step.source)
+            }
+            throw error
+        }
     }
 
     /// Drops one account's cached releases for a module. Does not touch any other module or account.
@@ -405,10 +429,7 @@ final class ModuleArtifactStore: @unchecked Sendable {
     }
 
     private func atomicWrite(_ data: Data, to url: URL) throws {
-        let temp = url.appendingPathExtension("tmp")
-        try data.write(to: temp, options: .atomic)
-        if fileManager.fileExists(atPath: url.path) { try fileManager.removeItem(at: url) }
-        try fileManager.moveItem(at: temp, to: url)
+        try data.write(to: url, options: .atomic)
     }
 
     private func safe(_ value: String) -> String {
@@ -625,7 +646,7 @@ enum ModuleActivationError: Error, Equatable, LocalizedError {
         case .incompatible: "This module is not compatible with this version of modula."
         case .permissionReviewRequired: "This release needs a permission review before it can open."
         case .wrongAccount: "This cached module belongs to another account."
-        case .activeSession: "Close the running game before removing its download."
+        case .activeSession: "Close the running game before changing its download."
         }
     }
 }

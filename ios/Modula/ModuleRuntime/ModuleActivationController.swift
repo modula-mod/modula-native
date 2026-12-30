@@ -206,22 +206,20 @@ final class ModuleActivationController {
                 recordAudit(accountID: accountID, moduleId: moduleId, reason: "digest-rejected")
                 throw error
             }
-        }
-        let release: ModuleCachedRelease
-        do {
-            release = try store.activateStaged(accountID: accountID, moduleId: moduleId)
-        } catch {
-            recordAudit(accountID: accountID, moduleId: moduleId, reason: error.localizedDescription)
-            _ = try? store.rollbackToPreviousGood(accountID: accountID, moduleId: moduleId)
-            throw error
+        } else {
+            throw ModuleActivationError.missingStaged
         }
         if failNextActivationHealth {
             failNextActivationHealth = false
-            _ = try store.rollbackToPreviousGood(accountID: accountID, moduleId: moduleId)
             recordAudit(accountID: accountID, moduleId: moduleId, reason: "activation-health")
             throw ModuleActivationError.activationHealth
         }
-        return release
+        do {
+            return try store.activateStaged(accountID: accountID, moduleId: moduleId)
+        } catch {
+            recordAudit(accountID: accountID, moduleId: moduleId, reason: error.localizedDescription)
+            throw error
+        }
     }
 
     func recordAudit(accountID: String, moduleId: String, reason: String) {
