@@ -174,6 +174,63 @@ final class ModuleHostEcosystemTests: XCTestCase {
         }
     }
 
+    func testInterruptedInstallAndRestoreRecoverOnFirstRead() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let id = "digital.modula.basic"
+        for restoring in [false, true] {
+            let count = restoring ? 2 : 3
+            // Stop before any move, after each move and after the index commit.
+            for step in 0...(count + 1) {
+                let account = "\(restoring)-\(step)"
+                let store = ModuleArtifactStore(root: root)
+                let controller = ModuleActivationController(store: store)
+                for version in ["0.1.0", "0.1.1", "0.1.2"] {
+                    _ = try controller.installLocalPackage(
+                        accountID: account, moduleId: id, version: version, releaseId: version,
+                        frontend: Self.frontend(title: version, version: version), hostManifest: Self.manifest(id, version),
+                        activate: version != "0.1.2")
+                }
+                let base = store.moduleRoot(accountID: account, moduleId: id)
+                let token = UUID()
+                let marker = base.appendingPathComponent("promotion.json")
+                let plan: [String: Any] = [
+                    "id": token.uuidString, "candidate": restoring ? "PREVIOUS_GOOD" : "STAGED",
+                    "hadActive": true, "keepActive": !restoring, "displacedPrevious": !restoring
+                ]
+                var index = store.index(accountID: account, moduleId: id)
+                try JSONSerialization.data(withJSONObject: plan).write(to: marker)
+                let tmp = "DISPLACED-" + token.uuidString
+                let moves = restoring
+                    ? [("ACTIVE", tmp), ("PREVIOUS_GOOD", "ACTIVE")]
+                    : [("PREVIOUS_GOOD", tmp), ("ACTIVE", "PREVIOUS_GOOD"), ("STAGED", "ACTIVE")]
+                for (from, to) in moves.prefix(step) {
+                    try fm.moveItem(at: base.appendingPathComponent(from), to: base.appendingPathComponent(to))
+                }
+                let committed = step > count
+                if committed {
+                    index.promotionID = token
+                    index.activeReleaseId = restoring ? "0.1.0" : "0.1.2"
+                    index.previousGoodReleaseId = restoring ? nil : "0.1.1"
+                    if !restoring { index.stagedReleaseId = nil }
+                    try JSONEncoder().encode(index).write(to: base.appendingPathComponent("index.json"), options: .atomic)
+                }
+                let reopened = ModuleArtifactStore(root: root)
+                for slot in [ModuleCacheSlot.active, .previousGood, .staged] {
+                    let actual = reopened.release(in: slot, accountID: account, moduleId: id)
+                    let expected = slot == .active ? index.activeReleaseId
+                        : (slot == .previousGood ? index.previousGoodReleaseId : index.stagedReleaseId)
+                    XCTAssertEqual(actual?.releaseId, expected, "\(account) / \(slot)")
+                    if let actual { XCTAssertNoThrow(try reopened.frontendData(for: actual)) }
+                }
+                XCTAssertEqual(reopened.index(accountID: account, moduleId: id), index)
+                XCTAssertFalse(fm.fileExists(atPath: marker.path))
+                XCTAssertFalse(fm.fileExists(atPath: base.appendingPathComponent(tmp).path))
+            }
+        }
+    }
+
     func testIndexWriteFailureUnwindsActivationMoves() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -182,8 +182,10 @@ final class ModuleActivationController {
     }
 
     func activate(accountID: String, moduleId: String) throws -> ModuleCachedRelease {
-        if let staged = store.release(in: .staged, accountID: accountID, moduleId: moduleId) {
-            do {
+        var reason: String?
+        do {
+            return try store.activateStaged(accountID: accountID, moduleId: moduleId) { staged in
+                reason = "digest-rejected"
                 let data = try store.frontendData(for: staged)
                 if staged.frontendMediaType == RNContributionPackage.mediaType {
                     guard staged.hostManifest.runtime == "react-native",
@@ -202,22 +204,15 @@ final class ModuleActivationController {
                 } else {
                     throw ModuleActivationError.incompatible
                 }
-            } catch {
-                recordAudit(accountID: accountID, moduleId: moduleId, reason: "digest-rejected")
-                throw error
+                if failNextActivationHealth {
+                    failNextActivationHealth = false
+                    reason = "activation-health"
+                    throw ModuleActivationError.activationHealth
+                }
+                reason = nil
             }
-        } else {
-            throw ModuleActivationError.missingStaged
-        }
-        if failNextActivationHealth {
-            failNextActivationHealth = false
-            recordAudit(accountID: accountID, moduleId: moduleId, reason: "activation-health")
-            throw ModuleActivationError.activationHealth
-        }
-        do {
-            return try store.activateStaged(accountID: accountID, moduleId: moduleId)
         } catch {
-            recordAudit(accountID: accountID, moduleId: moduleId, reason: error.localizedDescription)
+            recordAudit(accountID: accountID, moduleId: moduleId, reason: reason ?? error.localizedDescription)
             throw error
         }
     }
