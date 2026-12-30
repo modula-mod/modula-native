@@ -445,7 +445,7 @@ final class MolibooSoundFenceSession {
     }
 
     func load(client: GreenfieldClient, accountID: String?) async {
-        await load(accountID: accountID) { @MainActor (method, path, body) in
+        await load(accountID: accountID) { @MainActor method, path, body in
             try await client.authenticatedJSON(method, path: path, body: body)
         }
     }
