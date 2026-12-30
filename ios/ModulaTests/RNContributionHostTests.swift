@@ -880,11 +880,16 @@ final class RNLocalImportHarnessTests: XCTestCase {
         }
         XCTAssertThrowsError(try StudioLocalCopy.readPair([json], placement: .module))
         XCTAssertThrowsError(try StudioLocalCopy.readPair([js, js], placement: .module))
-        try (bundle + Data("// changed".utf8)).write(to: js)
+        let changed = bundle + Data("// changed".utf8)
+        try changed.write(to: js)
+        XCTAssertEqual(try StudioPackage.bytes(js, limit: changed.count), changed)
+        XCTAssertThrowsError(try StudioPackage.bytes(js, limit: changed.count - 1))
         XCTAssertThrowsError(try StudioLocalCopy.readPair([js, json], placement: .module)) {
             XCTAssertEqual($0 as? RNLocalImportError,
-                .bundleRefused(RNLocalImportHarness.describe(.digestMismatch)))
+                .bundleRefused(RNLocalImportHarness.describe(.digestMismatch)), "Unexpected error: \(String(describing: $0))")
         }
+        try bundle.write(to: js)
+        XCTAssertEqual(try StudioLocalCopy.readPair([js, json], placement: .panel), copy)
         try Data(repeating: 0, count: RNLocalImportHarness.maximumDescriptorBytes + 1).write(to: json)
         XCTAssertThrowsError(try StudioLocalCopy.readPair([js, json], placement: .module))
         XCTAssertEqual(copy.bundle, bundle)

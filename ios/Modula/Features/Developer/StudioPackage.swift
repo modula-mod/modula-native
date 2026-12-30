@@ -33,13 +33,24 @@ struct StudioPackage: Identifiable, Equatable, Sendable {
     static func bytes(_ url: URL, limit: Int) throws -> Data {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard url.isFileURL else { throw StudioFailure.file }
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        guard values.isRegularFile == true, let size = values.fileSize, size > 0, size <= limit
+        guard url.isFileURL, limit > 0,
+              try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
         else { throw StudioFailure.file }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        guard let data = try handle.read(upToCount: limit + 1), data.count == size else { throw StudioFailure.file }
+        // Files can reuse a URL after an export. Its cached resource size can
+        // describe the previous bundle, so measure the file we actually opened.
+        let size = try handle.seekToEnd()
+        guard size > 0, size <= UInt64(limit) else { throw StudioFailure.file }
+        try handle.seek(toOffset: 0)
+        var data = Data()
+        data.reserveCapacity(Int(size))
+        while data.count < Int(size) {
+            let count = min(256 * 1024, Int(size) - data.count)
+            guard let chunk = try handle.read(upToCount: count), !chunk.isEmpty else { throw StudioFailure.file }
+            data.append(chunk)
+        }
+        guard try handle.seekToEnd() == size else { throw StudioFailure.file }
         return data
     }
 
