@@ -343,6 +343,14 @@ jobs:
             -only-testing:ModulaTests/BuilderSigningTests \
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testRepairKeepsVerifiedFallbackAndRefusesMismatchedMetadata \
             -only-testing:ModulaTests/MOL03PackageTests/testRemovalFailureKeepsArtworkAndSuccessfulRetryClearsError \
+            -only-testing:ModulaTests/ModuleVersionSwitchStoreTests/testVersionReviewCannotFollowTheSameAccountIntoANewSession \
+            -only-testing:ModulaTests/ModuleVersionSwitchStoreTests/testStaleSessionCannotEnableOrSendRemovalCredentials \
+            -only-testing:ModulaTests/ModuleVersionSwitchStoreTests/testRemovalNeverReenablesADisabledModuleWhileWaitingForDeletion \
+            -only-testing:ModulaTests/ProductHubLayoutTests/testDownloadedRNExplainsTheRestrictionBeforeReviewAndPreservesAnOlderInstall \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testIncompleteScopesCannotRemoveAnAccountOrSharedRuntime \
+            -only-testing:ModulaTests/MolibooDistrictsTests/testGamePanelsRejectDepartedSessionsBeforeLoadingOrWriting \
+            -only-testing:ModulaTests/MolibooDistrictsTests/testGamePanelsDistinguishMissingServiceFromInvalidContent \
+            -only-testing:ModulaTests/ProductHubLayoutTests/testOnlyValidInstallationListsProveAbsenceAndLegacyRowsCannotRun \
             -only-testing:ModulaTests/ProductHubLayoutTests/testExplicitlyUnverifiedSummaryOverridesInstallableFlag \
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testInterruptedInstallAndRestoreRecoverOnFirstRead \
             -only-testing:ModulaTests/ModuleHostEcosystemTests/testFailedActivationKeepsBothGoodSlots \
@@ -379,7 +387,8 @@ jobs:
       # Each test-without-building invocation launches a new XCTest host.
       # Keep the booted simulator. Shutting down the device here previously
       # blocked the runner before the second host even launched.
-      - name: Test without building
+      - name: Run unit tests outside the WebKit store suite
+        id: unit
         # A Studio failure still fails the job. Always collect the rest of the test results.
         if: ${{ !cancelled() && steps.studio.outcome != 'skipped' }}
         timeout-minutes: 45
@@ -413,6 +422,7 @@ jobs:
             -parallel-testing-enabled NO \
             -resultBundlePath artifacts/unit-tests.xcresult \
             -only-testing:ModulaTests \
+            -skip-testing:ModulaTests/BrowserCacheSwitchTests \
             -skip-testing:ModulaTests/GreenfieldAuthContractTests \
             -skip-testing:ModulaTests/GreenfieldBridgeIntegrationTests \
             -skip-testing:ModulaTests/DiscoverGreenfieldContractTests \
@@ -420,6 +430,44 @@ jobs:
             -default-test-execution-time-allowance 300 \
             -maximum-test-execution-time-allowance 600 \
             2>&1 | tee artifacts/logs/unit-tests.log
+
+          # Preserve the unit run before launching the isolated WebKit host.
+          grep -q 'TEST EXECUTE SUCCEEDED' artifacts/logs/unit-tests.log
+          grep -qE 'Executed [1-9][0-9]* tests?,' artifacts/logs/unit-tests.log
+
+      - name: Save unit test log before running WebKit
+        if: ${{ !cancelled() && steps.unit.outcome != 'skipped' }}
+        timeout-minutes: 5
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unit-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/logs/unit-tests.log
+          if-no-files-found: error
+          retention-days: 14
+
+      # The account-switch suite exercises real WebKit data stores. Run
+      # every case in a fresh host so a stall here cannot hide other results.
+      - name: Require all browser cache and account-switch tests
+        if: ${{ !cancelled() && steps.unit.outcome != 'skipped' }}
+        timeout-minutes: 25
+        env:
+          DEVICE_ID: ${{ steps.sim.outputs.udid }}
+          TEST_PLAN: ${{ steps.sim.outputs.plan }}
+          TEST_RUNNER_MODULA_HOSTED_CI: "1"
+        run: |
+          set -euo pipefail
+          xcodebuild test-without-building \
+            -xctestrun "$TEST_PLAN" \
+            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+            -destination-timeout 180 \
+            -parallel-testing-enabled NO \
+            -resultBundlePath artifacts/browser.xcresult \
+            -only-testing:ModulaTests/BrowserCacheSwitchTests \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 180 \
+            -maximum-test-execution-time-allowance 300 \
+            2>&1 | tee artifacts/logs/browser.log
+          python3 scripts/verify-focused-ios.py artifacts/logs/browser.log --browser
 
       - name: Upload xcresult
         if: always()

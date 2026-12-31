@@ -10,6 +10,15 @@ passed = Counter((suite, name) for suite, name, status in cases if status == "pa
 bad = [(suite, name, state) for suite, name, state in cases if state != "passed"]
 if bad or not passed or any(count != 1 for count in passed.values()):
     sys.exit(f"Expected one clean result per focused test. Passed {len(passed)}, other results {bad}")
+if sys.argv[2:] == ["--browser"]:
+    suite = "BrowserCacheSwitchTests"
+    source = Path(f"ios/ModulaTests/{suite}.swift").read_text()
+    expected = {(suite, name) for name in re.findall(r"^\s*func (test\w+)\(", source, re.MULTILINE)}
+    if len(expected) < 17 or set(passed) != expected:
+        sys.exit(f"Browser test coverage mismatch. Missing {sorted(expected - set(passed))}, extra {sorted(set(passed) - expected)}")
+    print(f"Verified {len(passed)} distinct passing WebKit tests")
+    sys.exit(0)
+
 workflow = Path(".github/workflows/ios-unit-tests.yml").read_text()
 section = workflow.split("id: studio\n", 1)[1].split("      - name:", 1)[0]
 selectors = re.findall(r"-only-testing:ModulaTests/(\w+)/(\w+)", section)
