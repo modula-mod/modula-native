@@ -246,6 +246,8 @@ enum AccountScopedDefaultsPurge {
         // Moliboo care / life, one slot per character kind ID
         "moliboo.care.v1.",
         "moliboo.life.v1.",
+        // Treat Catch and Memory Match keep local scores on this phone.
+        "moliboo.game.best.",
         "moliboo.greeting.shown.",
         "moliboo.genesis.completed.v1.",
         // Birth journey answers + hand-ticked starter plan, one slot per

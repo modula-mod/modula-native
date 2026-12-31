@@ -69,7 +69,8 @@ final class AccountScopedDefaultsPurgeTests: XCTestCase {
         }
         // Seed one sample per prefix family (two samples for the
         // per-identity families, as two accounts would have left behind).
-        var prefixSamples: [String] = []
+        // Include actual mini-game keys even if a future prefix edit omits them.
+        var prefixSamples = MolibooMiniGame.allCases.map(\.bestKey)
         for prefix in AccountScopedDefaultsPurge.accountKeyPrefixes {
             prefixSamples.append(prefix + "sample-one")
             prefixSamples.append(prefix + "sample-two")

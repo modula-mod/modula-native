@@ -6,6 +6,7 @@ import RealityKit
 /// so the active Moliboo remains visible on stage at all times.
 struct MolibooLivingStudioView: View {
     let characterID: String
+    @Environment(AppEnvironment.self) private var app
 
     enum Panel: String, Identifiable, CaseIterable {
         case wardrobe, outfits, style, faces, care, certificates
@@ -450,8 +451,10 @@ struct MolibooLivingStudioView: View {
             facesSheet
         case .outfits:
             MolibooOutfitsPanel(characterID: characterID)
+                .id([app.auth.account?.accountId, characterID])
         case .care:
             MolibooCareQuestsPanel(characterID: characterID)
+                .id([app.auth.account?.accountId, characterID])
         case .certificates:
             MolibooGenesisCertificatesPanel(characterID: characterID)
         }
