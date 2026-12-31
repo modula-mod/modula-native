@@ -240,6 +240,78 @@ final class ModuleVersionSwitchStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testVersionReviewCannotFollowTheSameAccountIntoANewSession() async throws {
+        let h = try harness(updateBody: { _ in XCTFail("Stale consent reached the update endpoint") })
+        _ = try await h.client.signIn(email: "a@b.c", password: "pw")
+        let store = ProductHubStore(client: h.client)
+        store.accountID = "acct-1"
+        let preview = try await store.prepareVersionSwitch(Self.id, to: "1.6.0")
+        let original = try XCTUnwrap(preview.reviewedBy)
+        _ = try await h.client.signIn(email: "a@b.c", password: "pw")
+        let current = await h.client.currentAccountBinding()
+        XCTAssertEqual(current?.accountID, original.accountID)
+        XCTAssertNotEqual(current, original)
+        let switched = await store.switchVersion(Self.id, preview: preview)
+        XCTAssertFalse(switched)
+        XCTAssertFalse(VersionRouterProtocol.log.contains("POST /v1/modules/\(Self.id)/update"))
+        XCTAssertNil(store.operations[Self.id])
+    }
+
+    @MainActor
+    func testStaleSessionCannotEnableOrSendRemovalCredentials() async throws {
+        let h = try harness(updateBody: { _ in XCTFail("Unexpected update") })
+        _ = try await h.client.signIn(email: "a@b.c", password: "pw")
+        let binding = await h.client.currentAccountBinding()
+        let original = try XCTUnwrap(binding)
+        _ = try await h.client.signIn(email: "a@b.c", password: "pw")
+        let calls = VersionRouterProtocol.log
+        do {
+            try await h.client.enableModule(Self.id, idempotencyKey: "ios-test-enable", expectedAccount: original)
+            XCTFail("Unexpected enable")
+        } catch { XCTAssertEqual(error as? APIError, .accountChanged) }
+        let flow = ModuleUninstallFlow(client: h.client, expectedAccount: original)
+        let removal = await flow.requestUninstall(moduleID: Self.id, choice: .keepData, confirmDelete: false,
+                                                 idempotencyKey: "ios-test-remove")
+        XCTAssertTrue(removal.leavesModuleInstalled)
+        for credential in [ModuleStepUpCredential.password("fixture"), .totp(code: "123456", passwordUnavailable: false)] {
+            let result = await flow.submitStepUpAndRetryDelete(moduleID: Self.id, credential: credential,
+                                                              confirmDelete: true, idempotencyKey: "ios-test-delete")
+            XCTAssertTrue(result.leavesModuleInstalled)
+        }
+        XCTAssertEqual(VersionRouterProtocol.log, calls)
+    }
+
+    @MainActor
+    func testRemovalNeverReenablesADisabledModuleWhileWaitingForDeletion() async throws {
+        let h = try harness(updateBody: { _ in XCTFail("Unexpected update") })
+        _ = try await h.client.signIn(email: "a@b.c", password: "pw")
+        let store = ProductHubStore(client: h.client)
+        store.accountID = "acct-1"
+        store.settlePollInterval = .milliseconds(5)
+        nonisolated(unsafe) var reads = 0
+        VersionRouterProtocol.handler = { request in
+            switch (request.httpMethod ?? "", request.url?.path ?? "") {
+            case ("DELETE", "/v1/modules/\(Self.id)/install"):
+                return (202, #"{"ok":true,"data":{"status":"uninstalling"}}"#)
+            case ("GET", "/v1/modules/\(Self.id)/installation-descriptor"):
+                reads += 1
+                if reads > 1 { return (404, #"{"ok":false,"error":{"code":"NOT_FOUND"}}"#) }
+                return (200, #"{"ok":true,"data":{"moduleId":"\#(Self.id)","enabled":false}}"#)
+            case ("GET", "/v1/modules/installed"):
+                if reads > 2 { return (200, #"{"ok":true,"data":{"items":[]}}"#) }
+                return (200, #"{"ok":true,"data":{"items":[{"moduleId":"\#(Self.id)","status":"installedDisabled","version":"1.7.0"}]}}"#)
+            default: return (500, "{}")
+            }
+        }
+        let removed = await store.uninstall(Self.id)
+        XCTAssertTrue(removed, store.lifecycleErrors.description)
+        XCTAssertEqual(reads, 3, "Descriptor 404 must be confirmed against the installation list")
+        XCTAssertTrue(VersionRouterProtocol.log.contains("GET /v1/modules/installed"))
+        XCTAssertFalse(VersionRouterProtocol.log.contains("POST /v1/modules/\(Self.id)/enable"))
+        XCTAssertNil(store.installations[Self.id])
+    }
+
+    @MainActor
     func testDowngradeVerifiesDescriptorConsentsAndSettlesOnTarget() async throws {
         nonisolated(unsafe) var body: JSONValue?
         let h = try harness(updateBody: { body = $0 })

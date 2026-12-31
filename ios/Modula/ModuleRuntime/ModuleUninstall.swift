@@ -68,6 +68,7 @@ enum ModuleUninstallOutcome: Equatable, Sendable {
 /// If the account has neither a password nor TOTP, the outcome is `needsSignInAgain`.
 struct ModuleUninstallFlow: Sendable {
     let client: GreenfieldClient
+    var expectedAccount: GreenfieldClient.AccountBinding? = nil
 
     static let stillRequiresStepUpMessage =
         "Your identity was confirmed, but deleting this module’s data still needs a stronger sign-in. The module is still installed."
@@ -92,7 +93,8 @@ struct ModuleUninstallFlow: Sendable {
                 moduleID,
                 choice: choice,
                 confirmDelete: confirmDelete,
-                idempotencyKey: idempotencyKey
+                idempotencyKey: idempotencyKey,
+                expectedAccount: expectedAccount
             )
             return .succeeded
         } catch {
@@ -157,9 +159,9 @@ struct ModuleUninstallFlow: Sendable {
         do {
             switch credential {
             case .password(let password):
-                _ = try await client.passwordStepUp(password: password)
+                _ = try await client.passwordStepUp(password: password, expectedAccount: expectedAccount)
             case .totp(let code, _):
-                _ = try await client.totpStepUp(code: code)
+                _ = try await client.totpStepUp(code: code, expectedAccount: expectedAccount)
             }
         } catch let error as PasswordStepUpFailure {
             switch error {
@@ -187,7 +189,8 @@ struct ModuleUninstallFlow: Sendable {
                 moduleID,
                 choice: .deleteData,
                 confirmDelete: confirmDelete,
-                idempotencyKey: idempotencyKey
+                idempotencyKey: idempotencyKey,
+                expectedAccount: expectedAccount
             )
             return .succeeded
         } catch {

@@ -71,6 +71,7 @@ final class ModuleArtifactStore: @unchecked Sendable {
     // The atomic index write commits a promotion. Until then, put each
     // directory back in reverse order. Interrupted recovery can run again.
     private func recover(accountID: String, moduleId: String) throws {
+        try validateScope(accountID, moduleId: moduleId)
         let base = moduleRoot(accountID: accountID, moduleId: moduleId)
         let journal = base.appendingPathComponent("promotion.json")
         guard fileManager.fileExists(atPath: journal.path) else { return }
@@ -132,6 +133,7 @@ final class ModuleArtifactStore: @unchecked Sendable {
     /// account's. Callers read each release back through `release(in:)`
     /// and judge it there; a directory name alone proves nothing.
     func cachedModuleIDs(accountID: String) -> [String] {
+        guard (try? validateScope(accountID)) != nil else { return [] }
         let directory = root.appendingPathComponent(safe(accountID), isDirectory: true)
         let items = (try? fileManager.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
@@ -480,6 +482,7 @@ final class ModuleArtifactStore: @unchecked Sendable {
 
     /// Drops one account's cached releases for a module. Does not touch any other module or account.
     func removeModule(accountID: String, moduleId: String) throws {
+        try validateScope(accountID, moduleId: moduleId)
         Self.slotLock.lock()
         defer { Self.slotLock.unlock() }
         let directory = moduleRoot(accountID: accountID, moduleId: moduleId)
@@ -501,6 +504,7 @@ final class ModuleArtifactStore: @unchecked Sendable {
     }
 
     func purgeAccount(_ accountID: String) throws {
+        try validateScope(accountID)
         Self.slotLock.lock()
         defer { Self.slotLock.unlock() }
         let url = root.appendingPathComponent(safe(accountID), isDirectory: true)
@@ -538,6 +542,19 @@ final class ModuleArtifactStore: @unchecked Sendable {
 
     private func atomicWrite(_ data: Data, to url: URL) throws {
         try data.write(to: url, options: .atomic)
+    }
+
+    // Reject empty scopes and aliases before file access. In particular,
+    // a missing identity cannot resolve to the entire cache or shared runtimes.
+    private func validateScope(_ accountID: String, moduleId: String? = nil) throws {
+        func valid(_ value: String) -> Bool {
+            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && value != "." && value == safe(value) && !value.contains("\\") && !value.contains("\0")
+        }
+        guard valid(accountID), accountID.lowercased() != "sharedwebruntimes" else {
+            throw ModuleActivationError.wrongAccount
+        }
+        if let moduleId, !valid(moduleId) { throw ModuleActivationError.incompatible }
     }
 
     private func safe(_ value: String) -> String {

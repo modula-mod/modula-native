@@ -28,9 +28,17 @@ final class ModulePermissionReviewStore {
         reviews[key(moduleId: review.moduleId, releaseId: review.releaseId)] = review
     }
 
+    func clear(moduleId: String) {
+        reviews = reviews.filter { $0.value.moduleId != moduleId }
+    }
+
+    func clearForAccountChange() {
+        reviews.removeAll()
+    }
+
     func allows(moduleId: String, releaseId: String, requested: [String]) -> Bool {
         guard let review = review(moduleId: moduleId, releaseId: releaseId) else { return requested.isEmpty }
-        let granted = Set(review.granted)
+        let granted = Set(review.granted).subtracting(review.denied)
         return requested.allSatisfy { granted.contains($0) }
     }
 }
@@ -228,6 +236,7 @@ final class ModuleActivationController {
     /// Removes a development package from this account's cache. Registry installations are not involved.
     func removeLocalModule(accountID: String, moduleId: String) throws {
         try store.removeModule(accountID: accountID, moduleId: moduleId)
+        reviews.clear(moduleId: moduleId)
         lastRollbackReason = "local-uninstalled"
     }
 

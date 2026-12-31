@@ -43,6 +43,18 @@ final class ProductHubLayoutTests: XCTestCase {
         XCTAssertTrue(ProductHubCatalogue.discoverable([revoked, quarantined, unverified], installed: []).isEmpty)
     }
 
+    func testOnlyValidInstallationListsProveAbsenceAndLegacyRowsCannotRun() throws {
+        let legacy = JSONValue.object(["moduleId": .string("demo")])
+        let rows = try GreenfieldClient.installations(from: .array([legacy]))
+        XCTAssertTrue(try XCTUnwrap(rows.first).isPresent)
+        XCTAssertFalse(try XCTUnwrap(rows.first).isRunnable)
+        XCTAssertFalse(try XCTUnwrap(rows.first).needsEnable)
+        XCTAssertThrowsError(try GreenfieldClient.installations(from: .object([:])))
+        XCTAssertThrowsError(try GreenfieldClient.installations(from: .array([.object([:])])))
+        XCTAssertThrowsError(try GreenfieldClient.installations(from: .array([legacy, legacy])))
+        XCTAssertTrue(try GreenfieldClient.installations(from: .object(["items": .array([])])).isEmpty)
+    }
+
     func testExplicitlyUnverifiedSummaryOverridesInstallableFlag() {
         var row = product("conflict", name: "Conflict", installable: true, version: "2.0.0")
         XCTAssertTrue(row.downloadable, "Older server response")
@@ -55,6 +67,27 @@ final class ProductHubLayoutTests: XCTestCase {
         XCTAssertEqual(ProductHubCatalogue.unavailableReason(row), "Release verification required")
         row.trustSummary = .init(revoked: false, quarantined: false, verified: true)
         XCTAssertTrue(row.downloadable)
+    }
+
+    func testDownloadedRNExplainsTheRestrictionBeforeReviewAndPreservesAnOlderInstall() throws {
+        let row = product("demo", name: "Sample", installable: true, version: "2.0.0")
+        let listing = try XCTUnwrap(ModuleListing(json: .object([
+            "moduleId": .string(row.id), "latestVersion": .string("2.0.0"),
+            "manifest": .object(["frontend": .object(["mode": .string("react-native")])])
+        ])))
+        let restriction = ModuleHostRuntime.restriction(for: listing, moduleID: row.id, version: row.latestVersion)
+        XCTAssertEqual(restriction, .downloadedReactNative)
+        XCTAssertNil(ModuleHostRuntime.restriction(for: listing, moduleID: row.id, version: "1.0.0"))
+        XCTAssertNil(ModuleHostRuntime.restriction(for: listing, moduleID: "different", version: row.latestVersion))
+        var state = ModuleDetailPresentation(product: row, installation: nil, operation: nil,
+                                             bundled: false, bundledVersion: nil, latestRestriction: restriction)
+        XCTAssertEqual(state.primaryAction, .unavailable)
+        XCTAssertFalse(state.tags.contains("Installable"))
+        state.installation = ModuleInstallation(moduleId: row.id, status: "enabled", version: "1.0.0")
+        XCTAssertFalse(state.updateAvailable)
+        XCTAssertEqual(state.primaryAction, .open)
+        state.installation = ModuleInstallation(moduleId: row.id, status: "enabled", version: "2.0.0")
+        XCTAssertEqual(state.primaryAction, .unavailable)
     }
 
     func testNotInstallableIsNotComingSoon() {
@@ -582,7 +615,12 @@ final class ProductHubAccountIsolationTests: XCTestCase {
         store.error = "seeded error"
         store.lifecycleErrors["digital.modula.basic"] = "seeded"
 
+        let reviews = try XCTUnwrap(store.activation?.reviews)
+        XCTAssertTrue(reviews.allows(moduleId: "digital.modula.basic", releaseId: "local:digital.modula.basic@0.1.0",
+                                     requested: ["settings:register"]))
         store.resetForAccountChange()
+        XCTAssertFalse(reviews.allows(moduleId: "digital.modula.basic", releaseId: "local:digital.modula.basic@0.1.0",
+                                      requested: ["settings:register"]))
 
         XCTAssertTrue(store.products.isEmpty)
         XCTAssertTrue(store.installations.isEmpty)

@@ -174,6 +174,26 @@ final class ModuleHostEcosystemTests: XCTestCase {
         }
     }
 
+    func testIncompleteScopesCannotRemoveAnAccountOrSharedRuntime() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let store = ModuleArtifactStore(root: root)
+        let cache = store.moduleRoot(accountID: "one", moduleId: "digital.modula.basic")
+        let shared = root.appendingPathComponent("SharedWebRuntimes")
+        try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+        try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+        for missing in ["", " ", ".", "..", "one/other"] {
+            XCTAssertThrowsError(try store.purgeAccount(missing))
+            XCTAssertThrowsError(try store.removeModule(accountID: "one", moduleId: missing))
+            XCTAssertTrue(store.cachedModuleIDs(accountID: missing).isEmpty)
+        }
+        XCTAssertThrowsError(try store.purgeAccount("sharedwebruntimes"))
+        XCTAssertThrowsError(try store.purgeAccount("SharedWebRuntimes"))
+        XCTAssertTrue(fm.fileExists(atPath: cache.path))
+        XCTAssertTrue(fm.fileExists(atPath: shared.path))
+    }
+
     func testInterruptedInstallAndRestoreRecoverOnFirstRead() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -364,6 +384,13 @@ final class ModuleHostEcosystemTests: XCTestCase {
         ))
         XCTAssertTrue(store.allows(moduleId: "digital.modula.tasks", releaseId: "t1", requested: ["storage:records"]))
         XCTAssertFalse(store.allows(moduleId: "digital.modula.tasks", releaseId: "t2", requested: ["storage:records", "mediaPicker"]))
+        store.record(ModulePermissionReview(
+            moduleId: "digital.modula.tasks", releaseId: "t1", descriptorRevision: "2",
+            granted: ["storage:records", "mediaPicker"], denied: ["mediaPicker"], reviewedAt: Date()
+        ))
+        XCTAssertFalse(store.allows(moduleId: "digital.modula.tasks", releaseId: "t1", requested: ["mediaPicker"]))
+        store.clear(moduleId: "digital.modula.tasks")
+        XCTAssertNil(store.review(moduleId: "digital.modula.tasks", releaseId: "t1"))
         XCTAssertEqual(ModuleHostPermissions.purpose(for: "settings:register"),
                        "Register settings screens. This does not allow reading or writing settings values.")
     }
