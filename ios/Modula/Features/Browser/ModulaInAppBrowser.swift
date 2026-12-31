@@ -1402,64 +1402,100 @@ struct ModulaInAppBrowserView: View {
         }
     }
 
-    private var domainPill: some View {
-        HStack(spacing: 4) {
-            if page.canGoBack {
-                Button { page.webView.goBack() } label: {
-                    Image(systemName: "chevron.backward").frame(width: 30, height: 46)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Back")
-                // Long-press: the back list.
-                .contextMenu {
-                    ForEach(Array(page.webView.backForwardList.backList.reversed().enumerated()), id: \.offset) { _, item in
-                        Button(item.title?.isEmpty == false ? item.title! : (item.url.host ?? item.url.absoluteString)) { page.webView.go(to: item) }
-                    }
+    /// The pill's headline text: the domain, prefixed while Reader is active.
+    /// Extracted from `domainPill`: inline, this ternary timed out the type-checker.
+    private var domainHeadline: String {
+        reader != nil ? "Reader · \(page.domain)" : page.domain
+    }
+
+    /// Back button with its long-press history list. Extracted from
+    /// `domainPill`: the assembled pill timed out the type-checker.
+    @ViewBuilder
+    private var backNavButton: some View {
+        if page.canGoBack {
+            Button { page.webView.goBack() } label: {
+                Image(systemName: "chevron.backward").frame(width: 30, height: 46)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back")
+            // Long-press: the back list.
+            .contextMenu {
+                ForEach(Array(page.webView.backForwardList.backList.reversed().enumerated()), id: \.offset) { _, item in
+                    Button(item.title?.isEmpty == false ? item.title! : (item.url.host ?? item.url.absoluteString)) { page.webView.go(to: item) }
                 }
             }
+        }
+    }
+
+    /// The address button: domain headline plus page title. Extracted
+    /// from `domainPill` for the type-checker.
+    @ViewBuilder
+    /// The address button's label: headline over the page title. Extracted
+    /// from `addressButton` for the type-checker.
+    private var addressLabel: some View {
+        VStack(spacing: 0) {
+            Text(domainHeadline)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if let title = page.title, !title.isEmpty, reader == nil {
+                Text(title)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .contentTransition(.opacity)
+    }
+
+    /// The address button with its accessibility actions. The label lives in
+    /// `addressLabel`: the combined chain timed out the type-checker.
+    @ViewBuilder
+    private var addressButton: some View {
+        Button {
+            HapticEngine.shared.play(.selection)
+            showAddress = true
+        } label: {
+            addressLabel
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Address, \(page.domain)")
+        .accessibilityHint("Shows the full address")
+        // VoiceOver rotor actions on the address element.
+        .accessibilityAction(named: "Back") { if page.canGoBack { page.webView.goBack() } }
+        .accessibilityAction(named: "Forward") { if page.canGoForward { page.webView.goForward() } }
+        .accessibilityAction(named: "Reload") { page.reload() }
+    }
+
+    /// Forward button with its long-press history list. Extracted
+    /// from `domainPill` for the type-checker.
+    @ViewBuilder
+    private var forwardNavButton: some View {
+        if page.canGoForward {
+            Button { page.webView.goForward() } label: {
+                Image(systemName: "chevron.forward").frame(width: 30, height: 46)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Forward")
+            .contextMenu {
+                ForEach(Array(page.webView.backForwardList.forwardList.enumerated()), id: \.offset) { _, item in
+                    Button(item.title?.isEmpty == false ? item.title! : (item.url.host ?? item.url.absoluteString)) { page.webView.go(to: item) }
+                }
+            }
+        }
+    }
+
+    private var domainPill: some View {
+        HStack(spacing: 4) {
+            backNavButton
             Image(systemName: lockSymbol)
                 .font(.caption2)
                 .foregroundStyle(lockColor)
                 .accessibilityLabel(page.isSecure ? "Secure connection" : "Not secure")
-            Button {
-                HapticEngine.shared.play(.selection)
-                showAddress = true
-            } label: {
-                VStack(spacing: 0) {
-                    Text(reader != nil ? "Reader · \(page.domain)" : page.domain)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if let title = page.title, !title.isEmpty, reader == nil {
-                        Text(title)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1).minimumScaleFactor(0.75)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-                .contentTransition(.opacity)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Address, \(page.domain)")
-            .accessibilityHint("Shows the full address")
-            // VoiceOver rotor actions on the address element.
-            .accessibilityAction(named: "Back") { if page.canGoBack { page.webView.goBack() } }
-            .accessibilityAction(named: "Forward") { if page.canGoForward { page.webView.goForward() } }
-            .accessibilityAction(named: "Reload") { page.reload() }
-            if page.canGoForward {
-                Button { page.webView.goForward() } label: {
-                    Image(systemName: "chevron.forward").frame(width: 30, height: 46)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Forward")
-                .contextMenu {
-                    ForEach(Array(page.webView.backForwardList.forwardList.enumerated()), id: \.offset) { _, item in
-                        Button(item.title?.isEmpty == false ? item.title! : (item.url.host ?? item.url.absoluteString)) { page.webView.go(to: item) }
-                    }
-                }
-            }
+            addressButton
+            forwardNavButton
             moreMenu
         }
         .foregroundStyle(.primary)
