@@ -2114,8 +2114,8 @@ struct ProfileView: View {
             // blur under it is the edge (2026-12-15).
             if !floating {
                 Rectangle()
-                    .fill(Color.primary.opacity(0.12))
-                    .frame(height: 0.5)
+                    .fill(Color.primary.opacity(ModulaQuietTextTabMetrics.hairlineOpacity))
+                    .frame(height: ModulaQuietTextTabMetrics.hairlineHeight)
                     .accessibilityHidden(true)
             }
         }

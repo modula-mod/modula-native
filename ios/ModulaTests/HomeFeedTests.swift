@@ -1048,6 +1048,38 @@ final class HomeQuietTextTabMetricsTests: XCTestCase {
                                     ModulaLayout.minimumTouch)
         XCTAssertGreaterThanOrEqual(ModulaLayout.minimumTouch, 44)
     }
+
+    /// The X-style underline slides between words on one shared
+    /// spring, and lands at once under Reduce Motion. The spring
+    /// stays critically-ish damped so the capsule never wobbles
+    /// past the word, and the press dip stays subtle.
+    func testQuietUnderlineTravelsUnlessMotionIsReduced() {
+        XCTAssertTrue(ModulaQuietTextTabMetrics.indicatorTravels(reduceMotion: false))
+        XCTAssertFalse(ModulaQuietTextTabMetrics.indicatorTravels(reduceMotion: true))
+        XCTAssertGreaterThan(ModulaQuietTextTabMetrics.indicatorSpringResponse, 0)
+        XCTAssertGreaterThanOrEqual(ModulaQuietTextTabMetrics.indicatorSpringDamping, 0.75)
+        XCTAssertLessThanOrEqual(ModulaQuietTextTabMetrics.indicatorSpringDamping, 1)
+        XCTAssertGreaterThan(ModulaQuietTextTabMetrics.pressedScale, 0.9)
+        XCTAssertLessThan(ModulaQuietTextTabMetrics.pressedScale, 1)
+    }
+
+    /// Home's quiet feeds and the identity shelf draw the same
+    /// underline and the same spacing, from the shared metrics.
+    func testIdentityShelfSharesTheQuietUnderline() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let identity = try String(
+            contentsOf: root.appendingPathComponent("Modula/Features/Profile/ProfileContentTabs.swift"),
+            encoding: .utf8)
+        let shared = try String(
+            contentsOf: root.appendingPathComponent("Modula/DesignSystem/AdvancedInteraction/ModulaTabsAndSpaces.swift"),
+            encoding: .utf8)
+        XCTAssertTrue(identity.contains("ModulaQuietTextTabIndicator(color: accent)"))
+        XCTAssertTrue(shared.contains("ModulaQuietTextTabIndicator(color: palette.accent)"))
+        XCTAssertTrue(identity.contains("HStack(spacing: ModulaQuietTextTabMetrics.tabSpacing)"))
+        XCTAssertFalse(identity.contains(".frame(height: 3.5)"))
+    }
 }
 
 /// Andrei, 2026-12-16 21:03: swipe down from the stories and they

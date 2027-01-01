@@ -467,3 +467,266 @@ final class Round47Tests: XCTestCase {
         XCTAssertEqual(ArticleReaderTextScale.validated(-1), 1.0)
     }
 }
+
+// MARK: - A-N1 edit round-trip fixes (PR #994 review)
+
+/// Pins the three correctness findings from the #994 review: the
+/// editor round-trip must not lose bold+italic or reinterpret literal
+/// markup, preserved blocks must stay next to their original
+/// neighbours under insertion/deletion, and a URL-only image block
+/// must keep its URL identity instead of a fabricated attachment id.
+final class ArticleN1EditRoundTripTests: XCTestCase {
+
+    private func paragraph(_ text: String) -> SocialArticleBlock {
+        .paragraph(spans: [SocialArticleSpan(text: text)])
+    }
+
+    private func article(blocksJSON: String) throws -> SocialArticle {
+        let json = "{\"title\":\"T\",\"body\":[\(blocksJSON)]}"
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+        return try XCTUnwrap(SocialArticle(json: value))
+    }
+
+    // MARK: Finding 1 — spans
+
+    func testBoldItalicSpanSurvivesTheEditorRoundTrip() {
+        let spans = [
+            SocialArticleSpan(text: "plain "),
+            SocialArticleSpan(text: "both", bold: true, italic: true),
+            SocialArticleSpan(text: " end")
+        ]
+        XCTAssertTrue(spans.isEditorRepresentable)
+        XCTAssertEqual(spans.editorMarkup, "plain ***both*** end")
+        XCTAssertEqual(SocialArticleSpan.parse(markup: spans.editorMarkup), spans)
+    }
+
+    func testParseReadsTheCombinedBoldItalicMarker() {
+        XCTAssertEqual(
+            SocialArticleSpan.parse(markup: "***both***"),
+            [SocialArticleSpan(text: "both", bold: true, italic: true)]
+        )
+        XCTAssertEqual(
+            SocialArticleSpan.parse(markup: "**b** and _i_"),
+            [SocialArticleSpan(text: "b", bold: true),
+             SocialArticleSpan(text: " and "),
+             SocialArticleSpan(text: "i", italic: true)]
+        )
+    }
+
+    func testLiteralMarkupCharactersAreNotEditorRepresentable() {
+        // Paired underscores in literal text would come back italic.
+        let snake = [SocialArticleSpan(text: "use snake_case and file_name_here")]
+        XCTAssertFalse(snake.isEditorRepresentable)
+        // Paired ** in literal text would come back bold.
+        let stars = [SocialArticleSpan(text: "2 ** 3 ** 4")]
+        XCTAssertFalse(stars.isEditorRepresentable)
+        // Unmatched markers stay literal, so they round-trip fine.
+        let unmatched = [SocialArticleSpan(text: "a * b")]
+        XCTAssertTrue(unmatched.isEditorRepresentable)
+        // Formatting the markup cannot express stays unrepresentable.
+        XCTAssertFalse([SocialArticleSpan(text: "u", underline: true)].isEditorRepresentable)
+        XCTAssertFalse([SocialArticleSpan(text: "l", link: "https://example.com")].isEditorRepresentable)
+    }
+
+    // MARK: Findings 1+2 — the builder
+
+    func testBuilderKeepsBoldItalicEditableAndAnchorsPreservedBlocks() throws {
+        let article = try article(blocksJSON: """
+            {"type":"paragraph","spans":[{"text":"A"}]},
+            {"type":"list","ordered":false,"items":[[{"text":"one"}]]},
+            {"type":"paragraph","spans":[{"text":"both","bold":true,"italic":true}]},
+            {"type":"paragraph","spans":[{"text":"B"}]}
+            """)
+        let conversion = ArticleEditDraftBuilder.convert(article: article, audience: "public")
+        XCTAssertEqual(conversion.draft.blocks.count, 3)
+        XCTAssertEqual(conversion.draft.blocks[1].text, "***both***")
+        XCTAssertEqual(conversion.preservedBlocks.count, 1)
+        XCTAssertEqual(
+            conversion.preservedBlocks[0].precedingEditableIDs,
+            [conversion.draft.blocks[0].id]
+        )
+    }
+
+    func testBuilderPreservesLiteralMarkupParagraphVerbatim() throws {
+        let article = try article(blocksJSON: """
+            {"type":"paragraph","spans":[{"text":"use snake_case and file_name_here"}]}
+            """)
+        let conversion = ArticleEditDraftBuilder.convert(article: article, audience: "public")
+        XCTAssertEqual(conversion.preservedBlocks.count, 1)
+        XCTAssertEqual(conversion.preservedBlocks[0].block.plainText, "use snake_case and file_name_here")
+        XCTAssertTrue(conversion.preservedBlocks[0].precedingEditableIDs.isEmpty)
+    }
+
+    // MARK: Finding 2 — the merge
+
+    private func merged(edited: [(String, SocialArticleBlock)],
+                        preserved: [ArticleEditDraftBuilder.PreservedBlock]) -> [JSONValue] {
+        ArticleBodyMerger.mergedBodyJSON(
+            edited: edited.map { (id: $0.0, block: $0.1) },
+            preserved: preserved
+        )
+    }
+
+    func testMergeWithoutEditsReproducesTheOriginalOrder() {
+        let list = SocialArticleBlock.list(ordered: false, items: [[SocialArticleSpan(text: "one")]])
+        let result = merged(
+            edited: [("a", paragraph("A")), ("b", paragraph("B"))],
+            preserved: [.init(block: list, precedingEditableIDs: ["a"])]
+        )
+        XCTAssertEqual(result, [paragraph("A"), list, paragraph("B")].map { $0.jsonValue() })
+    }
+
+    func testMergeDeletingTheParagraphAboveAPreservedBlockKeepsItBeforeTheNext() {
+        // The review's example: original A, preserved, B; delete A and
+        // the preserved block must end up BEFORE B, not after it.
+        let list = SocialArticleBlock.list(ordered: false, items: [[SocialArticleSpan(text: "one")]])
+        let result = merged(
+            edited: [("b", paragraph("B"))],
+            preserved: [.init(block: list, precedingEditableIDs: ["a"])]
+        )
+        XCTAssertEqual(result, [list, paragraph("B")].map { $0.jsonValue() })
+    }
+
+    func testMergeDeletingTheFollowingParagraphKeepsThePreservedBlockAfterItsAnchor() {
+        let list = SocialArticleBlock.list(ordered: false, items: [[SocialArticleSpan(text: "one")]])
+        let result = merged(
+            edited: [("a", paragraph("A"))],
+            preserved: [.init(block: list, precedingEditableIDs: ["a"])]
+        )
+        XCTAssertEqual(result, [paragraph("A"), list].map { $0.jsonValue() })
+    }
+
+    func testMergeFallsBackPastADeletedAnchorToTheSurvivingPredecessor() {
+        let list = SocialArticleBlock.list(ordered: false, items: [[SocialArticleSpan(text: "one")]])
+        let code = SocialArticleBlock.code(text: "let x = 1", language: nil)
+        // Original: A, B, list, C, code. Delete B: the list falls back
+        // to A; the code block stays after C.
+        let result = merged(
+            edited: [("a", paragraph("A")), ("c", paragraph("C"))],
+            preserved: [
+                .init(block: list, precedingEditableIDs: ["a", "b"]),
+                .init(block: code, precedingEditableIDs: ["a", "b", "c"])
+            ]
+        )
+        XCTAssertEqual(
+            result,
+            [paragraph("A"), list, paragraph("C"), code].map { $0.jsonValue() }
+        )
+    }
+
+    func testMergeKeepsHeadPreservedBlocksAtTheHead() {
+        let code = SocialArticleBlock.code(text: "let x = 1", language: nil)
+        let result = merged(
+            edited: [("a", paragraph("A"))],
+            preserved: [.init(block: code, precedingEditableIDs: [])]
+        )
+        XCTAssertEqual(result, [code, paragraph("A")].map { $0.jsonValue() })
+    }
+
+    // MARK: Finding 3 — URL-only image blocks
+
+    func testURLOnlyImageBlockRoundTripsItsURLNotAFabricatedAttachmentID() throws {
+        let block = try XCTUnwrap(SocialArticleBlock(
+            json: .object(["type": .string("image"),
+                           "url": .string("https://example.com/external.png"),
+                           "altText": .string("External")])
+        ))
+        guard case .image(let media, _) = block else { return XCTFail("expected image block") }
+        XCTAssertEqual(media.id, "", "a URL-only block has no attachment identity")
+        XCTAssertEqual(media.url?.absoluteString, "https://example.com/external.png")
+        let encoded = block.jsonValue()
+        XCTAssertEqual(encoded["url"]?.string, "https://example.com/external.png")
+        XCTAssertNil(encoded["attachmentId"])
+    }
+
+    func testAttachmentImageBlockStillRoundTripsItsAttachmentID() throws {
+        let block = try XCTUnwrap(SocialArticleBlock(
+            json: .object(["type": .string("image"), "attachmentId": .string("att-9")]),
+            imageUrls: ["att-9": "https://api.modula.digital/att-9.png"]
+        ))
+        let encoded = block.jsonValue()
+        XCTAssertEqual(encoded["attachmentId"]?.string, "att-9")
+        XCTAssertNil(encoded["url"])
+    }
+
+    // MARK: Conflict predicate
+
+    func testVersionConflictPredicate() {
+        XCTAssertTrue(ArticlePublishIdentity.isArticleVersionConflict(APIError.rejected(409, "")))
+        XCTAssertTrue(ArticlePublishIdentity.isArticleVersionConflict(APIError.rejected(400, "CONFLICT")))
+        XCTAssertFalse(ArticlePublishIdentity.isArticleVersionConflict(APIError.rejected(500, "")))
+        XCTAssertFalse(ArticlePublishIdentity.isArticleVersionConflict(APIError.rejected(404, "NOT_FOUND")))
+        XCTAssertFalse(ArticlePublishIdentity.isArticleVersionConflict(NSError(domain: "test", code: 409)))
+    }
+}
+
+/// A-N3 (reader share/QR, follow-author, reactions + comments): the
+/// deep-link format the QR encodes, the QR round-trip, and the pure
+/// gates that decide what the reader offers.
+final class ArticlesN3ReaderTests: XCTestCase {
+    private func post(author: SocialAuthor?) -> SocialPost {
+        SocialPost(
+            id: "a-n3-post", author: author, createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            editedAt: nil, feed: nil, text: "", kind: .article, visibility: .public, audience: "public",
+            media: [], link: nil, module: nil, glowColour: nil,
+            engagement: .init(liked: false, saved: false, reposted: false, viewerReaction: nil,
+                              likeCount: 0, replyCount: 0, repostCount: 0, quoteCount: 0,
+                              reactionCount: 0))
+    }
+
+    private var writer: SocialAuthor {
+        SocialAuthor(id: "a1", handle: "writer", displayName: "Writer", avatarURL: nil)
+    }
+
+    /// The exact link PostSharing produces for a post — the article
+    /// deep link is the post link; there is no separate article format.
+    func testArticleShareLinkIsThePostLink() {
+        XCTAssertEqual(ModulaShareLink.post("a-n3-post").absoluteString,
+                       "https://modula.digital/post/a-n3-post")
+        XCTAssertEqual(post(author: writer).shareURL.absoluteString,
+                       "https://modula.digital/post/a-n3-post")
+    }
+
+    /// The QR the reader shows must decode back to that exact link.
+    func testArticleQRCodeRoundTripsTheShareLink() {
+        let payload = post(author: writer).shareURL.absoluteString
+        XCTAssertNotNil(ModulaQRMatrix.make(payload))
+        let image = ModulaProfileCodeView.qrImage(for: payload)
+        XCTAssertNotNil(image)
+        XCTAssertEqual(image.flatMap(ModulaCodeDecoder.decode), payload)
+    }
+
+    /// Engagement is live only for a real published post: the editor
+    /// preview stub (author nil) and any preview carrying local images
+    /// stay inert, exactly as the reader's own fetch gate treats them.
+    func testEngagementGate() {
+        XCTAssertTrue(ArticleReaderActions.engagementOffered(
+            post: post(author: writer), hasLocalPreviewImages: false))
+        XCTAssertFalse(ArticleReaderActions.engagementOffered(
+            post: post(author: writer), hasLocalPreviewImages: true))
+        XCTAssertFalse(ArticleReaderActions.engagementOffered(
+            post: post(author: nil), hasLocalPreviewImages: false))
+        XCTAssertFalse(ArticleReaderActions.engagementOffered(
+            post: post(author: nil), hasLocalPreviewImages: true))
+    }
+
+    /// Follow-the-author: only a signed-in reader, only someone else's
+    /// article, only an author with a handle.
+    func testFollowGate() {
+        let strangers = post(author: writer)
+        XCTAssertTrue(ArticleReaderActions.followOffered(
+            post: strangers, ownership: .other, signedIn: true))
+        XCTAssertFalse(ArticleReaderActions.followOffered(
+            post: strangers, ownership: .other, signedIn: false))
+        for own in [PostOwnership.primary, .acting, .owned, .pageRole] {
+            XCTAssertFalse(ArticleReaderActions.followOffered(
+                post: strangers, ownership: own, signedIn: true),
+                "own article (\(own)) never offers follow")
+        }
+        XCTAssertFalse(ArticleReaderActions.followOffered(
+            post: post(author: nil), ownership: .other, signedIn: true))
+        XCTAssertFalse(ArticleReaderActions.followOffered(
+            post: post(author: SocialAuthor(id: "a2", handle: "", displayName: "Plain", avatarURL: nil)),
+            ownership: .other, signedIn: true))
+    }
+}
