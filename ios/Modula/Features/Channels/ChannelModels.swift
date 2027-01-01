@@ -46,11 +46,15 @@ import Foundation
 //   resolve X-Acting-Actor. The repository therefore refuses mutations
 //   while a non-primary identity is acting, instead of silently writing
 //   under the primary's name.
-// - Uploaded media is NOT production-real: the server stores an arbitrary
-//   HTTPS URL and the attachment access checker does not know channel
-//   messages, so an uploaded photo/video/voice note would generally be
-//   readable only by its owner. v1 creates text and polls only. A media
-//   message that already exists still renders from its URL.
+// - Media announcements (photo / video / voice) are created through the
+//   generic attachments pipeline — the same one posts and web use:
+//   POST /v1/attachments/uploads, then PUT …/:uploadId/content. The
+//   pipeline's `originalURL` is an HTTPS …/v1/attachments/:id/content URL;
+//   that URL is what a media message stores, and followers render it with
+//   the same renderers that have always handled existing media messages.
+//   One media item per message (server rule); the composer text is the
+//   caption. A poll attaches to a text message only, so media and poll
+//   are mutually exclusive in the composer.
 
 /// Shell gate. Real v1 is on by default in Debug and Release; a stored
 /// `false` is an explicit on-device kill switch, nothing else.
@@ -487,8 +491,9 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
     }
 
     /// Server shape: a single media object { kind: photo|video|voice, url,
-    /// mimeType, durationSeconds }, or null. Render-only in v1 — see the
-    /// media note at the top of this file.
+    /// mimeType, durationSeconds }, or null. This is the exact shape
+    /// `ChannelMessagePayload.mediaBody` writes, so a media announcement
+    /// posted natively decodes back into the media the renderers play.
     private static func media(from value: JSONValue?, fallbackID: String) -> [SocialPostMedia] {
         guard let value, let urlString = value["url"]?.string, let url = URL(string: urlString) else { return [] }
         let kind: String
@@ -538,6 +543,118 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
 struct ChannelPostsPage: Sendable {
     var items: [ChannelPost]
     var nextCursor: String?
+}
+
+// MARK: - Media announcements
+
+/// The server's three media kinds for a channel message. The raw value is
+/// the exact string the server expects both as the message `kind` and as
+/// `media.kind` — they must match or the server refuses the post.
+enum ChannelMediaKind: String, Hashable, Sendable, CaseIterable {
+    case photo
+    case video
+    case voice
+
+    var serverValue: String { rawValue }
+
+    /// The server checks `media.mimeType` starts with this prefix.
+    var mimePrefix: String {
+        switch self {
+        case .photo: "image/"
+        case .video: "video/"
+        case .voice: "audio/"
+        }
+    }
+
+    var postKind: ChannelPostKind {
+        switch self {
+        case .photo: .photo
+        case .video: .video
+        case .voice: .voiceNote
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .photo: "Photo"
+        case .video: "Video"
+        case .voice: "Voice note"
+        }
+    }
+}
+
+/// One uploaded media item, ready to post. Built only from a finished
+/// attachments-pipeline upload, and validated against the server's own
+/// message rules before any request is sent, so a bad item fails here
+/// with a reason instead of as an opaque server refusal.
+struct ChannelMediaAttachment: Hashable, Sendable {
+    let kind: ChannelMediaKind
+    let url: URL
+    let mimeType: String?
+    /// Whole seconds. Photos never carry one; voice notes must.
+    let durationSeconds: Int?
+
+    var validationError: String? {
+        guard url.scheme?.lowercased() == "https", url.host != nil,
+              url.user == nil, url.password == nil else {
+            return "The uploaded media does not have a secure link followers can open."
+        }
+        if let mimeType, !mimeType.hasPrefix(kind.mimePrefix) {
+            return "That file is not a \(kind.title.lowercased()) the channel can post."
+        }
+        switch kind {
+        case .photo:
+            if durationSeconds != nil { return "A photo cannot carry a duration." }
+        case .video:
+            if let durationSeconds, !(1...3600).contains(durationSeconds) {
+                return "That video is longer than a channel announcement can carry."
+            }
+        case .voice:
+            guard let durationSeconds else { return "A voice note needs its duration before it can post." }
+            guard (1...3600).contains(durationSeconds) else {
+                return "That voice note is longer than a channel announcement can carry."
+            }
+        }
+        return nil
+    }
+
+    var isValid: Bool { validationError == nil }
+
+    /// The server stores whole seconds, 1...3600. A sub-second clip rounds
+    /// up to 1 rather than down to an invalid 0.
+    static func durationSeconds(from duration: TimeInterval?) -> Int? {
+        guard let duration, duration.isFinite, duration > 0 else { return nil }
+        return max(1, Int(duration.rounded()))
+    }
+}
+
+/// The exact JSON bodies for posting to a channel, in one place so the
+/// repository and the tests can never drift apart.
+enum ChannelMessagePayload {
+    static func textBody(text: String) -> [String: JSONValue] {
+        ["kind": .string("text"), "text": .string(text)]
+    }
+
+    /// Nil when the media fails the server's own rules. The caption is
+    /// optional: an empty caption omits `text` entirely, because the
+    /// server treats an empty string as no caption but a present string
+    /// must be 1...5000 characters after trimming.
+    static func mediaBody(caption: String, media: ChannelMediaAttachment) -> [String: JSONValue]? {
+        guard media.isValid else { return nil }
+        var mediaObject: [String: JSONValue] = [
+            "kind": .string(media.kind.serverValue),
+            "url": .string(media.url.absoluteString),
+        ]
+        if let mimeType = media.mimeType { mediaObject["mimeType"] = .string(mimeType) }
+        if let duration = media.durationSeconds { mediaObject["durationSeconds"] = .number(Double(duration)) }
+        var body: [String: JSONValue] = [
+            "kind": .string(media.kind.serverValue),
+            "media": .object(mediaObject),
+        ]
+        let caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !caption.isEmpty { body["text"] = .string(caption) }
+        return body
+    }
 }
 
 /// Poll draft for a channel announcement. Same rules as the server's post
@@ -691,6 +808,9 @@ enum ChannelsClientError: Error, Equatable, Sendable {
     /// The channel routes write as the primary identity only, and a
     /// non-primary identity is acting right now.
     case actingAsNonPrimary
+    /// A media item that fails the server's own message rules, refused
+    /// locally with the reason instead of as an opaque server error.
+    case invalidMedia(String)
 
     var message: String {
         switch self {
@@ -698,6 +818,8 @@ enum ChannelsClientError: Error, Equatable, Sendable {
             "Sign in to modula to do that."
         case .actingAsNonPrimary:
             "Channels currently act as your primary identity, so this is paused while you are acting as another identity. Switch back to your primary identity to continue."
+        case .invalidMedia(let reason):
+            reason
         }
     }
 }
