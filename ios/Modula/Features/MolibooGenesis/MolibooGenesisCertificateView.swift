@@ -146,6 +146,7 @@ struct MolibooGenesisCertificateView: View {
     @Environment(\.colorScheme) private var colorScheme
     /// Label of the field copied most recently, for the quiet "Copied" tick.
     @State private var copiedLabel: String?
+    @State private var shimmerPhase: CGFloat = -1.2
 
     private var state: MolibooCertificateVerificationState { certificate?.verificationState ?? .unknown }
     /// This companion's own DNA accent when the server sent a palette;
@@ -160,6 +161,12 @@ struct MolibooGenesisCertificateView: View {
         genesis.characterKey.flatMap(ModulaMascotKind.init(rawValue:))
     }
 
+    private var foilGold: Color {
+        colorScheme == .dark
+            ? Color(red: 0.88, green: 0.76, blue: 0.48)
+            : Color(red: 0.68, green: 0.54, blue: 0.26)
+    }
+
     var body: some View {
         VStack(spacing: ModulaSpacing.md) {
             header
@@ -170,58 +177,112 @@ struct MolibooGenesisCertificateView: View {
             verificationSection
             footer
         }
-        .padding(ModulaSpacing.lg)
+        .padding(22)
         .background {
-            // One static wash in the companion's colour over the system
-            // surface: a keepsake, not a glass card, and free to draw.
             ZStack {
-                Color(uiColor: .secondarySystemGroupedBackground)
-                LinearGradient(colors: [accent.opacity(colorScheme == .dark ? 0.22 : 0.14), .clear],
-                               startPoint: .top, endPoint: .center)
+                LinearGradient(
+                    colors: colorScheme == .dark
+                        ? [Color(red: 0.09, green: 0.10, blue: 0.14), Color(red: 0.06, green: 0.07, blue: 0.10)]
+                        : [Color(red: 0.99, green: 0.97, blue: 0.93), Color(red: 0.95, green: 0.92, blue: 0.86)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                RadialGradient(
+                    colors: [accent.opacity(colorScheme == .dark ? 0.26 : 0.16), .clear],
+                    center: .top,
+                    startRadius: 12,
+                    endRadius: 260
+                )
+                // Interactive metallic shimmer sheen on tap
+                GeometryReader { geo in
+                    LinearGradient(
+                        colors: [.clear, foilGold.opacity(colorScheme == .dark ? 0.18 : 0.24), .clear],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .frame(width: geo.size.width * 0.45)
+                    .rotationEffect(.degrees(18))
+                    .offset(x: shimmerPhase * geo.size.width)
+                }
+                .allowsHitTesting(false)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay {
-            // Double rule: the engraved-frame cue, drawn as two strokes.
             ZStack {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(accent.opacity(0.55), lineWidth: 1.5)
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(accent.opacity(0.28), lineWidth: 0.75)
-                    .padding(6)
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [foilGold.opacity(0.75), accent.opacity(0.55), foilGold.opacity(0.65)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.6
+                    )
+                RoundedRectangle(cornerRadius: 21, style: .continuous)
+                    .strokeBorder(foilGold.opacity(0.32), lineWidth: 0.75)
+                    .padding(7)
+                // Subtle corner archival ornaments
+                VStack {
+                    HStack {
+                        Image(systemName: "sparkle").font(.system(size: 8, weight: .bold))
+                        Spacer()
+                        Image(systemName: "sparkle").font(.system(size: 8, weight: .bold))
+                    }
+                    Spacer()
+                    HStack {
+                        Image(systemName: "sparkle").font(.system(size: 8, weight: .bold))
+                        Spacer()
+                        Image(systemName: "sparkle").font(.system(size: 8, weight: .bold))
+                    }
+                }
+                .foregroundStyle(foilGold.opacity(0.55))
+                .padding(14)
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+        }
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.12), radius: 22, y: 10)
+        .onTapGesture {
+            HapticEngine.shared.play(.selection)
+            shimmerPhase = -1.2
+            withAnimation(.easeInOut(duration: 0.9)) {
+                shimmerPhase = 1.6
+            }
         }
         .accessibilityIdentifier("genesis.certificate.card")
     }
 
     private var rule: some View {
-        HStack(spacing: ModulaSpacing.xs) {
-            Rectangle().fill(accent.opacity(0.35)).frame(height: 0.75)
-            Image(systemName: "sparkle").font(.caption2).foregroundStyle(accent)
-            Rectangle().fill(accent.opacity(0.35)).frame(height: 0.75)
+        HStack(spacing: 10) {
+            LinearGradient(colors: [.clear, foilGold.opacity(0.50)], startPoint: .leading, endPoint: .trailing)
+                .frame(height: 0.85)
+            Image(systemName: "diamond.fill")
+                .font(.system(size: 6))
+                .foregroundStyle(foilGold.opacity(0.85))
+            LinearGradient(colors: [foilGold.opacity(0.50), .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(height: 0.85)
         }
         .accessibilityHidden(true)
     }
 
     private var header: some View {
-        VStack(spacing: 4) {
-            // The Registry is who issued this, so the Registry is
-            // the name on it. (The old header used a reserved
-            // world-name that was never cleared for launch UI.)
+        VStack(spacing: 6) {
             Text("MOLIBOO REGISTRY")
-                .font(.caption.weight(.bold))
-                .tracking(2.4)
-                .foregroundStyle(.secondary)
+                .font(.caption2.weight(.bold))
+                .tracking(3.0)
+                .foregroundStyle(foilGold)
             Text(certificate?.title ?? "Certificate of Origin")
-                .font(.system(.title3, design: .serif).weight(.bold))
+                .font(.system(.title2, design: .serif).weight(.bold))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             Text("GENESIS COLLECTION")
-                .font(.caption2.weight(.semibold))
-                .tracking(2)
+                .font(.system(size: 10, weight: .bold))
+                .tracking(2.2)
                 .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .background(foilGold.opacity(0.12), in: Capsule())
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
@@ -232,23 +293,60 @@ struct MolibooGenesisCertificateView: View {
     /// medallion stands in — never a different creature.
     private var subject: some View {
         VStack(spacing: ModulaSpacing.xs) {
-            ZStack {
-                Circle().fill(accent.opacity(colorScheme == .dark ? 0.26 : 0.16))
-                Circle().strokeBorder(accent.opacity(0.45), lineWidth: 1)
-                if let dna = genesis.dna {
-                    // This being, from their own DNA — never a sparkle
-                    // standing where the portrait belongs.
-                    MolibooGenesisDNAFigure(dna: dna, size: 92).frame(width: 104, height: 104)
-                } else if let companionKind {
-                    ModulaMascotFigure(kind: companionKind, pose: .still(.happy), size: 44)
-                        .frame(width: 88, height: 84)
-                } else {
-                    Image(systemName: "sparkles")
-                        .font(.title2)
-                        .foregroundStyle(.primary)
+            ZStack(alignment: .bottomTrailing) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [accent.opacity(colorScheme == .dark ? 0.34 : 0.22), accent.opacity(0.05)],
+                                center: .center,
+                                startRadius: 8,
+                                endRadius: 64
+                            )
+                        )
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [foilGold.opacity(0.75), accent.opacity(0.55)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.5
+                        )
+                    Circle()
+                        .strokeBorder(foilGold.opacity(0.28), lineWidth: 0.75)
+                        .padding(5)
+                    if let dna = genesis.dna {
+                        MolibooGenesisDNAFigure(dna: dna, size: 96).frame(width: 108, height: 108)
+                    } else if let companionKind {
+                        ModulaMascotFigure(kind: companionKind, pose: .still(.happy), size: 46)
+                            .frame(width: 90, height: 86)
+                    } else {
+                        Image(systemName: "sparkles")
+                            .font(.title2)
+                            .foregroundStyle(.primary)
+                    }
                 }
+                .frame(width: 132, height: 132)
+
+                // Authentic foil seal medallion
+                ZStack {
+                    Image(systemName: "seal.fill")
+                        .font(.system(size: 30))
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [foilGold, foilGold.opacity(0.72)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+                    Image(systemName: state == .signed ? "checkmark" : "sparkles")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
+                }
+                .offset(x: 4, y: 4)
             }
-            .frame(width: 124, height: 124)
             .accessibilityHidden(true)
             Text(certificate?.isOriginCertificate == false ? "Issued for" : "This certifies the birth of")
                 .font(.subheadline)
@@ -322,7 +420,15 @@ struct MolibooGenesisCertificateView: View {
                         }
                     }
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.038),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(foilGold.opacity(0.16), lineWidth: 0.75)
+                )
                 .accessibilityElement(children: field.copyable ? .contain : .combine)
             }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -358,14 +464,16 @@ struct MolibooGenesisCertificateView: View {
     @ViewBuilder
     private var verificationSection: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+            HStack(alignment: .center, spacing: 12) {
                 Image(systemName: stateSymbol)
-                    .font(.title3)
+                    .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(stateTint)
+                    .frame(width: 34, height: 34)
+                    .background(stateTint.opacity(0.14), in: Circle())
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(MolibooCertificatePresentation.verificationTitle(state))
-                        .font(.subheadline.weight(.semibold))
+                        .font(.subheadline.weight(.bold))
                         .fixedSize(horizontal: false, vertical: true)
                     Text(MolibooCertificatePresentation.verificationDetail(state))
                         .font(.footnote)

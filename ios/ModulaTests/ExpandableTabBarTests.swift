@@ -255,12 +255,13 @@ final class ExpandableTabBarTests: XCTestCase {
 
     // MARK: Default strip (DESIGN §7 Q1)
 
-    func testDefaultBarIncludesAccessoriesAndCapsuleIdentity() {
+    func testDefaultBarIsFourTabsAndCapsuleIdentity() {
         XCTAssertEqual(
             AppTab.defaultBar.map(\.rawValue),
-            ["home", "discover", "modules", "accessories", "activity"],
-            "Default set: Home · Discover · Modules · Accessories · Activity (+ identity capsule)"
+            ["home", "discover", "modules", "activity"],
+            "Default set: Home · Discover · Modules · Activity, four tabs (+ identity circle)"
         )
+        XCTAssertEqual(AppTab.maxBarCount, 4, "At most four tabs")
         XCTAssertTrue(AppTab.barCandidates.contains(.accessories), "Accessories is customisable like every tab")
         XCTAssertFalse(AppTab.barCandidates.contains(.profile), "Identity lives in the capsule, not the strip")
     }
@@ -312,13 +313,20 @@ final class ExpandableTabBarTests: XCTestCase {
             "Moliboo World stays available in Release, never developer-only or in-flow")
     }
 
-    func testMolibooTabIsOfferedRightAfterTheDefaultFive() {
+    func testMolibooTabIsOfferedRightAfterTheDefaultCandidates() {
         XCTAssertEqual(
             Array(AppTab.barCandidates.prefix(6)),
-            AppTab.defaultBar + [.moliboo],
+            [.home, .discover, .modules, .accessories, .activity, .moliboo],
             "Custom navigation offers Moliboo first among the optional tabs")
         XCTAssertEqual(AppTab.sanitizedBar([.home, .moliboo]), [.home, .moliboo],
                        "a bar the user customised to include Moliboo keeps it")
+    }
+
+    func testSavedBarOverFourDropsAccessoriesFirstThenKeepsTheFirstFour() {
+        XCTAssertEqual(AppTab.sanitizedBar([.home, .discover, .modules, .accessories, .activity]),
+                       [.home, .discover, .modules, .activity])
+        XCTAssertEqual(AppTab.sanitizedBar([.home, .discover, .messages, .reels, .activity]),
+                       [.home, .discover, .messages, .reels])
     }
 
     func testAccessoriesSurvivesSanitising() {
@@ -427,12 +435,14 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertEqual(ShellTabBarMetrics.accessoryBarHeight(for: .accessibility1), 58)
     }
 
-    func testPresetsNeverStrandTheDock() {
+    func testPresetsStayWithinFourTabsWithoutThePuzzleTab() {
         for preset in TabBarPreset.allCases {
-            XCTAssertTrue(preset.tabs.contains(.accessories),
-                          "\(preset.title) keeps the Modules Dock's visible door")
+            XCTAssertFalse(preset.tabs.contains(.accessories),
+                           "\(preset.title) leaves the puzzle tab out; the Dock opens by swiping up on the bar")
+            XCTAssertLessThanOrEqual(preset.tabs.count, AppTab.maxBarCount)
             XCTAssertEqual(AppTab.sanitizedBar(preset.tabs), preset.tabs)
         }
+        XCTAssertTrue(AppTab.barCandidates.contains(.accessories), "The puzzle tab stays available in the editor")
         // Customisation still wins by hand.
         XCTAssertEqual(AppTab.sanitizedBar([.home, .activity]), [.home, .activity])
     }

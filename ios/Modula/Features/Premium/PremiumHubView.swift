@@ -148,7 +148,7 @@ struct PremiumHubView: View {
                 app.navigation.open(.settings(.premium(.compare)))
             }
         }
-        .navigationTitle("Modula Premium")
+        .navigationTitle("modula Premium")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("premium.hub")
         .task { await refreshCatalogue() }
@@ -211,7 +211,7 @@ struct PremiumHeroCard: View {
                     .frame(width: ModulaPremiumMetrics.planIconSize, height: ModulaPremiumMetrics.planIconSize)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                    Text("Modula Premium").font(.title3.weight(.semibold))
+                    Text("modula Premium").font(.title3.weight(.semibold))
                     Text(statusLine).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -229,7 +229,7 @@ struct PremiumHeroCard: View {
 
     private var statusLine: String {
         if previewing { return "Previewing \(plan.shortTitle) · Debug only" }
-        return plan.isPaid ? "You’re on \(plan.title)" : "You’re on Modula Core — free, forever"
+        return plan.isPaid ? "You’re on \(plan.title)" : "You’re on modula Core — free, forever"
     }
 }
 
@@ -434,7 +434,7 @@ struct PremiumPromiseMasthead: View {
     var body: some View {
         HStack(alignment: .center, spacing: ModulaSpacing.xs) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("MODULA PREMIUM")
+                Text("modula PREMIUM")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(app.appearance.liveAccent)
                     .padding(.horizontal, 10).frame(height: 24)

@@ -64,6 +64,74 @@ enum ModulaQuietTextTabMetrics {
     static let actionHorizontalPadding: CGFloat = 6
     static let hairlineHeight: CGFloat = 0.5
     static let hairlineOpacity = 0.12
+    /// The travelling underline's spring: quick, with only a
+    /// whisper of overshoot, so the capsule slides and stretches
+    /// between words the way X's top tabs do and settles without
+    /// wobbling.
+    static let indicatorSpringResponse: Double = 0.36
+    static let indicatorSpringDamping: Double = 0.8
+    /// How far a pressed word dips, on a short spring.
+    static let pressedScale: CGFloat = 0.94
+
+    /// Whether the underline travels between words. Under Reduce
+    /// Motion (the system setting or modula's extra reduction) it
+    /// lands on the new word at once instead.
+    static func indicatorTravels(reduceMotion: Bool) -> Bool { !reduceMotion }
+
+    static var indicatorAnimation: Animation {
+        .spring(response: indicatorSpringResponse, dampingFraction: indicatorSpringDamping)
+    }
+}
+
+/// The one X-style underline both quiet rows draw -- Home's feeds
+/// (the quiet text tabs) and the identity shelf
+/// (`IdentityShelfTabBar`) -- so they cannot drift apart: a
+/// full-strength accent capsule at the shared 3.5 pt, with rounded
+/// ends, as wide as the word it sits under (the caller sizes it to
+/// a bold ghost of the label, never the whole touch target).
+struct ModulaQuietTextTabIndicator: View {
+    var color: Color
+
+    var body: some View {
+        Capsule(style: .continuous)
+            .fill(color)
+            .frame(height: ModulaQuietTextTabMetrics.underlineHeight)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+}
+
+/// The segmented control's button style: the quiet word's spring
+/// press for the quiet row, the plain style every other
+/// presentation always had.
+private struct ModulaSegmentButtonStyle: ViewModifier {
+    let quiet: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if quiet {
+            content.buttonStyle(ModulaQuietTextTabPressStyle())
+        } else {
+            content.buttonStyle(.plain)
+        }
+    }
+}
+
+/// A quiet word's press: a small spring dip while the finger is
+/// down, none under Reduce Motion. No haptic of its own -- the
+/// selection tick stays with the control, so a press never ticks
+/// twice.
+struct ModulaQuietTextTabPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let reduce = ModulaEffectGate.reduceMotion(systemReduceMotion)
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduce
+                         ? ModulaQuietTextTabMetrics.pressedScale : 1)
+            .animation(reduce ? nil : .spring(response: 0.22, dampingFraction: 0.62),
+                       value: configuration.isPressed)
+    }
 }
 
 /// A plain action beside quiet text tabs, at the identity View /
@@ -101,7 +169,7 @@ struct ModulaQuietTextTabActionLabel<Content: View>: View {
 /// - `textTabs()`: plain text tabs with a travelling underline, for a page's own top-level
 ///   navigation rather than a picker inside a page.
 /// - `quietTextTabs()`: the identity shelf's smaller row of words, always scrolling in its
-///   own slot with a static underline (Home's feeds, Andrei 2026-12-16).
+///   own slot with the shared X-style travelling underline (Home's feeds).
 /// - Up to 5 segments share the width; more scroll horizontally and the selection auto-scrolls into view.
 /// - Selection haptic, VoiceOver traits/values, Reduce Motion (no slide) and Reduce Transparency (opaque track).
 struct ModulaSegmentedControl<ID: Hashable>: View {
@@ -200,9 +268,12 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     /// this shared control (Andrei, 2026-12-16: "Can you make the
     /// home the same like on profile"). Subheadline titles, bold
     /// primary for the selection and medium secondary for the rest,
-    /// 18 pt apart in a 48 pt row, a static 3.5 pt full-strength
-    /// accent underline under the selected target, and no capsule,
-    /// glass, icon, travelling indicator or edge chevron. The row
+    /// 18 pt apart in a 48 pt row, a 3.5 pt full-strength
+    /// accent underline under the selected word, and no capsule,
+    /// glass, icon or edge chevron. The underline is the shared
+    /// X-style capsule, as wide as the bold word, sliding and
+    /// stretching to the new word on a spring (at once under
+    /// Reduce Motion), the same one the identity shelf draws. The row
     /// always scrolls inside its own slot -- never sharing the width
     /// out between titles, never running under a plain action beside
     /// it -- the selection is scrolled to the centre, and a title
@@ -552,17 +623,31 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
         }
     }
 
+    /// The animation a tap's selection change runs in. The quiet
+    /// row answers Reduce Motion through the effect gate, as its
+    /// scroll already does, and travels on the shared indicator
+    /// spring; every other presentation keeps its own spring and
+    /// the system setting it always read.
+    private var selectionAnimation: Animation? {
+        guard animatesSelection else { return nil }
+        if isQuietTextTabs {
+            return ModulaQuietTextTabMetrics.indicatorTravels(reduceMotion: textRowReduceMotion)
+                ? ModulaQuietTextTabMetrics.indicatorAnimation : nil
+        }
+        return reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12)
+    }
+
     private func button(_ segment: Segment, scrolling: Bool) -> some View {
         let selected = selection == segment.id
         return Button {
             guard segment.isEnabled, !selected else { return }
-            withAnimation(reduceMotion || !animatesSelection ? nil : .spring(duration: 0.32, bounce: 0.12)) { selection = segment.id }
+            withAnimation(selectionAnimation) { selection = segment.id }
             if playsSelectionHaptic { HapticEngine.shared.play(.selection) }
             onSelection?(segment.id)
         } label: {
             segmentLabel(segment, selected: selected, scrolling: scrolling)
         }
-        .buttonStyle(.plain)
+        .modifier(ModulaSegmentButtonStyle(quiet: isQuietTextTabs))
         .disabled(!segment.isEnabled)
         .accessibilityLabel(segment.title)
         .accessibilityValue(segment.badgeCount.map { "\($0) new" } ?? "")
@@ -606,32 +691,66 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
 
     /// One quiet word, at the identity measure: subheadline, bold
     /// primary when selected and medium secondary otherwise, at
-    /// least the minimum touch width in the 48-point row, with the
-    /// static full-strength accent underline under the whole target
-    /// -- thick enough to read at a glance, where a 2.5 pt tint
-    /// vanished on the identity row. No icon and no travelling
-    /// indicator; a real badge, if a caller ever carries one, sits
-    /// beside the word rather than being dropped. Titles never
-    /// truncate: the row scrolls. A disabled tab, which the identity
-    /// row never has, keeps the shared tertiary text.
+    /// least the minimum touch width in the 48-point row. The word
+    /// is laid out by a hidden bold copy of itself with the visible
+    /// weight drawn over it, so turning bold never changes its
+    /// width and the neighbours never shift. The underline is the
+    /// shared X-style capsule, as wide as that bold word (plus a
+    /// real badge beside it), not the whole touch target: one
+    /// shape that slides and stretches to the new word on the
+    /// shared spring, or lands there at once under Reduce Motion.
+    /// A real badge, if a caller ever carries one, sits beside the
+    /// word rather than being dropped. Titles never truncate: the
+    /// row scrolls. A disabled tab, which the identity row never
+    /// has, keeps the shared tertiary text.
     private func quietTextTabLabel(_ segment: Segment, selected: Bool) -> some View {
-        HStack(spacing: ModulaQuietTextTabMetrics.actionContentSpacing) {
+        let travels = ModulaQuietTextTabMetrics.indicatorTravels(reduceMotion: textRowReduceMotion)
+        return HStack(spacing: ModulaQuietTextTabMetrics.actionContentSpacing) {
             Text(segment.title)
+                .fontWeight(.bold)
+                .hidden()
+                .overlay {
+                    Text(segment.title)
+                        .fontWeight(selected ? .bold : .medium)
+                        .foregroundStyle(!segment.isEnabled ? palette.tertiary
+                                         : selected ? Color.primary : Color.secondary)
+                }
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
             ModulaTabBadge(count: segment.badgeCount, showsNotificationDot: segment.showsNotificationDot, selected: selected)
         }
-        .font(.subheadline.weight(selected ? .bold : .medium))
+        .font(.subheadline)
         .foregroundStyle(!segment.isEnabled ? palette.tertiary : selected ? Color.primary : Color.secondary)
+        .animation(travels && animatesSelection ? .easeOut(duration: 0.18) : nil, value: selected)
         .frame(minWidth: ModulaLayout.minimumTouch,
                minHeight: ModulaQuietTextTabMetrics.minimumHeight)
         .overlay(alignment: .bottom) {
-            if selected {
-                Capsule()
-                    .fill(palette.accent)
-                    .frame(height: ModulaQuietTextTabMetrics.underlineHeight)
-                    .accessibilityHidden(true)
+            // A bold ghost of the label sizes the capsule: drawn in
+            // clear, never faded with opacity, because opacity would
+            // also fade the capsule laid over it. The capsule fills
+            // the ghost's width and sits at the row's bottom edge.
+            HStack(spacing: ModulaQuietTextTabMetrics.actionContentSpacing) {
+                Text(segment.title)
+                    .fontWeight(.bold)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                ModulaTabBadge(count: segment.badgeCount, showsNotificationDot: segment.showsNotificationDot, selected: selected)
+                    .opacity(0)
             }
+            .font(.subheadline)
+            .foregroundStyle(.clear)
+            .overlay(alignment: .bottom) {
+                if selected {
+                    if travels {
+                        ModulaQuietTextTabIndicator(color: palette.accent)
+                            .matchedGeometryEffect(id: "modula.segmented.quiet.underline", in: thumb)
+                    } else {
+                        ModulaQuietTextTabIndicator(color: palette.accent)
+                    }
+                }
+            }
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
         }
         .contentShape(Rectangle())
     }
@@ -788,6 +907,7 @@ private struct ModulaSegmentThumb: View {
 struct ModulaShellTabSelectionBackground: View {
     var isSelected: Bool
     var namespace: Namespace.ID
+    var horizontalStretch: CGFloat = 1.0
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -798,7 +918,9 @@ struct ModulaShellTabSelectionBackground: View {
                 if reduceMotion {
                     shape.transition(.opacity)
                 } else {
-                    shape.matchedGeometryEffect(id: "modula.shell.tab.pill", in: namespace)
+                    shape
+                        .scaleEffect(x: horizontalStretch, y: horizontalStretch > 1 ? 0.94 : 1.0, anchor: .center)
+                        .matchedGeometryEffect(id: "modula.shell.tab.pill", in: namespace)
                 }
             }
             .accessibilityHidden(true)
@@ -806,14 +928,15 @@ struct ModulaShellTabSelectionBackground: View {
     }
 
     private var shape: some View {
-        Capsule(style: .continuous).fill(fill)
+        Capsule(style: .continuous)
+            .fill(fill)
     }
 
     private var fill: Color {
         let increased = contrast == .increased
         return scheme == .dark
             ? Color.white.opacity(increased ? 0.22 : 0.14)
-            : Color.black.opacity(increased ? 0.13 : 0.07)
+            : Color.black.opacity(increased ? 0.14 : 0.08)
     }
 }
 

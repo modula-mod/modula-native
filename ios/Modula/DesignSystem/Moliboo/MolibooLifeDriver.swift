@@ -312,6 +312,8 @@ final class MolibooLifeDriver {
         case .feed: react(.munch, origin: .care)
         case .cuddle: react(.nuzzle, origin: .care)
         case .bath: react(.bathBubbles, origin: .care)
+        case .wave: react(.wave, origin: .care)
+        case .celebrate: react(.celebrate, origin: .care)
         }
     }
 

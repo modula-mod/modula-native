@@ -195,7 +195,7 @@ struct QuickAccessModulaGrid: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PanelSectionTitle(title: "Modula", identifier: "quickaccess.more.title")
+            PanelSectionTitle(title: "modula", identifier: "quickaccess.more.title")
             ModulesDockGrid {
                 QuickAccessMolibooTile(closePanel: closePanel)
                 ModulesDockDestinationTile(title: "New chat", identifier: "quickaccess.new",

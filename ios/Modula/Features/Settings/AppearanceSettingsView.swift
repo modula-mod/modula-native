@@ -79,6 +79,7 @@ struct AppearanceSettingsView: View {
                 accentSection(store)
                 brandingSection(store)
                 navigationSection(store)
+                postPresentationSection
                 typeLayoutSection(store)
                 glassMotionSection(store)
                 progressWritingSection(store)
@@ -172,7 +173,7 @@ struct AppearanceSettingsView: View {
     /// Where a focused route lands on the one page.
     static func anchor(for focus: AppearanceSettingsRoute) -> String? {
         switch focus {
-        case .root, .tabBar, .appIcon, .preview: nil
+        case .root, .tabBar, .postPresentation, .appIcon, .preview, .engagement: nil
         case .theme, .darkStyle: "appearance.theme"
         case .accent: "appearance.accent"
         case .typography: "appearance.typography"
@@ -343,7 +344,7 @@ struct AppearanceSettingsView: View {
                     select(store, theme: .system)
                 }
             }
-            Text(store.theme == .system ? "System follows your iPhone, switching to dark at night if you've set that up in iOS." : "Modula stays \(store.theme == .dark ? "dark" : "light") whatever your iPhone is set to.")
+            Text(store.theme == .system ? "System follows your iPhone, switching to dark at night if you've set that up in iOS." : "modula stays \(store.theme == .dark ? "dark" : "light") whatever your iPhone is set to.")
                 .font(.footnote).foregroundStyle(.secondary)
 
             Text("Light canvas").font(.subheadline.weight(.semibold))
@@ -458,7 +459,7 @@ struct AppearanceSettingsView: View {
                 if let downloadedThemeRefusal {
                     Text(downloadedThemeRefusal).font(.footnote).foregroundStyle(.red)
                 }
-                Text("A downloaded theme changes colours only, and its accent is in use while it is applied. Tapping a built-in canvas above leaves it. Warnings, destructive actions, text size and your accessibility settings stay Modula's.")
+                Text("A downloaded theme changes colours only, and its accent is in use while it is applied. Tapping a built-in canvas above leaves it. Warnings, destructive actions, text size and your accessibility settings stay modula's.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -531,7 +532,7 @@ struct AppearanceSettingsView: View {
                 Button { showsAccentPicker = true } label: {
                     Circle()
                         .fill(AngularGradient(colors: [.red, .orange, .yellow, .green, .teal, .blue, .purple, .red], center: .center))
-                        .frame(width: 34, height: 34)
+                        .frame(width: 34, height: 34).frame(minWidth: 44, minHeight: 44).contentShape(Circle())
                         .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
                         .overlay {
                             if !themeApplied && store.customAccentHex != nil {
@@ -574,13 +575,14 @@ struct AppearanceSettingsView: View {
                     }
                 }
             }
-            Text("The wordmark at the top of Home. It only changes how Modula looks to you.")
+            Text("The wordmark at the top of Home. It only changes how modula looks to you.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
     /// Settings › Appearance › Custom navigation (tab bar destinations).
     private func navigationSection(_ store: AppearanceStore) -> some View {
+      VStack(alignment: .leading, spacing: 12) {
         Button {
             app.navigation.open(.settings(.appearance(.tabBar)))
         } label: {
@@ -607,6 +609,65 @@ struct AppearanceSettingsView: View {
         .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .accessibilityHint("Choose the tabs in your bottom bar")
         .accessibilityIdentifier("appearance.custom-navigation")
+
+        Button {
+            app.navigation.open(.settings(.appearance(.engagement)))
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "hand.thumbsup")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Engagement & Swipes").font(.headline)
+                    Text(EngagementPreferences.shared.summary)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(16)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .accessibilityHint("Choose the actions under posts and what swiping a post does")
+        .accessibilityIdentifier("appearance.engagement")
+      }
+    }
+
+    /// Settings › Appearance › Post & Media (feed card density, media framing, composer quick-actions).
+    private var postPresentationSection: some View {
+        let prefs = PostPresentationPreferences.shared
+        return Button {
+            app.navigation.open(.settings(.appearance(.postPresentation)))
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "rectangle.stack")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Post & Media").font(.headline)
+                    Text(prefs.summary)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(16)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .accessibilityHint("Customise feed card density, media framing and composer tools")
+        .accessibilityIdentifier("appearance.post-presentation")
     }
 
 
@@ -726,7 +787,7 @@ struct AppearanceSettingsView: View {
                     .accessibilityHidden(true)
                 Text("60%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-            Text("Used only where Modula knows a real percentage — model downloads, module progress and game loading. The percentage always stays readable.")
+            Text("Used only where modula knows a real percentage — model downloads, module progress and game loading. The percentage always stays readable.")
                 .font(.footnote).foregroundStyle(.secondary)
             Divider()
             Text("Writing surface").font(.headline)
@@ -736,7 +797,7 @@ struct AppearanceSettingsView: View {
                         .accessibilityIdentifier("appearance.writing.\(surface.rawValue)")
                 }
             }
-            Text("Writing in Modula, in your own hand.")
+            Text("Writing in modula, in your own hand.")
                 .font(.system(.body, design: store.writingSurface.fontDesign(appDesign: store.fontDesign)))
                 .lineSpacing(store.writingSurface.lineSpacing)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -921,8 +982,10 @@ struct AppearanceLivePreview: View {
         .overlay(alignment: .top) {
             // The real component, settling into this canvas, over the
             // content and under the header — the order the app draws.
-            ModulaEdgeBlur(edge: .top, base: .custom(p.canvas), extendsIntoSafeArea: false, solid: 0.45)
-                .frame(height: 64)
+            // Canonical contract: held solid through the preview's pinned
+            // header (30 pt), then the one fade below it.
+            ModulaEdgeBlur(edge: .top, base: .custom(p.canvas), extendsIntoSafeArea: false, chrome: 30)
+                .frame(height: 30 + ModulaEdgeBlur.restingFade)
                 .allowsHitTesting(false)
         }
         .overlay(alignment: .top) {
@@ -1441,7 +1504,7 @@ struct AccentColourPickerView: View {
                     .accessibilityLabel("Chosen colour, \(draft.spokenDescription)")
 
                     if !draft.isReadable {
-                        Label("This colour is too close to a light or dark background to stay visible (worst contrast \(String(format: "%.1f", draft.worstContrast)) to 1; Modula needs 3 to 1). It cannot be saved as your accent.",
+                        Label("This colour is too close to a light or dark background to stay visible (worst contrast \(String(format: "%.1f", draft.worstContrast)) to 1; modula needs 3 to 1). It cannot be saved as your accent.",
                               systemImage: "exclamationmark.triangle")
                             .font(.footnote)
                             .accessibilityIdentifier("appearance.accent.picker.contrast-warning")

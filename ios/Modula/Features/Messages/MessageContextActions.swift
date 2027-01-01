@@ -546,7 +546,10 @@ struct MessageFocusOverlay: View {
                 infoPanel
             } else if showingMore {
                 Button {
-                    showingMore = false
+                    HapticEngine.shared.play(.selection)
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
+                        showingMore = false
+                    }
                 } label: {
                     HStack {
                         Image(systemName: "chevron.left")
@@ -575,7 +578,10 @@ struct MessageFocusOverlay: View {
                 if let more = moreAction { menuRowButton(more) }
                 if !focusGroups.isEmpty || hasMoreRow { Divider().padding(.leading, 16) }
                 Button {
-                    showingInfo = true
+                    HapticEngine.shared.play(.selection)
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
+                        showingInfo = true
+                    }
                 } label: {
                     HStack {
                         Text("Info")
@@ -597,6 +603,8 @@ struct MessageFocusOverlay: View {
         .padding(.vertical, 4)
         .frame(width: showingInfo ? 280 : 240)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: showingInfo)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: showingMore)
         .accessibilityIdentifier("messages.focus.menu")
     }
 
@@ -605,7 +613,10 @@ struct MessageFocusOverlay: View {
     private var infoPanel: some View {
         VStack(spacing: 0) {
             Button {
-                showingInfo = false
+                HapticEngine.shared.play(.selection)
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
+                    showingInfo = false
+                }
             } label: {
                 HStack {
                     Image(systemName: "chevron.left")
@@ -708,7 +719,7 @@ struct MessageFocusOverlay: View {
             .frame(height: MessageFocusLayout.groupRowHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ModulaPressStyle(scale: 0.93, haptic: .selection))
         .disabled(!action.isInteractive)
         .opacity(action.isInteractive ? 1 : 0.4)
         .accessibilityIdentifier("messages.focus.action.\(action.id)")
@@ -721,7 +732,10 @@ struct MessageFocusOverlay: View {
         Button {
             guard action.isInteractive else { return }
             if action.id == MessageThreadMenu.Result.moreID, !action.children.isEmpty {
-                showingMore = true
+                HapticEngine.shared.play(.selection)
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
+                    showingMore = true
+                }
             } else {
                 select(action)
             }
@@ -738,7 +752,7 @@ struct MessageFocusOverlay: View {
             .frame(height: MessageFocusLayout.rowHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
         .disabled(!action.isInteractive)
         .opacity(action.isInteractive ? 1 : 0.4)
         .accessibilityIdentifier("messages.focus.action.\(action.id)")

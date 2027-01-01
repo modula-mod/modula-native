@@ -74,6 +74,9 @@ struct ArticleCard: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("article.card.excerpt")
                         }
+                        if !article.coAuthors.isEmpty {
+                            ArticleBylineView(owner: post.author, coAuthors: article.coAuthors.map(\.profile), avatarSize: 20)
+                        }
                         HStack(spacing: 4) {
                             Text("Read article")
                                 .font(.subheadline.weight(.semibold))

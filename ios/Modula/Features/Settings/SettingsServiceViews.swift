@@ -77,7 +77,7 @@ struct HelpStatusView: View {
         }
         .animation(ModulaMotion.animation(.contentTransition, personality: app.appearance.motion, reduceMotion: reduceMotion), value: model.phase)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Modula status: \(headline). \(subheadline)")
+        .accessibilityLabel("modula status: \(headline). \(subheadline)")
     }
 
     private var headline: String {
@@ -281,7 +281,7 @@ struct HelpContactView: View {
         .sheet(isPresented: $mailing) {
             Group {
                 if let email = contact?.supportEmail {
-                    SupportMailComposer(recipient: email, subject: "Modula support", body: "")
+                    SupportMailComposer(recipient: email, subject: "modula support", body: "")
                         .ignoresSafeArea()
                 }
             }

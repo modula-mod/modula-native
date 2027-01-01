@@ -136,7 +136,7 @@ struct DimonWalletView: View {
                         text: "No activity. This phone cannot reach the devnet, so there is nothing to show and nothing is invented.")
                 section("Linking to your identity",
                         symbol: "link",
-                        text: "Not available yet. Linking will be a signature proof from your own key — Modula never holds it — but no server binding exists, so this wallet is not linked to anything.")
+                        text: "Not available yet. Linking will be a signature proof from your own key — modula never holds it — but no server binding exists, so this wallet is not linked to anything.")
                 custodyCard
                 if wallet != nil { deleteButton }
                 if let errorText {
@@ -179,7 +179,7 @@ struct DimonWalletView: View {
                     Text("Dimon").font(.title2.weight(.bold))
                     DimonTestPill()
                 }
-                Text("Modula's own blockchain, in private development.")
+                Text("modula's own blockchain, in private development.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
         }
@@ -234,7 +234,7 @@ struct DimonWalletView: View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("No wallet on this iPhone").font(.headline)
             if gate.mayCreateWallet, store != nil {
-                Text("Creating one makes a real key on this iPhone only. Modula never sees or holds it.")
+                Text("Creating one makes a real key on this iPhone only. modula never sees or holds it.")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button("Create test wallet") { createWallet() }
                     .buttonStyle(.modulaPrimary)
@@ -267,7 +267,7 @@ struct DimonWalletView: View {
         Label {
             Text(gate == .minor
                  ? "Dimon wallets are for adults, so one cannot be created on this account."
-                 : "Wallet creation is closed for now: Modula cannot yet verify that an account belongs to an adult, and Dimon fails closed rather than guessing. The surface is here to see; no key is created.")
+                 : "Wallet creation is closed for now: modula cannot yet verify that an account belongs to an adult, and Dimon fails closed rather than guessing. The surface is here to see; no key is created.")
                 .font(.subheadline)
         } icon: {
             Image(systemName: "lock.fill").foregroundStyle(.secondary)
@@ -306,7 +306,7 @@ struct DimonWalletView: View {
     private var custodyCard: some View {
         section("Your key, this iPhone",
                 symbol: "key.fill",
-                text: "Self-custody only: the key would live in this iPhone's Keychain, never leave it, and Modula could not recover it. There is no Dimon recovery phrase standard yet, so losing or deleting the key loses the test wallet. Signing out or switching account deletes it too, like everything else of the previous account. Recovery is an open decision, not a promise.")
+                text: "Self-custody only: the key would live in this iPhone's Keychain, never leave it, and modula could not recover it. There is no Dimon recovery phrase standard yet, so losing or deleting the key loses the test wallet. Signing out or switching account deletes it too, like everything else of the previous account. Recovery is an open decision, not a promise.")
     }
 
     private var deleteButton: some View {

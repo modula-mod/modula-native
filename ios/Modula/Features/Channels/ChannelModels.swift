@@ -14,8 +14,10 @@ import Foundation
 //   GET    /v1/channels/:id
 //   PATCH  /v1/channels/:id                    { title?, description?, expectedVersion }
 //   DELETE /v1/channels/:id
-//   POST   /v1/channels/:id/follow             -> { channelId, followed, followerCount }
-//   DELETE /v1/channels/:id/follow             -> same
+//   POST   /v1/channels/:id/follow             -> { channelId, followed, followerCount, notificationPreference }
+//   DELETE /v1/channels/:id/follow             -> same (notificationPreference null)
+//   GET    /v1/channels/:id/notification-preference -> { channelId, level, muted } (followers only)
+//   PUT    /v1/channels/:id/notification-preference { level?, muted? } -> same (partial update)
 //   GET    /v1/channels/:id/messages?limit=&cursor=
 //   POST   /v1/channels/:id/messages           { kind, text?, media? }
 //   DELETE /v1/channels/:id/messages/:messageId
@@ -47,9 +49,15 @@ import Foundation
 //   preserves whatever the server holds.
 //   Channel art is generated on device from the stable channel id; it is
 //   not an uploaded cover and no cover field exists.
-// - Channels are always public. There is no private channel, no search,
-//   no unread state, no mute and no channel notifications on the server,
-//   so none is offered.
+// - Channels are always public. There is no private channel, no search
+//   and no unread state, so none is offered.
+// - Per-channel notification preferences are the server contract of
+//   modula-latest PR #669 (migration 193): a follower picks a level
+//   (all / highlights / none) and can mute the channel, which silences
+//   it without changing the level. Owners and non-followers have no
+//   preference — the server answers 403 — so the UI offers the control
+//   to followers only. Notifications are in-app only at this stage;
+//   nothing here promises push notifications.
 // - Reacting and voting need following the channel (the owner counts);
 //   the server answers 403 otherwise. Blocks and owner mutes hide a
 //   channel behind the same 404 as a deleted one.
@@ -57,11 +65,15 @@ import Foundation
 //   resolve X-Acting-Actor. The repository therefore refuses mutations
 //   while a non-primary identity is acting, instead of silently writing
 //   under the primary's name.
-// - Uploaded media is NOT production-real: the server stores an arbitrary
-//   HTTPS URL and the attachment access checker does not know channel
-//   messages, so an uploaded photo/video/voice note would generally be
-//   readable only by its owner. v1 creates text and polls only. A media
-//   message that already exists still renders from its URL.
+// - Media announcements (photo / video / voice) are created through the
+//   generic attachments pipeline — the same one posts and web use:
+//   POST /v1/attachments/uploads, then PUT …/:uploadId/content. The
+//   pipeline's `originalURL` is an HTTPS …/v1/attachments/:id/content URL;
+//   that URL is what a media message stores, and followers render it with
+//   the same renderers that have always handled existing media messages.
+//   One media item per message (server rule); the composer text is the
+//   caption. A poll attaches to a text message only, so media and poll
+//   are mutually exclusive in the composer.
 
 /// Shell gate. Real v1 is on by default in Debug and Release; a stored
 /// `false` is an explicit on-device kill switch, nothing else.
@@ -162,6 +174,10 @@ struct BroadcastChannel: Identifiable, Hashable, Sendable {
     var messageCount: Int
     var isFollowing: Bool
     var isOwner: Bool
+    /// The viewer's per-channel notification preference, as the server
+    /// states it. Nil when the viewer is not following (the owner and
+    /// non-followers have no preference) — never invented locally.
+    var notificationPreference: ChannelNotificationPreference?
     /// Server row version, required as `expectedVersion` on edit.
     var version: Int
     let createdAt: Date?
@@ -177,6 +193,7 @@ struct BroadcastChannel: Identifiable, Hashable, Sendable {
         messageCount: Int = 0,
         isFollowing: Bool = false,
         isOwner: Bool = false,
+        notificationPreference: ChannelNotificationPreference? = nil,
         version: Int = 0,
         createdAt: Date? = nil
     ) {
@@ -190,6 +207,7 @@ struct BroadcastChannel: Identifiable, Hashable, Sendable {
         self.messageCount = messageCount
         self.isFollowing = isFollowing
         self.isOwner = isOwner
+        self.notificationPreference = notificationPreference
         self.version = version
         self.createdAt = createdAt
     }
@@ -215,6 +233,9 @@ struct BroadcastChannel: Identifiable, Hashable, Sendable {
             messageCount: max(0, value["messageCount"]?.int ?? 0),
             isFollowing: value["followed"]?.bool ?? false,
             isOwner: value["owned"]?.bool ?? false,
+            notificationPreference: value["notificationPreference"].flatMap {
+                ChannelNotificationPreference(json: $0, fallbackChannelID: id)
+            },
             version: value["version"]?.int ?? 0,
             createdAt: SocialPayloadDecoder.decodeDate(value["createdAt"]?.string)
         )
@@ -233,6 +254,61 @@ struct ChannelFollowState: Hashable, Sendable {
     let channelId: String
     let followed: Bool
     let followerCount: Int
+    /// The viewer's notification preference after the follow change, as
+    /// the server states it (null when not following).
+    var notificationPreference: ChannelNotificationPreference? = nil
+}
+
+/// How much of a channel's activity notifies a follower, in the app.
+/// `all` = every announcement; `highlights` = pinned, poll and media
+/// announcements only; `none` = never. Server values, exactly.
+enum ChannelNotificationLevel: String, CaseIterable, Hashable, Sendable {
+    case all
+    case highlights
+    case none
+
+    var title: String {
+        switch self {
+        case .all: "All announcements"
+        case .highlights: "Highlights only"
+        case .none: "None"
+        }
+    }
+
+    /// One line so the choice is informed, in the menu itself.
+    var detail: String {
+        switch self {
+        case .all: "Every announcement in the app"
+        case .highlights: "Pinned, polls and media only"
+        case .none: "No notifications from this channel"
+        }
+    }
+}
+
+/// A follower's per-channel notification preference (server PR #669).
+/// `muted` is separate from `level` on purpose: muting silences the
+/// channel, and unmuting restores whatever level was chosen.
+struct ChannelNotificationPreference: Hashable, Sendable {
+    let channelId: String
+    var level: ChannelNotificationLevel
+    var muted: Bool
+
+    init(channelId: String, level: ChannelNotificationLevel, muted: Bool) {
+        self.channelId = channelId
+        self.level = level
+        self.muted = muted
+    }
+
+    /// Decodes the preference object. A missing channel id falls back to
+    /// the channel the preference arrived on; an unknown level or a
+    /// non-boolean `muted` makes the whole value nil rather than a guess.
+    init?(json value: JSONValue, fallbackChannelID: String? = nil) {
+        guard let level = value["level"]?.string.flatMap(ChannelNotificationLevel.init(rawValue:)),
+              let muted = value["muted"]?.bool else { return nil }
+        let channelId = value["channelId"]?.string ?? fallbackChannelID
+        guard let channelId, !channelId.isEmpty else { return nil }
+        self.init(channelId: channelId, level: level, muted: muted)
+    }
 }
 
 enum ChannelPostKind: String, Hashable, Sendable {
@@ -514,8 +590,9 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
     }
 
     /// Server shape: a single media object { kind: photo|video|voice, url,
-    /// mimeType, durationSeconds }, or null. Render-only in v1 — see the
-    /// media note at the top of this file.
+    /// mimeType, durationSeconds }, or null. This is the exact shape
+    /// `ChannelMessagePayload.mediaBody` writes, so a media announcement
+    /// posted natively decodes back into the media the renderers play.
     private static func media(from value: JSONValue?, fallbackID: String) -> [SocialPostMedia] {
         guard let value, let urlString = value["url"]?.string, let url = URL(string: urlString) else { return [] }
         let kind: String
@@ -586,6 +663,115 @@ enum ChannelViewCountPresentation {
     static func label(for viewCount: Int) -> String {
         let count = max(0, viewCount)
         return "\(count.formatted(.number)) \(count == 1 ? "view" : "views")"
+// MARK: - Media announcements
+
+/// The server's three media kinds for a channel message. The raw value is
+/// the exact string the server expects both as the message `kind` and as
+/// `media.kind` — they must match or the server refuses the post.
+enum ChannelMediaKind: String, Hashable, Sendable, CaseIterable {
+    case photo
+    case video
+    case voice
+
+    var serverValue: String { rawValue }
+
+    /// The server checks `media.mimeType` starts with this prefix.
+    var mimePrefix: String {
+        switch self {
+        case .photo: "image/"
+        case .video: "video/"
+        case .voice: "audio/"
+        }
+    }
+
+    var postKind: ChannelPostKind {
+        switch self {
+        case .photo: .photo
+        case .video: .video
+        case .voice: .voiceNote
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .photo: "Photo"
+        case .video: "Video"
+        case .voice: "Voice note"
+        }
+    }
+}
+
+/// One uploaded media item, ready to post. Built only from a finished
+/// attachments-pipeline upload, and validated against the server's own
+/// message rules before any request is sent, so a bad item fails here
+/// with a reason instead of as an opaque server refusal.
+struct ChannelMediaAttachment: Hashable, Sendable {
+    let kind: ChannelMediaKind
+    let url: URL
+    let mimeType: String?
+    /// Whole seconds. Photos never carry one; voice notes must.
+    let durationSeconds: Int?
+
+    var validationError: String? {
+        guard url.scheme?.lowercased() == "https", url.host != nil,
+              url.user == nil, url.password == nil else {
+            return "The uploaded media does not have a secure link followers can open."
+        }
+        if let mimeType, !mimeType.hasPrefix(kind.mimePrefix) {
+            return "That file is not a \(kind.title.lowercased()) the channel can post."
+        }
+        switch kind {
+        case .photo:
+            if durationSeconds != nil { return "A photo cannot carry a duration." }
+        case .video:
+            if let durationSeconds, !(1...3600).contains(durationSeconds) {
+                return "That video is longer than a channel announcement can carry."
+            }
+        case .voice:
+            guard let durationSeconds else { return "A voice note needs its duration before it can post." }
+            guard (1...3600).contains(durationSeconds) else {
+                return "That voice note is longer than a channel announcement can carry."
+            }
+        }
+        return nil
+    }
+
+    var isValid: Bool { validationError == nil }
+
+    /// The server stores whole seconds, 1...3600. A sub-second clip rounds
+    /// up to 1 rather than down to an invalid 0.
+    static func durationSeconds(from duration: TimeInterval?) -> Int? {
+        guard let duration, duration.isFinite, duration > 0 else { return nil }
+        return max(1, Int(duration.rounded()))
+    }
+}
+
+/// The exact JSON bodies for posting to a channel, in one place so the
+/// repository and the tests can never drift apart.
+enum ChannelMessagePayload {
+    static func textBody(text: String) -> [String: JSONValue] {
+        ["kind": .string("text"), "text": .string(text)]
+    }
+
+    /// Nil when the media fails the server's own rules. The caption is
+    /// optional: an empty caption omits `text` entirely, because the
+    /// server treats an empty string as no caption but a present string
+    /// must be 1...5000 characters after trimming.
+    static func mediaBody(caption: String, media: ChannelMediaAttachment) -> [String: JSONValue]? {
+        guard media.isValid else { return nil }
+        var mediaObject: [String: JSONValue] = [
+            "kind": .string(media.kind.serverValue),
+            "url": .string(media.url.absoluteString),
+        ]
+        if let mimeType = media.mimeType { mediaObject["mimeType"] = .string(mimeType) }
+        if let duration = media.durationSeconds { mediaObject["durationSeconds"] = .number(Double(duration)) }
+        var body: [String: JSONValue] = [
+            "kind": .string(media.kind.serverValue),
+            "media": .object(mediaObject),
+        ]
+        let caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !caption.isEmpty { body["text"] = .string(caption) }
+        return body
     }
 }
 
@@ -740,6 +926,9 @@ enum ChannelsClientError: Error, Equatable, Sendable {
     /// The channel routes write as the primary identity only, and a
     /// non-primary identity is acting right now.
     case actingAsNonPrimary
+    /// A media item that fails the server's own message rules, refused
+    /// locally with the reason instead of as an opaque server error.
+    case invalidMedia(String)
 
     var message: String {
         switch self {
@@ -747,6 +936,8 @@ enum ChannelsClientError: Error, Equatable, Sendable {
             "Sign in to modula to do that."
         case .actingAsNonPrimary:
             "Channels currently act as your primary identity, so this is paused while you are acting as another identity. Switch back to your primary identity to continue."
+        case .invalidMedia(let reason):
+            reason
         }
     }
 }

@@ -633,31 +633,46 @@ struct MolibooSoundSettingsRows: View {
             }
             .accessibilityIdentifier("moliboo.hub.sounds")
             if store.settings.enabled {
-                HStack(spacing: 12) {
-                    Image(systemName: "speaker.fill").foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    Slider(value: Binding(get: { store.settings.volume },
-                                          set: { store.setVolume($0) }), in: 0...1)
-                        .accessibilityLabel("Moliboo sound volume")
-                        .accessibilityIdentifier("moliboo.hub.sounds.volume")
-                    Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "speaker.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Slider(value: Binding(get: { store.settings.volume },
+                                              set: { store.setVolume($0) }), in: 0...1)
+                            .accessibilityLabel("Moliboo sound volume")
+                            .accessibilityIdentifier("moliboo.hub.sounds.volume")
+                        Image(systemName: "speaker.wave.3.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
                     if let voice {
-                        Button("Hear it") {
-                            // The preview obeys the same fence as
-                            // every other sound: Focus, Do Not
-                            // Disturb and Invisible stay quiet.
-                            MolibooSounds.play(.giggle, voice: voice,
-                                               fences: fenceSession.fences(
-                                                   registryID: registryID,
-                                                   reduceMotion: reduceMotion,
-                                                   sceneActive: scenePhase == .active))
+                        HStack {
+                            Spacer()
+                            Button {
+                                HapticEngine.shared.play(.selection)
+                                MolibooSounds.play(.giggle, voice: voice,
+                                                   fences: fenceSession.fences(
+                                                       registryID: registryID,
+                                                       reduceMotion: reduceMotion,
+                                                       sceneActive: scenePhase == .active))
+                            } label: {
+                                Label("Hear it", systemImage: "waveform")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, 13)
+                                    .padding(.vertical, 7)
+                                    .background(Color.primary.opacity(0.08), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("moliboo.hub.sounds.preview")
                         }
-                        .font(.subheadline.weight(.semibold))
-                        .accessibilityIdentifier("moliboo.hub.sounds.preview")
                     }
                 }
-                .frame(minHeight: 44)
+                .padding(.top, 2)
             }
         }
         .task(id: app.auth.account?.accountId) {

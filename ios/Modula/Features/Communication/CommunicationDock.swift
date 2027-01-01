@@ -45,6 +45,10 @@ struct CommunicationDock: View {
     /// padding). Same value as `CallsHomeView.barClearance`, by design.
     static let barClearance: CGFloat = 76
 
+    /// Bottom padding under the floating capsule (see `body`). The create orb
+    /// beside it uses the same inset so the two stay vertically aligned.
+    static let bottomInset: CGFloat = 6
+
     /// The AppStorage key `CallsHomeView` persists the calls tab under.
     /// The dock reads it to know which Voice item is selected, and writes it
     /// when a Voice item is tapped.
@@ -72,12 +76,13 @@ struct CommunicationDock: View {
         .animation(reducedMotion ? nil : .snappy(duration: 0.22), value: dockState.selection)
         .animation(reducedMotion ? nil : .snappy(duration: 0.22), value: dockState.mode)
         .padding(5)
-        .modulaGlass(in: Capsule(), interactive: false)
+        .modulaGlass(in: Capsule(), interactive: false, specular: true)
         // Opaque backing: the glass alone is translucent by design, so list
         // text scrolling underneath showed through the pill.
         .background(palette.canvas, in: Capsule())
+        .shadow(color: .black.opacity(0.10), radius: 14, y: 5)
         .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.bottom, 6)
+        .padding(.bottom, Self.bottomInset)
         // Round 62: the capsule follows the finger at a fifth of the drag,
         // clamped, so a mode swipe is visible without the dock leaving its
         // place. Zero at rest and under Reduce Motion (no translation is

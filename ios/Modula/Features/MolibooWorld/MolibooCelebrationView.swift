@@ -240,7 +240,7 @@ struct MolibooCelebrationView: View {
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Run as a governed mission through Modula's intelligence pipeline; its record shows the completed execution this celebration is based on.")
+            Text("Run as a governed mission through modula's intelligence pipeline; its record shows the completed execution this celebration is based on.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }

@@ -28,6 +28,11 @@ final class ChannelsTests: XCTestCase {
             "messageCount": .number(3),
             "followed": .bool(true),
             "owned": .bool(false),
+            "notificationPreference": .object([
+                "channelId": .string("chan-1"),
+                "level": .string("highlights"),
+                "muted": .bool(true),
+            ]),
             "version": .number(2),
             "createdAt": .string("2026-12-04T10:00:00Z"),
             "updatedAt": .string("2026-12-05T10:00:00Z"),
@@ -100,6 +105,48 @@ final class ChannelsTests: XCTestCase {
         XCTAssertEqual(channel?.isOwner, false)
         XCTAssertEqual(channel?.version, 2)
         XCTAssertNotNil(channel?.createdAt)
+        XCTAssertEqual(
+            channel?.notificationPreference,
+            ChannelNotificationPreference(channelId: "chan-1", level: .highlights, muted: true)
+        )
+    }
+
+    func testNotificationPreferenceDecodingPresentNullAndInvalid() {
+        // Null on the channel DTO (not following) stays nil — no invented default.
+        var object: [String: JSONValue] = [:]
+        if case .object(let dict) = channelValue() { object = dict }
+        object["notificationPreference"] = .null
+        XCTAssertNil(BroadcastChannel(json: .object(object))?.notificationPreference)
+        // Absent entirely (older server) also stays nil.
+        object.removeValue(forKey: "notificationPreference")
+        XCTAssertNil(BroadcastChannel(json: .object(object))?.notificationPreference)
+        // An unknown level is not a preference the client may guess at.
+        object["notificationPreference"] = .object([
+            "channelId": .string("chan-1"), "level": .string("sometimes"), "muted": .bool(false),
+        ])
+        XCTAssertNil(BroadcastChannel(json: .object(object))?.notificationPreference)
+        // The standalone preference (GET answer) decodes, and an embedded
+        // one without a channel id falls back to the channel it rode on.
+        let standalone = ChannelNotificationPreference(json: .object([
+            "channelId": .string("chan-9"), "level": .string("none"), "muted": .bool(false),
+        ]))
+        XCTAssertEqual(standalone, ChannelNotificationPreference(channelId: "chan-9", level: .none, muted: false))
+        let embedded = ChannelNotificationPreference(
+            json: .object(["level": .string("all"), "muted": .bool(false)]),
+            fallbackChannelID: "chan-1"
+        )
+        XCTAssertEqual(embedded, ChannelNotificationPreference(channelId: "chan-1", level: .all, muted: false))
+        XCTAssertNil(ChannelNotificationPreference(json: .object(["level": .string("all"), "muted": .bool(false)])))
+    }
+
+    func testNotificationLevelCopyExplainsHighlightsWithoutPromisingPush() {
+        XCTAssertEqual(ChannelNotificationLevel.all.title, "All announcements")
+        XCTAssertEqual(ChannelNotificationLevel.highlights.title, "Highlights only")
+        XCTAssertEqual(ChannelNotificationLevel.none.title, "None")
+        XCTAssertEqual(ChannelNotificationLevel.highlights.detail, "Pinned, polls and media only")
+        for level in ChannelNotificationLevel.allCases {
+            XCTAssertFalse(level.detail.lowercased().contains("push"), "in-app only at this stage")
+        }
     }
 
     func testNullOwnerHandleAndEmptyDescriptionStayNil() {
@@ -242,6 +289,104 @@ final class ChannelsTests: XCTestCase {
 
     func testPostWithoutIdIsSkipped() {
         XCTAssertNil(ChannelPost(json: .object(["text": .string("No id")])))
+    }
+
+    // MARK: - Media announcements (composer payload, 2026-12-25)
+
+    private func mediaAttachment(
+        kind: ChannelMediaKind = .photo,
+        url: String = "https://api.example.invalid/v1/attachments/att-1/content",
+        mimeType: String? = "image/jpeg",
+        duration: Int? = nil
+    ) -> ChannelMediaAttachment {
+        ChannelMediaAttachment(kind: kind, url: URL(string: url)!, mimeType: mimeType, durationSeconds: duration)
+    }
+
+    func testMediaPayloadBuildsTheServerShapePerKind() {
+        // Photo: kind matches media.kind, caption is the text, no duration.
+        let photo = ChannelMessagePayload.mediaBody(caption: "  Sunset over the harbour  ", media: mediaAttachment())
+        XCTAssertEqual(photo?["kind"], .string("photo"))
+        XCTAssertEqual(photo?["text"], .string("Sunset over the harbour"))
+        XCTAssertEqual(photo?["media"]?["kind"], .string("photo"))
+        XCTAssertEqual(photo?["media"]?["url"], .string("https://api.example.invalid/v1/attachments/att-1/content"))
+        XCTAssertEqual(photo?["media"]?["mimeType"], .string("image/jpeg"))
+        XCTAssertNil(photo?["media"]?["durationSeconds"])
+        XCTAssertNil(photo?["poll"])
+
+        // Video: duration rides along in whole seconds.
+        let video = ChannelMessagePayload.mediaBody(
+            caption: "Clip", media: mediaAttachment(kind: .video, mimeType: "video/mp4", duration: 42)
+        )
+        XCTAssertEqual(video?["kind"], .string("video"))
+        XCTAssertEqual(video?["media"]?["durationSeconds"], .number(42))
+
+        // Voice: duration is required, and an empty caption omits `text`
+        // entirely — the server treats a present string as a real caption.
+        let voice = ChannelMessagePayload.mediaBody(
+            caption: "   ", media: mediaAttachment(kind: .voice, mimeType: "audio/mp4", duration: 7)
+        )
+        XCTAssertEqual(voice?["kind"], .string("voice"))
+        XCTAssertNil(voice?["text"])
+        XCTAssertEqual(voice?["media"]?["durationSeconds"], .number(7))
+
+        // Text bodies never carry media; the two shapes stay exclusive.
+        let text = ChannelMessagePayload.textBody(text: "Hello")
+        XCTAssertEqual(text["kind"], .string("text"))
+        XCTAssertNil(text["media"])
+    }
+
+    func testMediaPayloadRefusesMediaTheServerWouldRefuse() {
+        // Not HTTPS (or carrying credentials): followers must be able to
+        // open the link, and the server refuses it outright.
+        XCTAssertNil(ChannelMessagePayload.mediaBody(caption: "", media: mediaAttachment(url: "http://example.invalid/p.jpg")))
+        XCTAssertNil(ChannelMessagePayload.mediaBody(caption: "", media: mediaAttachment(url: "https://user:pw@example.invalid/p.jpg")))
+        // A photo cannot carry a duration; a voice note cannot post without one.
+        XCTAssertNil(ChannelMessagePayload.mediaBody(caption: "", media: mediaAttachment(duration: 3)))
+        XCTAssertNil(ChannelMessagePayload.mediaBody(caption: "", media: mediaAttachment(kind: .voice, mimeType: "audio/mp4")))
+        // The mime type must match the kind's family.
+        XCTAssertNil(ChannelMessagePayload.mediaBody(caption: "", media: mediaAttachment(mimeType: "video/mp4")))
+        XCTAssertNil(ChannelMessagePayload.mediaBody(
+            caption: "", media: mediaAttachment(kind: .video, mimeType: "video/mp4", duration: 3601)
+        ))
+        XCTAssertNotNil(mediaAttachment(url: "http://example.invalid/p.jpg").validationError)
+        XCTAssertTrue(mediaAttachment().isValid)
+    }
+
+    func testMediaDurationRoundsToWholeServerSeconds() {
+        XCTAssertEqual(ChannelMediaAttachment.durationSeconds(from: 0.4), 1)
+        XCTAssertEqual(ChannelMediaAttachment.durationSeconds(from: 12.4), 12)
+        XCTAssertEqual(ChannelMediaAttachment.durationSeconds(from: 12.6), 13)
+        XCTAssertNil(ChannelMediaAttachment.durationSeconds(from: nil))
+        XCTAssertNil(ChannelMediaAttachment.durationSeconds(from: 0))
+    }
+
+    func testPostedMediaDecodesBackIntoWhatFollowersRender() {
+        // The round trip that matters: what the composer posts is what a
+        // follower's timeline decodes — kind, URL, mime and duration all
+        // survive, for every media kind.
+        for (kind, mime, duration, expectedPostKind, expectedMediaKind) in [
+            (ChannelMediaKind.photo, "image/jpeg", nil, ChannelPostKind.photo, "image"),
+            (.video, "video/mp4", 42, ChannelPostKind.video, "video"),
+            (.voice, "audio/mp4", 7, ChannelPostKind.voiceNote, "audio"),
+        ] as [(ChannelMediaKind, String, Int?, ChannelPostKind, String)] {
+            let body = ChannelMessagePayload.mediaBody(
+                caption: "Caption", media: mediaAttachment(kind: kind, mimeType: mime, duration: duration)
+            )
+            XCTAssertNotNil(body)
+            // The server echoes the stored fields back in the message DTO.
+            let post = ChannelPost(json: .object([
+                "id": .string("m1"), "channelId": .string("chan-1"),
+                "kind": body!["kind"]!, "text": body!["text"]!, "media": body!["media"]!,
+            ]))
+            XCTAssertEqual(post?.kind, expectedPostKind)
+            XCTAssertEqual(post?.text, "Caption")
+            XCTAssertEqual(post?.media.count, 1)
+            XCTAssertEqual(post?.media.first?.kind, expectedMediaKind)
+            XCTAssertEqual(post?.media.first?.mimeType, mime)
+            XCTAssertEqual(post?.media.first?.url?.absoluteString,
+                           "https://api.example.invalid/v1/attachments/att-1/content")
+            XCTAssertEqual(post?.media.first?.duration, duration.map(Double.init))
+        }
     }
 
     // MARK: - Reactions and poll drafts
@@ -706,6 +851,78 @@ final class ChannelsTests: XCTestCase {
     }
 
     @MainActor
+    func testPostMediaInsertsTheMediaAnnouncementWithItsCaption() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+        let media = mediaAttachment(kind: .video, mimeType: "video/mp4", duration: 42)
+        fake.postMediaResult = ChannelPost(
+            id: "m1", channelID: "chan-1", text: "Watch this", kind: .video,
+            media: [SocialPostMedia(id: "m1-media", url: media.url, altText: nil, kind: "video",
+                                    aspectRatio: nil, mimeType: "video/mp4", duration: 42)]
+        )
+        let posted = await store.postMedia(channelID: "chan-1", caption: "Watch this", media: media)
+        XCTAssertTrue(posted)
+        XCTAssertEqual(fake.postMediaCalls, 1)
+        XCTAssertEqual(fake.lastPostMediaCaption, "Watch this")
+        XCTAssertEqual(fake.lastPostMedia, media)
+        // A media announcement is not a text post and carries no poll:
+        // the two server shapes stay mutually exclusive.
+        XCTAssertEqual(fake.postTextCalls, 0)
+        let post = store.postsState(for: "chan-1").posts.first
+        XCTAssertEqual(post?.kind, .video)
+        XCTAssertEqual(post?.media.first?.url, media.url)
+        XCTAssertNil(post?.poll)
+        XCTAssertEqual(store.channel(id: "chan-1")?.messageCount, 1)
+    }
+
+    @MainActor
+    func testUploadFailurePostsNothingAndReportsTheError() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+        // The upload failing must not lose or post anything: the store
+        // surfaces the error and the composer (which holds the caption
+        // and the picked item) stays open for a retry.
+        fake.uploadError = .rejected(500, "INTERNAL")
+        let prepared = PreparedMedia(id: "local-1", kind: .image, data: Data([0xFF, 0xD8]),
+                                     mimeType: "image/jpeg", filename: "Photo.jpg", altText: "")
+        let uploaded = await store.uploadMedia(prepared, kind: .photo)
+        XCTAssertNil(uploaded)
+        XCTAssertNotNil(store.actionError)
+        XCTAssertEqual(fake.uploadCalls, 1)
+        XCTAssertEqual(fake.postMediaCalls, 0)
+        XCTAssertTrue(store.postsState(for: "chan-1").posts.isEmpty)
+
+        // And a retry after the failure can still succeed.
+        store.clearActionError()
+        fake.uploadError = nil
+        fake.uploadResult = mediaAttachment()
+        let retried = await store.uploadMedia(prepared, kind: .photo)
+        XCTAssertEqual(retried, mediaAttachment())
+        XCTAssertEqual(fake.uploadCalls, 2)
+    }
+
+    @MainActor
+    func testPostMediaFailureReportsTheErrorAndInsertsNothing() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        fake.postsPages["chan-1|"] = ChannelPostsPage(items: [], nextCursor: nil)
+        await store.refreshPosts("chan-1")
+        fake.postMediaError = .rejected(500, "INTERNAL")
+        let posted = await store.postMedia(channelID: "chan-1", caption: "Caption", media: mediaAttachment())
+        XCTAssertFalse(posted)
+        XCTAssertNotNil(store.actionError)
+        XCTAssertTrue(store.postsState(for: "chan-1").posts.isEmpty)
+        XCTAssertEqual(store.channel(id: "chan-1")?.messageCount, 0)
+    }
+
+    @MainActor
     func testResetForAccountChangeClearsEverything() async {
         let fake = FakeChannelsRepository()
         let channel = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true, version: 1)
@@ -918,6 +1135,108 @@ final class ChannelsTests: XCTestCase {
         XCTAssertEqual(fake.viewCalls, 1)
         XCTAssertNil(store.actionError, "a failed view record must never surface an error")
         XCTAssertNil(store.postsState(for: "chan-1").posts.first?.viewCount)
+    // MARK: - Notification preference (server PR #669 contract)
+
+    @MainActor
+    func testNotificationLevelUpdateSendsOnlyTheLevelAndTakesTheServerAnswer() async {
+        let fake = FakeChannelsRepository()
+        let preference = ChannelNotificationPreference(channelId: "chan-1", level: .all, muted: false)
+        let channel = BroadcastChannel(id: "chan-1", title: "News", isFollowing: true,
+                                       notificationPreference: preference, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        fake.notificationResult = ChannelNotificationPreference(channelId: "chan-1", level: .highlights, muted: false)
+        await store.updateNotificationPreference(channelID: "chan-1", level: .highlights)
+        XCTAssertEqual(fake.notificationUpdateCalls, 1)
+        // Partial update: the level went out, muted was not restated.
+        XCTAssertEqual(fake.lastNotificationLevel, .highlights)
+        XCTAssertEqual(fake.lastNotificationMuted, nil)
+        XCTAssertEqual(store.channel(id: "chan-1")?.notificationPreference, fake.notificationResult)
+        XCTAssertNil(store.actionError)
+    }
+
+    @MainActor
+    func testNotificationMuteSendsOnlyMutedAndKeepsTheLevel() async {
+        let fake = FakeChannelsRepository()
+        let preference = ChannelNotificationPreference(channelId: "chan-1", level: .highlights, muted: false)
+        let channel = BroadcastChannel(id: "chan-1", title: "News", isFollowing: true,
+                                       notificationPreference: preference, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        fake.notificationResult = ChannelNotificationPreference(channelId: "chan-1", level: .highlights, muted: true)
+        await store.updateNotificationPreference(channelID: "chan-1", muted: true)
+        XCTAssertEqual(fake.lastNotificationLevel, nil)
+        XCTAssertEqual(fake.lastNotificationMuted, true)
+        // Muting silences; unmuting later restores this same level.
+        XCTAssertEqual(store.channel(id: "chan-1")?.notificationPreference?.level, .highlights)
+        XCTAssertEqual(store.channel(id: "chan-1")?.notificationPreference?.muted, true)
+    }
+
+    @MainActor
+    func testNotificationUpdateFailureRollsBackToThePreviousPreference() async {
+        let fake = FakeChannelsRepository()
+        let preference = ChannelNotificationPreference(channelId: "chan-1", level: .all, muted: false)
+        let channel = BroadcastChannel(id: "chan-1", title: "News", isFollowing: true,
+                                       notificationPreference: preference, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        fake.notificationError = .rejected(403, "FORBIDDEN")
+        await store.updateNotificationPreference(channelID: "chan-1", level: .none)
+        XCTAssertEqual(store.channel(id: "chan-1")?.notificationPreference, preference)
+        XCTAssertEqual(store.actionError, "Only followers can set notifications for this channel.")
+    }
+
+    @MainActor
+    func testNotificationUpdateIsRefusedForOwnerNonFollowerAndMissingPreference() async {
+        let fake = FakeChannelsRepository()
+        fake.notificationResult = ChannelNotificationPreference(channelId: "chan-1", level: .none, muted: false)
+        let preference = ChannelNotificationPreference(channelId: "chan-1", level: .all, muted: false)
+
+        let owner = BroadcastChannel(id: "chan-1", title: "Mine", isOwner: true,
+                                     notificationPreference: preference, version: 1)
+        let ownerStore = await seededStore(fake, channel: owner)
+        await ownerStore.updateNotificationPreference(channelID: "chan-1", level: .none)
+
+        let stranger = BroadcastChannel(id: "chan-1", title: "News", isFollowing: false,
+                                        notificationPreference: preference, version: 1)
+        let strangerStore = await seededStore(fake, channel: stranger)
+        await strangerStore.updateNotificationPreference(channelID: "chan-1", muted: true)
+
+        let noPreference = BroadcastChannel(id: "chan-1", title: "News", isFollowing: true, version: 1)
+        let noPrefStore = await seededStore(fake, channel: noPreference)
+        await noPrefStore.updateNotificationPreference(channelID: "chan-1", level: .none)
+
+        XCTAssertEqual(fake.notificationUpdateCalls, 0)
+    }
+
+    @MainActor
+    func testUnfollowClearsThePreferenceAndFailedUnfollowRestoresIt() async {
+        let fake = FakeChannelsRepository()
+        let preference = ChannelNotificationPreference(channelId: "chan-1", level: .highlights, muted: true)
+        let channel = BroadcastChannel(id: "chan-1", title: "News", followerCount: 42, isFollowing: true,
+                                       notificationPreference: preference, version: 1)
+        let store = await seededStore(fake, channel: channel)
+
+        fake.followError = .rejected(500, "INTERNAL")
+        await store.toggleFollow(channel)
+        XCTAssertEqual(store.channel(id: "chan-1")?.isFollowing, true)
+        XCTAssertEqual(store.channel(id: "chan-1")?.notificationPreference, preference)
+
+        fake.followError = nil
+        fake.followResult = ChannelFollowState(channelId: "chan-1", followed: false, followerCount: 41)
+        await store.toggleFollow(store.channel(id: "chan-1")!)
+        XCTAssertEqual(store.channel(id: "chan-1")?.isFollowing, false)
+        XCTAssertNil(store.channel(id: "chan-1")?.notificationPreference)
+    }
+
+    @MainActor
+    func testFollowAppliesThePreferenceTheServerRestates() async {
+        let fake = FakeChannelsRepository()
+        let channel = BroadcastChannel(id: "chan-1", title: "News", followerCount: 42, version: 1)
+        let store = await seededStore(fake, channel: channel)
+        let preference = ChannelNotificationPreference(channelId: "chan-1", level: .all, muted: false)
+        fake.followResult = ChannelFollowState(
+            channelId: "chan-1", followed: true, followerCount: 43, notificationPreference: preference
+        )
+        await store.toggleFollow(channel)
+        XCTAssertEqual(store.channel(id: "chan-1")?.notificationPreference, preference)
     }
 
 }
@@ -938,6 +1257,14 @@ final class FakeChannelsRepository: ChannelsRepository, @unchecked Sendable {
     var lastExpectedVersion: Int?
     var postTextResult: ChannelPost?
     var postTextCalls = 0
+    var postMediaResult: ChannelPost?
+    var postMediaError: APIError?
+    var postMediaCalls = 0
+    var lastPostMediaCaption: String?
+    var lastPostMedia: ChannelMediaAttachment?
+    var uploadResult: ChannelMediaAttachment?
+    var uploadError: APIError?
+    var uploadCalls = 0
     var attachQueue: [Result<ChannelPollUpdate, APIError>] = []
     var attachCalls = 0
     var reactionResult: ChannelPost?
@@ -992,6 +1319,27 @@ final class FakeChannelsRepository: ChannelsRepository, @unchecked Sendable {
         try await follow(channelID: channelID)
     }
 
+    var notificationResult: ChannelNotificationPreference?
+    var notificationError: APIError?
+    var notificationUpdateCalls = 0
+    var lastNotificationLevel: ChannelNotificationLevel?
+    var lastNotificationMuted: Bool?
+
+    func notificationPreference(channelID: String) async throws -> ChannelNotificationPreference {
+        if let notificationError { throw notificationError }
+        guard let notificationResult else { throw APIError.invalidResponse }
+        return notificationResult
+    }
+
+    func updateNotificationPreference(channelID: String, level: ChannelNotificationLevel?, muted: Bool?) async throws -> ChannelNotificationPreference {
+        notificationUpdateCalls += 1
+        lastNotificationLevel = level
+        lastNotificationMuted = muted
+        if let notificationError { throw notificationError }
+        guard let notificationResult else { throw APIError.invalidResponse }
+        return notificationResult
+    }
+
     func posts(channelID: String, cursor: String?) async throws -> ChannelPostsPage {
         guard let page = postsPages["\(channelID)|\(cursor ?? "")"] else { throw APIError.invalidResponse }
         return page
@@ -1001,6 +1349,22 @@ final class FakeChannelsRepository: ChannelsRepository, @unchecked Sendable {
         postTextCalls += 1
         guard let postTextResult else { throw APIError.invalidResponse }
         return postTextResult
+    }
+
+    func postMedia(channelID: String, caption: String, media: ChannelMediaAttachment) async throws -> ChannelPost {
+        postMediaCalls += 1
+        lastPostMediaCaption = caption
+        lastPostMedia = media
+        if let postMediaError { throw postMediaError }
+        guard let postMediaResult else { throw APIError.invalidResponse }
+        return postMediaResult
+    }
+
+    func uploadMedia(_ prepared: PreparedMedia, kind: ChannelMediaKind) async throws -> ChannelMediaAttachment {
+        uploadCalls += 1
+        if let uploadError { throw uploadError }
+        guard let uploadResult else { throw APIError.invalidResponse }
+        return uploadResult
     }
 
     func attachPoll(channelID: String, postID: String, draft: ChannelPollDraft) async throws -> ChannelPollUpdate {
@@ -1065,6 +1429,9 @@ final class ChannelSheetPolicyTests: XCTestCase {
         XCTAssertFalse(ChannelSheetPolicy.composerDirty(text: " ", pollOptions: ["", "  "]))
         XCTAssertTrue(ChannelSheetPolicy.composerDirty(text: "Hello", pollOptions: ["", ""]))
         XCTAssertTrue(ChannelSheetPolicy.composerDirty(text: "", pollOptions: ["", "Yes"]))
+        // A picked media item with an empty caption is still a draft
+        // worth protecting from a swipe-dismiss.
+        XCTAssertTrue(ChannelSheetPolicy.composerDirty(text: "", pollOptions: ["", ""], hasMedia: true))
     }
 }
 
@@ -1081,6 +1448,105 @@ private final class ChannelPinViewRouter: URLProtocol, @unchecked Sendable {
 
     nonisolated(unsafe) static var handler: (@Sendable (String, String) -> (Int, String))?
     nonisolated(unsafe) static var log: [Recorded] = []
+// MARK: - Notification preference repository, over a stub transport
+
+/// Pins the real request shapes for the PR #669 preference endpoints:
+/// GET and PUT on /v1/channels/:id/notification-preference, the PUT a
+/// partial update that sends only the field being changed. No network
+/// leaves the process.
+final class ChannelNotificationRepositoryTests: XCTestCase {
+    override func tearDown() {
+        ChannelNotifyRouterProtocol.handler = nil
+        ChannelNotifyRouterProtocol.requests = []
+        super.tearDown()
+    }
+
+    private func makeSignedInRepository() async throws -> GreenfieldChannelsRepository {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ChannelNotifyRouterProtocol.self]
+        let client = GreenfieldClient(
+            baseURL: URL(string: "https://chan-notify-\(UUID().uuidString.prefix(8)).modula.test")!,
+            transport: URLSession(configuration: configuration)
+        )
+        _ = try await client.signIn(email: "owner@modula.test", password: "unused-sign-in-password")
+        return GreenfieldChannelsRepository(client: client)
+    }
+
+    private static var tokens: String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let access = formatter.string(from: Date().addingTimeInterval(900))
+        let refresh = formatter.string(from: Date().addingTimeInterval(86_400))
+        return #"{"ok":true,"data":{"accessToken":"access-1","refreshToken":"refresh-1","sessionId":"s","accessExpiresAt":"\#(access)","refreshExpiresAt":"\#(refresh)"}}"#
+    }
+
+    private static let me = #"{"ok":true,"data":{"accountId":"acct-1","primaryHandle":"me","status":"active","email":"owner@modula.test"}}"#
+
+    func testGetNotificationPreferenceRequestAndDecoding() async throws {
+        ChannelNotifyRouterProtocol.handler = { request in
+            switch (request.httpMethod ?? "", request.url?.path ?? "") {
+            case ("POST", "/v1/sessions"): return (200, Self.tokens)
+            case ("GET", "/v1/accounts/me"): return (200, Self.me)
+            case ("GET", "/v1/channels/chan-1/notification-preference"):
+                return (200, #"{"ok":true,"data":{"channelId":"chan-1","level":"highlights","muted":false}}"#)
+            default: return (404, #"{"ok":false,"error":{"code":"NOT_FOUND","message":"no route"}}"#)
+            }
+        }
+        let repository = try await makeSignedInRepository()
+        let preference = try await repository.notificationPreference(channelID: "chan-1")
+        XCTAssertEqual(preference, ChannelNotificationPreference(channelId: "chan-1", level: .highlights, muted: false))
+        let get = ChannelNotifyRouterProtocol.requests.first { $0.method == "GET" && $0.path.hasSuffix("notification-preference") }
+        XCTAssertNotNil(get)
+        XCTAssertTrue(get?.authorization.hasPrefix("Bearer ") ?? false)
+    }
+
+    func testPutNotificationPreferenceIsAPartialUpdate() async throws {
+        nonisolated(unsafe) var putBodies: [JSONValue] = []
+        ChannelNotifyRouterProtocol.handler = { request in
+            switch (request.httpMethod ?? "", request.url?.path ?? "") {
+            case ("POST", "/v1/sessions"): return (200, Self.tokens)
+            case ("GET", "/v1/accounts/me"): return (200, Self.me)
+            case ("PUT", "/v1/channels/chan-1/notification-preference"):
+                if let body = channelNotifyBodyJSON(request) { putBodies.append(body) }
+                return (200, #"{"ok":true,"data":{"channelId":"chan-1","level":"highlights","muted":true}}"#)
+            default: return (404, #"{"ok":false,"error":{"code":"NOT_FOUND","message":"no route"}}"#)
+            }
+        }
+        let repository = try await makeSignedInRepository()
+
+        let byLevel = try await repository.updateNotificationPreference(channelID: "chan-1", level: .highlights, muted: nil)
+        XCTAssertEqual(byLevel.level, .highlights)
+        XCTAssertEqual(putBodies.count, 1)
+        XCTAssertEqual(putBodies.first?["level"]?.string, "highlights")
+        XCTAssertNil(putBodies.first?["muted"], "a level change must not restate muted")
+
+        let byMute = try await repository.updateNotificationPreference(channelID: "chan-1", level: nil, muted: true)
+        XCTAssertEqual(byMute.muted, true)
+        XCTAssertEqual(putBodies.count, 2)
+        XCTAssertEqual(putBodies.last?["muted"]?.bool, true)
+        XCTAssertNil(putBodies.last?["level"], "a mute toggle must not restate the level")
+
+        // The static body builder the repository sends, pinned directly.
+        XCTAssertEqual(
+            GreenfieldChannelsRepository.notificationPreferenceUpdateBody(level: .none, muted: nil),
+            ["level": .string("none")]
+        )
+        XCTAssertEqual(
+            GreenfieldChannelsRepository.notificationPreferenceUpdateBody(level: nil, muted: false),
+            ["muted": .bool(false)]
+        )
+    }
+}
+
+private final class ChannelNotifyRouterProtocol: URLProtocol, @unchecked Sendable {
+    struct RecordedRequest {
+        let method: String
+        let path: String
+        let authorization: String
+    }
+
+    nonisolated(unsafe) static var handler: ((URLRequest) -> (Int, String))?
+    nonisolated(unsafe) static var requests: [RecordedRequest] = []
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -1094,6 +1560,18 @@ private final class ChannelPinViewRouter: URLProtocol, @unchecked Sendable {
                                        headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(json.utf8))
+        Self.requests.append(RecordedRequest(
+            method: request.httpMethod ?? "",
+            path: request.url?.path ?? "",
+            authorization: request.value(forHTTPHeaderField: "Authorization") ?? ""
+        ))
+        let (status, body) = Self.handler?(request) ?? (500, "{}")
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 
@@ -1199,4 +1677,20 @@ final class ChannelsPinViewRepositoryTests: XCTestCase {
         XCTAssertNotNil(request)
         XCTAssertEqual(request?.bodyBytes, 0, "recording a view sends no body")
     }
+}
+
+private func channelNotifyBodyJSON(_ request: URLRequest) -> JSONValue? {
+    var data = request.httpBody
+    if data == nil, let stream = request.httpBodyStream {
+        stream.open(); defer { stream.close() }
+        var buffer = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let n = stream.read(&chunk, maxLength: chunk.count)
+            if n <= 0 { break }
+            buffer.append(chunk, count: n)
+        }
+        data = buffer
+    }
+    return data.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
 }

@@ -374,7 +374,7 @@ enum ProductHubHonesty {
 
     static func trustTitle(_ trust: String) -> String {
         switch trust {
-        case "firstParty": "Made by Modula"
+        case "firstParty": "Made by modula"
         case "verifiedPublisher": "Verified publisher"
         case "reviewedCommunity": "Reviewed community publisher"
         default: "Publisher not verified"
@@ -621,7 +621,7 @@ enum ProductHubCatalogue {
         case "coming_soon", "coming-soon", "comingsoon": "Coming soon"
         case "quarantined": "Temporarily unavailable"
         case "revoked": "Revoked"
-        case "incompatible": "Not compatible with this version of Modula"
+        case "incompatible": "Not compatible with this version of modula"
         default:
             product.status.lowercased() == "planned" ? "Coming soon" : "Not available yet"
         }
