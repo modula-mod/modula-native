@@ -663,6 +663,9 @@ enum ChannelViewCountPresentation {
     static func label(for viewCount: Int) -> String {
         let count = max(0, viewCount)
         return "\(count.formatted(.number)) \(count == 1 ? "view" : "views")"
+    }
+}
+
 // MARK: - Media announcements
 
 /// The server's three media kinds for a channel message. The raw value is
