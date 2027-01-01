@@ -379,14 +379,33 @@ struct ArticleSharedWithYouSheet: View {
         }
         .task { if items == nil { await load() } }
         .sheet(item: $editorContext) { context in
-            ArticleEditorView(
-                client: app.client,
-                capabilities: capabilities,
-                remotePost: context.post,
-                remoteArticle: context.article,
-                remoteVersion: context.version,
-                isOwner: context.isOwner
-            )
+            Group {
+                if let version = context.article.version ?? context.version {
+                    let conversion = ArticleEditDraftBuilder.convert(
+                        article: context.article,
+                        audience: context.post.audience ?? ModulaPreferences.creatorDefaultAudience.greenfieldValue
+                    )
+                    ArticleEditorView(
+                        client: app.client,
+                        capabilities: capabilities,
+                        draft: conversion.draft,
+                        editing: ArticleEditorStore.EditingContext(
+                            postID: context.post.id, version: version,
+                            preservedBlocks: conversion.preservedBlocks,
+                            originalHeaderAttachmentID: context.article.headerImageAttachmentId,
+                            originalHadHeader: context.article.headerImage != nil,
+                            onUpdated: { _ in }
+                        ),
+                        isOwner: context.isOwner
+                    )
+                } else {
+                    ContentUnavailableView(
+                        "Article still loading",
+                        systemImage: "doc.text",
+                        description: Text("The full article has not loaded yet, so there is no version to edit against.")
+                    )
+                }
+            }
         }
         .accessibilityIdentifier("article.shared")
     }
