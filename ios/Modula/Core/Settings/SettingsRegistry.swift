@@ -512,6 +512,7 @@ enum SettingsRegistry {
             item(.developer(.components), "Components", "Visual catalog", "square.grid.3x3", .developerOnly, terms: ["catalog"]),
             item(.developer(.diagnostics), "Diagnostics", "Runtime evidence", "stethoscope", .developerOnly, terms: ["diagnostics"]),
             item(.developer(.intelligence), "Local Intelligence", "Native intelligence diagnostics", "brain", .developerOnly, terms: ["intelligence", "ai", "local"]),
+            item(.developer(.dimon), "DIMON · Devnet", "Devnet chain status — valueless test asset", "link", .developerOnly, terms: ["dimon", "devnet", "tdim"]),
             item(.developer(.nodusChat), "Nodus Chat", "Local Nodus conversation testing", "bubble.left.and.bubble.right", .developerOnly, terms: ["nodus", "chat", "intelligence"]),
             // M08: the rest of the Nodus developer workspace, which
             // lives inside the DEBUG developer host like Nodus Chat.
