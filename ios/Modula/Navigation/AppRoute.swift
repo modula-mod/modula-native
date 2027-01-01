@@ -37,7 +37,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         case .phone: "Calls, contacts and keypad"
         case .inMail: "Longer messages"
         case .moliboo: "Your Moliboo world"
-        case .connect: "Modula Connect (preview)"
+        case .connect: "modula Connect (preview)"
         case .board: "Widgets console"
         }
     }

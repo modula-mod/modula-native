@@ -198,7 +198,7 @@ struct BootSplashView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.canvas.ignoresSafeArea())
         .accessibilityIdentifier("appgate.booting")
-        .accessibilityLabel("Starting Modula")
+        .accessibilityLabel("Starting modula")
     }
 }
 
@@ -225,7 +225,7 @@ struct FailedBootView: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label("Modula couldn’t start", systemImage: "exclamationmark.triangle")
+            Label("modula couldn’t start", systemImage: "exclamationmark.triangle")
         } description: {
             Text(message)
         } actions: {

@@ -88,7 +88,7 @@ struct NotificationTrayView: View {
                 } header: {
                     Text("Recently cleared")
                 } footer: {
-                    Text("Cleared notifications are kept for \(tray.retentionHours) hours so an accidental clear can be undone, then deleted. This covers Modula's own notifications only.")
+                    Text("Cleared notifications are kept for \(tray.retentionHours) hours so an accidental clear can be undone, then deleted. This covers modula's own notifications only.")
                 }
                 Section {
                     Toggle("Keep recently cleared", isOn: Binding(

@@ -65,9 +65,7 @@ struct MolibooShellPanel<Content: View>: View {
 
     private var header: some View {
         ZStack {
-            Capsule()
-                .fill(Color.primary.opacity(0.28))
-                .frame(width: 40, height: 5)
+            ModulaSheetHandle(topPadding: 0, bottomPadding: 0)
             HStack(spacing: ModulaSpacing.sm) {
                 Text(title)
                     .font(.headline)
@@ -79,6 +77,7 @@ struct MolibooShellPanel<Content: View>: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 30, height: 30)
                         .background(Color.primary.opacity(0.07), in: Circle())
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)

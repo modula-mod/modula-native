@@ -56,11 +56,11 @@ struct GubicStateView: View {
             switch state {
             case .notDeployed:
                 ModulaEmptyState(title: "GUBIC isn't live on this server yet",
-                                 message: "This Modula server doesn't have the GUBIC routes yet. Nothing is shown until they're deployed.",
+                                 message: "This modula server doesn't have the GUBIC routes yet. Nothing is shown until they're deployed.",
                                  symbol: "server.rack")
             case .signedOut:
-                ModulaEmptyState(title: "Sign in to use GUBIC", message: "Your library, lobbies and achievements belong to your Modula identity.", symbol: "person.crop.circle")
-                ModulaButton(title: "Sign in to Modula", symbol: "person.crop.circle") { app.navigation.open(.auth(.login)) }
+                ModulaEmptyState(title: "Sign in to use GUBIC", message: "Your library, lobbies and achievements belong to your modula identity.", symbol: "person.crop.circle")
+                ModulaButton(title: "Sign in to modula", symbol: "person.crop.circle") { app.navigation.open(.auth(.login)) }
             case .failed(let message):
                 ModulaEmptyState(title: "Couldn't load GUBIC", message: message, symbol: "exclamationmark.triangle")
             default:
@@ -96,7 +96,7 @@ struct GubicProductHubEntry: View {
                     GubicMark(size: 60)
                     VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text("GUBIC").font(.headline)
-                        Text("Discover, play and create games without leaving Modula.")
+                        Text("Discover, play and create games without leaving modula.")
                             .font(.subheadline).foregroundStyle(.secondary)
                             .multilineTextAlignment(.leading)
                     }
@@ -204,7 +204,7 @@ struct GubicHubView: View {
             GubicMark(size: 64)
             VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text("GUBIC").font(.title2.bold())
-                Text("Play, create and share games. Your games and achievements become part of your Modula identity.")
+                Text("Play, create and share games. Your games and achievements become part of your modula identity.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
         }

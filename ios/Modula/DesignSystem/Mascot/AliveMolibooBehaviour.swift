@@ -106,7 +106,7 @@ enum AliveMolibooExpression: String, Equatable, Sendable {
 /// too-tired actions produce no token at all. The counter makes a
 /// second identical action a new event.
 struct AliveMolibooCareReaction: Equatable, Sendable {
-    enum Kind: String, Equatable, Sendable { case dance, feed, cuddle, bath }
+    enum Kind: String, Equatable, Sendable { case dance, feed, cuddle, bath, wave, celebrate }
     var kind: Kind
     var token: Int
 }

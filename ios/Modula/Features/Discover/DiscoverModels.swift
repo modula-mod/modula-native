@@ -1003,3 +1003,23 @@ extension DiscoverPost {
         )
     }
 }
+
+extension CatalogueProduct {
+    /// True for planned, un-published, or registry seed placeholder records
+    /// that must never appear on Discover (Andrei, 2026-12-21: "wherever you
+    /// find any placeholders, delete them").
+    var isDiscoverPlaceholder: Bool {
+        let st = status.lowercased()
+        if st == "planned" || st.contains("coming") || st.contains("placeholder") {
+            return true
+        }
+        let desc = description.lowercased()
+        if desc.contains("placeholder") || desc.contains("planned first-party") {
+            return true
+        }
+        if !installable && (latestVersion == nil || latestVersion?.isEmpty == true) {
+            return true
+        }
+        return false
+    }
+}

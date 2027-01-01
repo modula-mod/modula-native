@@ -570,7 +570,9 @@ private extension View {
         } else {
             let content = bar()
             self.safeAreaInset(edge: .top, spacing: 0) {
-                content.background { ModulaEdgeBlur(edge: .top, solid: 0.6).padding(.bottom, -ModulaEdgeBlur.restingFade) }
+                // Canonical contract: held solid through the nav bar and the pinned bar
+                // (measured), then the one fade below it, reaching up behind the nav bar.
+                content.background { ModulaEdgeBlurBarBackdrop(edge: .top) }
             }
         }
     }

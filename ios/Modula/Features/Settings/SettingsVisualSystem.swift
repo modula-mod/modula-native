@@ -809,7 +809,7 @@ struct AccessibilityPreviewGraphic: View {
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        SettingsGraphicFrame(caption: "Preview only. Global text size changes when you pick a size.") {
+        SettingsGraphicFrame(caption: "Live preview — global text size updates when you pick a size.") {
             Text(sample)
                 .font(.body)
                 .scaleEffect(scale, anchor: .leading)

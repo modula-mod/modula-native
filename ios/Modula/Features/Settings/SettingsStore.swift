@@ -35,7 +35,7 @@ final class AppearanceStore {
     enum Accent: String, CaseIterable, Codable, Identifiable {
         case modulaTeal, ocean, violet, coral, moss, graphite
         var id: Self { self }
-        var title: String { switch self { case .modulaTeal: "Modula Teal"; default: rawValue.capitalized } }
+        var title: String { switch self { case .modulaTeal: "modula Teal"; default: rawValue.capitalized } }
         var hex: String { switch self { case .modulaTeal: "#369CAA"; case .ocean: "#3478F6"; case .violet: "#7656D6"; case .coral: "#D66056"; case .moss: "#4E8B67"; case .graphite: "#667085" } }
         var color: Color { Color(hex: hex) }
     }
@@ -1478,7 +1478,7 @@ final class TabBarCustomization {
     private struct Snapshot: Codable {
         var tints: [String: String] = [:]
         var icons: [String: Int] = [:]
-        var showLabels = true
+        var showLabels = false
         var iconStyle: TabIconStyle = .automatic
         var size: TabBarSize = .automatic
         /// The pre-find-1000 one-style-for-every-tab choice. Kept as the

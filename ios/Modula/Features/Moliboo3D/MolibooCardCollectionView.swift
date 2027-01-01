@@ -81,6 +81,8 @@ struct MolibooCardCollectionView: View {
                     }
                 }
             }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
         }
         .modulaHorizontalRail()
         .modulaHorizontalEdgeFade()
@@ -94,7 +96,7 @@ struct MolibooCardCollectionView: View {
                 .lineLimit(1)
                 .padding(.horizontal, ModulaSpacing.sm)
                 .padding(.vertical, 7)
-                .foregroundStyle(on ? .white : .primary)
+                .foregroundStyle(on ? Color(uiColor: .systemBackground) : .primary)
                 .modulaGlass(in: Capsule(), interactive: true, tint: on ? Color.accentColor : nil, prominent: on)
         }
         .buttonStyle(.plain)

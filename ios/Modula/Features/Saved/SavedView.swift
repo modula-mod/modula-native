@@ -528,6 +528,7 @@ struct SavedView: View {
     /// set. No paid placement can enter: the pool is the person's own
     /// loaded, filtered saved posts and nothing else.
     private func pickSheet(_ post: SocialPost) -> some View {
+        ModulaSheet(sizing: .form) {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
                 Text(post.author?.displayName ?? "Post")
@@ -563,7 +564,8 @@ struct SavedView: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        }
+        .modulaSheetStyle()
     }
 
     /// Find 698 + 754: the real selected count rolls in the direction it

@@ -508,9 +508,9 @@ struct ModuleDetailV2View: View {
         if state.primaryAction == .unavailable {
             // A published panel, extension or other kind this app has no
             // host for yet: listed truthfully, never offered as installable.
-            return "Published, but this version of Modula can’t install it on iPhone yet"
+            return "Published, but this version of modula can’t install it on iPhone yet"
         }
-        if bundled { return "Bundled with Modula — install to add it to your account" }
+        if bundled { return "Bundled with modula — install to add it to your account" }
         return nil
     }
 
@@ -614,7 +614,7 @@ struct ModuleDetailV2View: View {
         .disabled(!action.isEnabled)
         .animation(reduceMotion ? nil : .snappy, value: action)
         .accessibilityLabel(title)
-        .accessibilityHint(action == .install ? "Installs to your Modula account" : "")
+        .accessibilityHint(action == .install ? "Installs to your modula account" : "")
         .accessibilityIdentifier("module.primary")
     }
 
@@ -788,7 +788,7 @@ struct ModuleDetailV2View: View {
                 // First party only when the server says so — a third party
                 // named "Modula Labs" used to earn this chip.
                 if listing?.trust == "firstParty" {
-                    aboutChip(title: "Made by Modula", subtitle: "First party", symbol: "square.stack.3d.up", tint: .green)
+                    aboutChip(title: "Made by modula", subtitle: "First party", symbol: "square.stack.3d.up", tint: .green)
                 }
             }
         }
@@ -1313,7 +1313,7 @@ struct ModuleDetailV2View: View {
                     // never calls anything certified.
                     if listing != nil {
                         info("Accessibility", "Not declared yet")
-                        Text("No accessibility declaration is published in this listing yet, so Modula can't say how well it works with VoiceOver, larger text or reduced motion.")
+                        Text("No accessibility declaration is published in this listing yet, so modula can't say how well it works with VoiceOver, larger text or reduced motion.")
                             .font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1345,7 +1345,7 @@ struct ModuleDetailV2View: View {
         let platforms = (listing?.platforms.isEmpty == false ? listing!.platforms : product.platforms)
         let names = platforms.contains { $0.lowercased() == "ios" } ? "Works on this iPhone" : "Not declared for iOS"
         let host = listing?.minimumHostVersion ?? manifest?.minHostVersion
-        return host.map { "\(names) · Modula \($0)+" } ?? names
+        return host.map { "\(names) · modula \($0)+" } ?? names
     }
 
     private var uninstallButton: some View {

@@ -253,6 +253,8 @@ struct ProfileEditView: View {
                 .frame(width: 34, height: 34)
                 .background(.black.opacity(0.45), in: Circle())
                 .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.5))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Circle())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
         .accessibilityLabel(label)
@@ -548,7 +550,7 @@ struct ProfileEditView: View {
     private var visibilityConsequence: String {
         switch draft?.visibility ?? .public {
         case .public:
-            "Anyone on Modula can view your identity. Your posts keep their own audience."
+            "Anyone on modula can view your identity. Your posts keep their own audience."
         case .followers:
             "Only people who follow you can view your identity. Your posts keep their own audience."
         case .private:
@@ -832,7 +834,7 @@ struct ProfileEditView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("profile.edit.logOut")
             .confirmationDialog(
-                hasUnsavedChanges ? "Log out and lose unsaved changes?" : "Log out of Modula?",
+                hasUnsavedChanges ? "Log out and lose unsaved changes?" : "Log out of modula?",
                 isPresented: $confirmsLogOut, titleVisibility: .visible
             ) {
                 Button("Log Out", role: .destructive) {

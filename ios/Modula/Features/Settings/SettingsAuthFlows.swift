@@ -44,7 +44,7 @@ struct TOTPSetupSheet: View {
         NavigationStack {
             SettingsScrollCanvas {
                 if done {
-                    SettingsGroup(title: "", subtitle: "Next time you sign in on a new device, Modula asks for a 6-digit code from your authenticator app. Keep your recovery codes somewhere safe in case you lose this phone.") {
+                    SettingsGroup(title: "", subtitle: "Next time you sign in on a new device, modula asks for a 6-digit code from your authenticator app. Keep your recovery codes somewhere safe in case you lose this phone.") {
     SettingsToggleCard {
         Label("Two-factor authentication is on", systemImage: "checkmark.shield.fill")
             .foregroundStyle(.green)
@@ -52,7 +52,7 @@ struct TOTPSetupSheet: View {
     }
 }
                 } else if let enrollment {
-                    SettingsGroup(title: "1 · Add Modula to your authenticator", subtitle: "Scan the code with an app like Passwords, Google Authenticator or 1Password, or tap Open on this iPhone.") {
+                    SettingsGroup(title: "1 · Add modula to your authenticator", subtitle: "Scan the code with an app like Passwords, Google Authenticator or 1Password, or tap Open on this iPhone.") {
     SettingsToggleCard {
         if let qr = qrImage(enrollment) {
             Image(uiImage: qr)
@@ -138,7 +138,7 @@ struct TOTPSetupSheet: View {
     private func enroll() async {
         busy = true; error = nil; defer { busy = false }
         do {
-            enrollment = try await app.client.authenticatedJSON("POST", path: "/v1/auth/totp/enroll", body: .object(["label": .string("Modula iOS")]))
+            enrollment = try await app.client.authenticatedJSON("POST", path: "/v1/auth/totp/enroll", body: .object(["label": .string("modula iOS")]))
             codeFocused = true
         } catch where SettingsAuthStepUp.isRequired(error) {
             needsStepUp = true
@@ -222,7 +222,7 @@ enum PasskeyRegistrationFlow {
               let rpID = options["rp"]?["id"]?.string ?? start["rp"]?["id"]?.string else {
             return "The server sent passkey options this version can't read."
         }
-        let name = options["user"]?["name"]?.string ?? app.auth.account?.primaryHandle ?? "Modula"
+        let name = options["user"]?["name"]?.string ?? app.auth.account?.primaryHandle ?? "modula"
         let registration: ASAuthorizationPlatformPublicKeyCredentialRegistration
         do {
             registration = try await PasskeyRegistrar().register(rpID: rpID, challenge: challenge, userID: userID, name: name)
