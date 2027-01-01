@@ -334,7 +334,7 @@ struct IntelligencePrivacySettingsView: View {
             SettingsGroup(title: "Where processing happens") {
                   SettingsToggleCard {
                     LabeledContent("Default policy", value: "Local only")
-                    Text("Requests stay on this device. If on-device processing isn’t available, Modula won’t quietly send them elsewhere.")
+                    Text("Requests stay on this device. If on-device processing isn’t available, modula won’t quietly send them elsewhere.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                   }
@@ -345,7 +345,7 @@ struct IntelligencePrivacySettingsView: View {
                         get: { includeNodusInBackup },
                         set: { setBackupIncluded($0) }
                     ))
-                    Text("Your Moliboo’s memory, what it has learned, and your conversations with it are kept only on this iPhone and are never sent to Modula’s servers. With this on, they are also included in your iPhone backup (such as iCloud Backup), so they survive if this phone is lost or replaced. Turn it off to keep them only on this device. Turning it off applies to future backups only — it doesn’t remove copies already inside earlier backups. To remove those, delete the earlier backup itself.")
+                    Text("Your Moliboo’s memory, what it has learned, and your conversations with it are kept only on this iPhone and are never sent to modula’s servers. With this on, they are also included in your iPhone backup (such as iCloud Backup), so they survive if this phone is lost or replaced. Turn it off to keep them only on this device. Turning it off applies to future backups only — it doesn’t remove copies already inside earlier backups. To remove those, delete the earlier backup itself.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     if let backupChangeError {
@@ -358,7 +358,7 @@ struct IntelligencePrivacySettingsView: View {
             SettingsGroup(title: "Off-device processing") {
                   SettingsToggleCard {
                     LabeledContent("Allowed", value: remotePermitted ? "Yes" : "No")
-                    Text("This is set by Modula’s intelligence service. There’s no option here to choose a remote model.")
+                    Text("This is set by modula’s intelligence service. There’s no option here to choose a remote model.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                   }
@@ -398,7 +398,7 @@ struct IntelligencePrivacySettingsView: View {
             backupChangeError = nil
         } catch {
             includeNodusInBackup = NodusBackupPreference.isIncluded()
-            backupChangeError = "Modula couldn’t verify that change on this iPhone, so nothing was changed. Try again."
+            backupChangeError = "modula couldn’t verify that change on this iPhone, so nothing was changed. Try again."
         }
     }
 

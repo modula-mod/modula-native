@@ -17,12 +17,12 @@ enum AppLaunchState: Equatable, Sendable {
 
     var accessibilityLabel: String {
         switch self {
-        case .booting: "Starting Modula"
+        case .booting: "Starting modula"
         case .signedOut: "Signed out"
         case .firstRun: "Finish setting up your account"
-        case .locked: "Modula is locked"
-        case .ready: "Modula is ready"
-        case .failed: "Modula could not start"
+        case .locked: "modula is locked"
+        case .ready: "modula is ready"
+        case .failed: "modula could not start"
         }
     }
 }

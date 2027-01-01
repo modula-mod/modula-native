@@ -1,4 +1,8 @@
 import SwiftUI
+
+extension Notification.Name {
+    static let modulaMolibooRequestRoomReset = Notification.Name("modula.moliboo.requestRoomReset")
+}
 import UIKit
 
 // A room of their own (Andrei, 2026-12-17: "Apparently it has an room
@@ -54,12 +58,14 @@ struct MolibooRoomView: View {
     @State private var now = Date()
     @State private var speech: String?
     @State private var speechToken = UUID()
+    @Namespace private var roomTabNS
     @State private var burst = 0
     @State private var totalTaps = 0
     @State private var lastTap = Date.distantPast
     @State private var hopping = false
     @State private var hearts = 0
     @State private var confirmReset = false
+    @State private var showRoomNotes = false
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     /// The catalogue panel's resting height, and how far a drag in
     /// progress has pulled it from there.
@@ -69,6 +75,7 @@ struct MolibooRoomView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
     /// The app's own palette, resolved here at the leaf. The
     /// panel's secondary words take its secondary colour -- the
     /// standard secondary-text treatment -- because the semantic
@@ -113,7 +120,9 @@ struct MolibooRoomView: View {
                 room(in: geo)
                 panel(in: geo)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                floatingHeader
+                if !embeddedInShell {
+                    floatingHeader
+                }
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -139,6 +148,11 @@ struct MolibooRoomView: View {
         .onReceive(NotificationCenter.default.publisher(
             for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .modulaMolibooRequestRoomReset)) { _ in
+            if selection.sanitised != .starter {
+                confirmReset = true
+            }
         }
         .accessibilityIdentifier("world.room")
     }
@@ -168,27 +182,39 @@ struct MolibooRoomView: View {
         // top edge: the panel rests against the geometry reader's
         // bottom, which sits one top safe area above the screen's
         // bottom, hence the added inset.
-        let sceneHeight = max(0, geo.size.height + geo.safeAreaInsets.top
+        // Full-bleed from the very top edge: both pushed and embedded in the
+        // World shell, the room reaches up behind the status bar, title, and
+        // floating Liquid Glass nav pill, matching how Home bleeds from top.
+        let topExtension: CGFloat = geo.safeAreaInsets.top
+        let sceneHeight = max(0, geo.size.height + topExtension
                                  - panelHeight(in: geo))
+        let chipTopPadding: CGFloat = embeddedInShell
+            ? geo.safeAreaInsets.top
+                + MolibooHomeStageGeometry.headerInsetHeight
+                + MolibooHomeStageGeometry.sectionBarHeight
+                + ModulaSpacing.xs
+            : geo.safeAreaInsets.top + 60
         return GeometryReader { sceneGeo in
             let frame = MolibooRoomSceneLayout.fittedRect(
                 in: CGRect(origin: .zero, size: sceneGeo.size))
             ZStack {
                 MolibooRoomScene(selection: selection, period: period, now: now)
+                MolibooRoomAtmosphereOverlay(
+                    period: period,
+                    lampLit: MolibooRoomLight.lampLit(period: period, lamp: selection.item(.lamp)),
+                    animating: !reduceMotion && !lowPower && scenePhase == .active
+                )
+                .allowsHitTesting(false)
                 furnitureTargets(in: frame)
                 being(in: frame)
                 lightChip
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.top, geo.safeAreaInsets.top + 60)
+                    .padding(.top, chipTopPadding)
                     .padding(.leading, ModulaSpacing.md)
             }
         }
         .frame(width: geo.size.width, height: sceneHeight)
-        // Pushed, the scene reaches up under the floating header.
-        // Embedded in the shell, the frame already starts below the
-        // shell's chrome (the shell's clearance inset), so there is
-        // nothing to reach under.
-        .ignoresSafeArea(edges: embeddedInShell ? [] : .top)
+        .ignoresSafeArea(edges: .top)
     }
 
     /// The catalogue panel's current height: its resting height at
@@ -262,7 +288,7 @@ struct MolibooRoomView: View {
     /// nearest resting height when let go.
     private func panel(in geo: GeometryProxy) -> some View {
         let fullHeight = geo.size.height
-            + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
+            + (embeddedInShell ? 0 : geo.safeAreaInsets.top) + geo.safeAreaInsets.bottom
         let height = panelHeight(in: geo)
         return VStack(spacing: 0) {
             panelHandle(fullHeight: fullHeight)
@@ -344,9 +370,7 @@ struct MolibooRoomView: View {
         .foregroundStyle(.primary)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(reduceTransparency ? AnyShapeStyle(Color(uiColor: .systemBackground))
-                                       : AnyShapeStyle(.ultraThinMaterial),
-                    in: Capsule())
+        .modulaGlass(in: Capsule(), interactive: false, specular: true)
         .accessibilityLabel("The light here now: \(MolibooRoomLight.line(period: period, lamp: selection.item(.lamp))), \(now.formatted(date: .omitted, time: .shortened))")
         .accessibilityIdentifier("world.room.light")
     }
@@ -364,6 +388,9 @@ struct MolibooRoomView: View {
         case .seat: CGRect(x: 0.66, y: 0.645, width: 0.315, height: 0.255)
         case .lamp: CGRect(x: 0.755, y: 0.30, width: 0.13, height: 0.34)
         case .corner: CGRect(x: 0.165, y: 0.24, width: 0.15, height: 0.37)
+        case .plant: selection.item(.plant).motif == "ivy" ? CGRect(x: 0.295, y: 0.04, width: 0.095, height: 0.25) : CGRect(x: 0.305, y: 0.44, width: 0.10, height: 0.20)
+        case .art: CGRect(x: 0.74, y: 0.095, width: 0.11, height: 0.13)
+        case .decor: CGRect(x: 0.56, y: 0.77, width: 0.13, height: 0.13)
         }
     }
 
@@ -414,6 +441,22 @@ struct MolibooRoomView: View {
                 }
                 .frame(height: 52)
                 ZStack {
+                    ZStack {
+                        Ellipse()
+                            .fill(Color.black.opacity(period.isDark ? 0.34 : 0.22))
+                            .frame(width: figureSize * 0.78, height: figureSize * 0.19)
+                            .blur(radius: 9)
+                        Ellipse()
+                            .fill(Color.black.opacity(period.isDark ? 0.42 : 0.28))
+                            .frame(width: figureSize * 0.50, height: figureSize * 0.11)
+                            .blur(radius: 3)
+                    }
+                    .scaleEffect(hopping && !reduceMotion ? 0.76 : 1.0)
+                    .opacity(hopping && !reduceMotion ? 0.58 : 1.0)
+                    .offset(y: figureSize * 0.42)
+                    .allowsHitTesting(false)
+                    .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.58), value: hopping)
+
                     Button {
                         tapBeing()
                     } label: {
@@ -424,12 +467,13 @@ struct MolibooRoomView: View {
                     .accessibilityLabel(name)
                     .accessibilityHint("Tap \(name)")
                     .accessibilityIdentifier("world.room.being")
+                    .offset(y: hopping && !reduceMotion ? -16 : 0)
+                    .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.55),
+                               value: hopping)
+
                     MolibooPetHearts(trigger: hearts)
                         .offset(y: -figureSize * 0.42)
                 }
-                .offset(y: hopping && !reduceMotion ? -16 : 0)
-                .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.55),
-                           value: hopping)
             }
             // Placed by the feet, not by a fraction of the frame:
             // the bubble's room above the figure is a fixed height,
@@ -495,35 +539,58 @@ struct MolibooRoomView: View {
     // MARK: Editor
 
     private var categoryRail: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(MolibooRoomCategory.allCases) { kind in
-                    Button {
-                        point(at: kind)
-                    } label: {
-                        Label(kind.title, systemImage: kind.symbol)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 44)
-                            .background(category == kind
-                                        ? Color.accentColor.opacity(0.20)
-                                        : Color.primary.opacity(0.06),
-                                        in: Capsule())
-                            .overlay(Capsule().stroke(
-                                category == kind ? Color.accentColor.opacity(0.65) : .clear,
-                                lineWidth: 1.6))
+        ModulaGlassGroup(spacing: 6) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(MolibooRoomCategory.allCases) { kind in
+                        let active = category == kind
+                        Button {
+                            HapticEngine.shared.play(.selection)
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.80)) {
+                                category = kind
+                                focused = kind
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: kind.symbol)
+                                    .font(.caption.weight(.bold))
+                                Text(kind.title)
+                                    .font(.caption.weight(active ? .bold : .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(active ? Color(uiColor: .systemBackground) : Color.primary.opacity(0.78))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background {
+                                if active {
+                                    // Solid high-contrast fill: white in
+                                    // dark mode, black in light mode. No
+                                    // matched geometry and no glass ID on
+                                    // this rail: with them the fill never
+                                    // drew, leaving dark text on the dark
+                                    // panel. Color.primary resolved dark
+                                    // here too, so the fill is explicit.
+                                    Capsule()
+                                        .fill(colorScheme == .dark ? Color.white : Color.black)
+                                } else {
+                                    Capsule()
+                                        .fill(Color.primary.opacity(0.08))
+                                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+                                }
+                            }
+                        }
+                        .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
+                        // No glass ID: inside the glass container it kept
+                        // the selected pill's solid fill from drawing.
+                        .accessibilityIdentifier("world.room.category.\(kind.rawValue)")
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.primary)
-                    .accessibilityAddTraits(category == kind ? [.isSelected] : [])
-                    .accessibilityIdentifier("world.room.category.\(kind.rawValue)")
                 }
+                .padding(.horizontal, ModulaSpacing.lg)
+                .padding(.vertical, 4)
             }
-            .padding(.horizontal, ModulaSpacing.lg)
-            .padding(.vertical, ModulaSpacing.sm)
+            .scrollIndicators(.hidden)
         }
-        .scrollIndicators(.hidden)
         .accessibilityLabel("Kinds of piece")
     }
 
@@ -569,43 +636,59 @@ struct MolibooRoomView: View {
             // cards in a row line up with each other whatever the
             // words' lengths: the name always gets two lines' room,
             // the line always two, the status always one.
-            VStack(alignment: .leading, spacing: 6) {
-                MolibooRoomItemArt(item: item)
-                    .frame(height: 84)
-                    .frame(maxWidth: .infinity)
-                    .background(
-                        LinearGradient(
-                            colors: [Color.primary.opacity(0.045), Color.primary.opacity(0.09)],
-                            startPoint: .top, endPoint: .bottom),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            VStack(alignment: .leading, spacing: 7) {
+                ZStack(alignment: .topTrailing) {
+                    MolibooRoomItemArt(item: item)
+                        .frame(height: 86)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            LinearGradient(
+                                colors: [
+                                    chosen ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04),
+                                    Color.primary.opacity(0.09)
+                                ],
+                                startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    if chosen {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Color(uiColor: .systemBackground), Color.accentColor)
+                            .padding(6)
+                    }
+                }
                 Text(item.name)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .frame(height: 38, alignment: .topLeading)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.88)
                 Text(item.line)
                     .font(.caption)
                     .foregroundStyle(palette.secondary)
                     .lineLimit(2)
-                    .frame(height: 30, alignment: .topLeading)
-                Label(chosen ? "In the room" : "Free",
-                      systemImage: chosen ? "checkmark.circle.fill" : "gift")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(chosen ? Color.accentColor : palette.secondary)
-                    .frame(height: 18, alignment: .leading)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 34, alignment: .topLeading)
+                HStack(spacing: 4) {
+                    Image(systemName: chosen ? "sparkles" : "gift.fill")
+                        .font(.caption2.weight(.bold))
+                    Text(chosen ? "Placed in room" : "Free starter")
+                        .font(.caption2.weight(.bold))
+                }
+                .foregroundStyle(chosen ? Color.accentColor : palette.secondary)
+                .frame(height: 18, alignment: .leading)
             }
-            .padding(ModulaSpacing.sm)
+            .padding(10)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .frame(height: dynamicTypeSize.isAccessibilitySize ? nil : 212)
+            .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? nil : 202)
             .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .background(reduceTransparency ? AnyShapeStyle(Color(uiColor: .secondarySystemBackground))
-                                       : AnyShapeStyle(Color.primary.opacity(0.04)),
+        .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
+        .background(Color(uiColor: .secondarySystemGroupedBackground),
                     in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
-            .stroke(chosen ? Color.accentColor : Color.primary.opacity(0.08),
-                    lineWidth: chosen ? 2.4 : 1))
+            .strokeBorder(chosen ? Color.accentColor : Color.primary.opacity(0.08),
+                          lineWidth: chosen ? 2 : 0.85))
+        .shadow(color: chosen ? Color.accentColor.opacity(0.18) : .black.opacity(0.05), radius: chosen ? 10 : 4, y: 3)
         .accessibilityLabel("\(item.name). \(item.line). \(chosen ? "In the room" : "Free")")
         .accessibilityAddTraits(chosen ? [.isSelected] : [])
         .accessibilityIdentifier("world.room.item.\(item.id)")
@@ -647,35 +730,87 @@ struct MolibooRoomView: View {
             .background(Color.primary.opacity(0.045),
                         in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
             Button {
-                // The room is already saved piece by piece, so going
-                // to Studio can never lose a choice just made.
+                HapticEngine.shared.play(.selection)
                 onOpenStudio()
             } label: {
-                Label("Change the outfit in Studio", systemImage: "paintbrush.pointed")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                HStack(spacing: 10) {
+                    Image(systemName: "paintbrush.pointed.fill")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            LinearGradient(
+                                colors: [Color.accentColor, Color.accentColor.opacity(0.75)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            in: Circle()
+                        )
+                    Text("Style outfit in Studio")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1))
+                .shadow(color: Color.accentColor.opacity(0.10), radius: 8, y: 3)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary)
+            .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
             .accessibilityIdentifier("world.room.studio")
         }
     }
 
     private var honestNotes: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(store.canSave
-                  ? "Saved only on this iPhone, for this account. The room does not sync, and switching account removes it from this iPhone — signing back in will not bring it back."
-                  : "This visit has no account to save to, so the room lasts only while you are here.",
-                  systemImage: "iphone")
-            Label(MolibooRoomLight.note(lamp: selection.item(.lamp)),
-                  systemImage: "clock")
-            Label("Every starter piece is free. \(name) is yours and is never for sale.",
-                  systemImage: "heart")
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.snappy(duration: 0.24)) { showRoomNotes.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("Room storage & lighting notes")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Image(systemName: showRoomNotes ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 40)
+                .background(Color(uiColor: .secondarySystemGroupedBackground).opacity(0.65),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            if showRoomNotes {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(store.canSave
+                          ? "Saved on this iPhone for this account."
+                          : "Saved for this visit only.",
+                          systemImage: "iphone")
+                    Label(MolibooRoomLight.note(lamp: selection.item(.lamp)),
+                          systemImage: "clock")
+                    Label("Every starter piece is free. \(name) is yours and never for sale.",
+                          systemImage: "heart")
+                }
+                .font(.caption)
+                .foregroundStyle(palette.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(uiColor: .secondarySystemGroupedBackground).opacity(0.45),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .fixedSize(horizontal: false, vertical: true)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
-        .font(.caption)
-        .foregroundStyle(palette.secondary)
-        .fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("world.room.notes")
     }
 }
@@ -702,17 +837,28 @@ struct MolibooRoomDoor: View {
                 ZStack(alignment: .bottomLeading) {
                     MolibooRoomScene(selection: selection,
                                      period: MolibooTimeOfDay.at(now), now: now)
+                    MolibooRoomAtmosphereOverlay(period: MolibooTimeOfDay.at(now), animating: false)
+                        .allowsHitTesting(false)
                     HStack(spacing: ModulaSpacing.sm) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(resident.displayName)'s room")
                                 .font(.system(.title3, design: .rounded).weight(.bold))
                             Text("Walls, a bed, a lamp for the night — free to arrange")
                                 .font(.caption)
+                                .foregroundStyle(.white.opacity(0.88))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.bold))
+                        HStack(spacing: 4) {
+                            Text("Enter")
+                                .font(.caption.weight(.bold))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75))
                     }
                     .foregroundStyle(.white)
                     .padding(ModulaSpacing.md)
@@ -738,6 +884,100 @@ struct MolibooRoomDoor: View {
             now = Date()
             selection = MolibooRoomStore(accountID: accountID,
                                          registryID: resident.registryID).saved
+        }
+    }
+}
+
+
+// MARK: - Cozy Room Atmosphere & Lighting Depth
+
+private struct MolibooRoomAtmosphereOverlay: View {
+    let period: MolibooTimeOfDay
+    var lampLit: Bool = false
+    let animating: Bool
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                // Soft slanting volumetric sunlight / moonlight shaft from the window
+                LinearGradient(
+                    colors: [
+                        windowTint.opacity(windowOpacity),
+                        windowTint.opacity(windowOpacity * 0.35),
+                        Color.clear
+                    ],
+                    startPoint: UnitPoint(x: 0.55, y: 0.25),
+                    endPoint: UnitPoint(x: 0.35, y: 0.96)
+                )
+                .blendMode(.screen)
+
+                // Warm lamp bounce on the right side when evening/night lamp is lit
+                if lampLit {
+                    RadialGradient(
+                        colors: [
+                            Color(red: 1.0, green: 0.80, blue: 0.42).opacity(0.32),
+                            Color(red: 1.0, green: 0.68, blue: 0.30).opacity(0.11),
+                            Color.clear
+                        ],
+                        center: UnitPoint(x: 0.80, y: 0.62),
+                        startRadius: 10,
+                        endRadius: max(geo.size.width, geo.size.height) * 0.56
+                    )
+                    .blendMode(.plusLighter)
+                }
+
+                // Delicate floating dust motes catching the window beam
+                Canvas { ctx, size in
+                    let motes: [(CGFloat, CGFloat, CGFloat, Double)] = [
+                        (0.44, 0.54, 2.2, 0.42), (0.51, 0.60, 1.8, 0.36),
+                        (0.47, 0.68, 2.4, 0.32), (0.56, 0.58, 1.6, 0.38),
+                        (0.53, 0.74, 2.0, 0.28), (0.41, 0.64, 1.5, 0.30),
+                        (0.60, 0.67, 1.7, 0.26), (0.48, 0.80, 1.9, 0.24),
+                    ]
+                    let moteColor = period.isDark
+                        ? Color(red: 0.80, green: 0.88, blue: 1.0)
+                        : Color(red: 1.0, green: 0.96, blue: 0.80)
+                    for (mx, my, r, alpha) in motes {
+                        let cx = size.width * mx
+                        let cy = size.height * my
+                        let glowRect = CGRect(x: cx - r * 2.2, y: cy - r * 2.2, width: r * 4.4, height: r * 4.4)
+                        ctx.fill(Path(ellipseIn: glowRect), with: .color(moteColor.opacity(alpha * 0.28)))
+                        let dotRect = CGRect(x: cx - r * 0.5, y: cy - r * 0.5, width: r, height: r)
+                        ctx.fill(Path(ellipseIn: dotRect), with: .color(moteColor.opacity(alpha)))
+                    }
+                }
+                .blendMode(.plusLighter)
+
+                // Soft depth vignette to frame the room and keep top chrome legible
+                RadialGradient(
+                    colors: [
+                        Color.clear,
+                        Color.black.opacity(period.isDark ? 0.30 : 0.12)
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.55),
+                    startRadius: geo.size.width * 0.32,
+                    endRadius: max(geo.size.width, geo.size.height) * 0.80
+                )
+                .blendMode(.multiply)
+            }
+        }
+    }
+
+    private var windowTint: Color {
+        switch period {
+        case .morning: Color(red: 1.0, green: 0.94, blue: 0.78)
+        case .afternoon: Color(red: 1.0, green: 0.86, blue: 0.60)
+        case .evening: Color(red: 0.98, green: 0.70, blue: 0.52)
+        case .night: Color(red: 0.58, green: 0.72, blue: 1.0)
+        }
+    }
+
+    private var windowOpacity: Double {
+        switch period {
+        case .morning: 0.20
+        case .afternoon: 0.22
+        case .evening: 0.16
+        case .night: 0.14
         }
     }
 }

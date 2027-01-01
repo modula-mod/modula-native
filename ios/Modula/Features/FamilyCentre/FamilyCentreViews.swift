@@ -133,7 +133,7 @@ struct FamilyCentreView: View {
     private func dateOfBirthSection(store: FamilyCentreStore) -> some View {
         SettingsGroup(title: "Date of birth") {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                Text("Add your date of birth so Modula can apply the right safety settings for your age.")
+                Text("Add your date of birth so modula can apply the right safety settings for your age.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Button("Add your date of birth") { showDateOfBirth = true }
@@ -154,7 +154,7 @@ struct FamilyCentreView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                         if !invite.parentAgeVerified {
-                            Text("Modula couldn’t verify this parent is 18 or over yet.")
+                            Text("modula couldn’t verify this parent is 18 or over yet.")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -227,7 +227,7 @@ struct FamilyDateOfBirthView: View {
             SettingsScrollCanvas {
                 SettingsHeroBanner(
                     title: "Your date of birth",
-                    subtitle: "So Modula can apply the right safety settings for your age.",
+                    subtitle: "So modula can apply the right safety settings for your age.",
                     symbol: "calendar"
                 )
                 SettingsGroup(title: "Date of birth") {
@@ -320,7 +320,7 @@ struct TeenSafetySettingsView: View {
                         .padding(.vertical, ModulaSpacing.lg)
                 }
             }
-            SettingsAPIFootnote(text: "Limits and defaults come from Modula’s family safety policy on the server. Your parent can only change the settings this screen says they control.")
+            SettingsAPIFootnote(text: "Limits and defaults come from modula’s family safety policy on the server. Your parent can only change the settings this screen says they control.")
         }
         .modulaSoftScrollEdge()
         .navigationTitle("Safety settings")
@@ -341,7 +341,7 @@ struct TeenSafetySettingsView: View {
     private func dateOfBirthSection(store: FamilyCentreStore) -> some View {
         SettingsGroup(title: "Date of birth") {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                Text("Add your date of birth so Modula can apply the right safety settings for your age.")
+                Text("Add your date of birth so modula can apply the right safety settings for your age.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Button("Add your date of birth") { showDateOfBirth = true }
@@ -450,7 +450,7 @@ struct TeenSafetySettingsView: View {
                     .pickerStyle(.menu)
                     .disabled(store.limitsSetByParent)
                 }
-                Text("When the limit is reached, Modula reminds you to take a break.")
+                Text("When the limit is reached, modula reminds you to take a break.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -660,7 +660,7 @@ struct FamilyDashboardView: View {
                     }
                 }
             }
-            SettingsAPIFootnote(text: "This dashboard shows activity summaries only. You can’t read your teen’s messages here, and Modula never shows them to a linked parent.")
+            SettingsAPIFootnote(text: "This dashboard shows activity summaries only. You can’t read your teen’s messages here, and modula never shows them to a linked parent.")
         }
         .modulaSoftScrollEdge()
         .navigationTitle("Parent dashboard")
@@ -682,7 +682,7 @@ struct FamilyDashboardView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("You’ll stop seeing their dashboard and won’t be able to set their limits. They can still use Modula.")
+            Text("You’ll stop seeing their dashboard and won’t be able to set their limits. They can still use modula.")
         }
         .sheet(isPresented: $showReportSheet) {
             Group {
@@ -868,7 +868,7 @@ struct FamilyLimitsEditorView: View {
                         .labelsHidden()
                         .pickerStyle(.menu)
                     }
-                    Text("When the limit is reached, Modula reminds them to take a break.")
+                    Text("When the limit is reached, modula reminds them to take a break.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

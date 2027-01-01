@@ -76,7 +76,10 @@ enum MolibooHomeStageGeometry {
     static let figureHeightFraction: CGFloat = 0.36
     /// Where the facts sheet's top edge rests, as a fraction of the
     /// screen height: the collapsed detent.
-    static let sheetRestTopFraction: CGFloat = 0.67
+    /// Pass 4 lowered this to 0.690, which pushed the resting identity
+    /// (badge, name, trait pills) down behind the floating composer.
+    /// 0.520 rests the whole identity strip above the composer.
+    static let sheetRestTopFraction: CGFloat = 0.520
     /// The contact shadow rests this far above the sheet's resting
     /// edge, as a fraction of the screen height.
     static let groundClearanceFraction: CGFloat = 0.045
@@ -214,7 +217,8 @@ struct MolibooHomeStageMetricsReader: View {
                     onMetrics(metrics)
                 }
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(.all)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -256,6 +260,18 @@ struct MolibooHomeStageView: View {
             // day, under the DNA sky. One 12 fps Canvas, paused
             // outright off screen, in Low Power and under Reduce
             // Motion; the painting never moves, so nothing jumps.
+            // Calm atmospheric vignette so the illustrated backdrop harmonizes with Matei instead of competing
+            RadialGradient(
+                gradient: Gradient(stops: [
+                    .init(color: .clear, location: 0.40),
+                    .init(color: Color.black.opacity(0.18), location: 1.0)
+                ]),
+                center: .center,
+                startRadius: placement.container.width * 0.18,
+                endRadius: max(placement.container.width, placement.container.height) * 0.72
+            )
+            .frame(width: placement.container.width,
+                   height: placement.container.height)
             MolibooSceneAmbience(scene: scene, period: period,
                                  animating: ambienceAnimating)
                 .frame(width: placement.container.width,
@@ -283,7 +299,8 @@ struct MolibooHomeStageView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .clipped()
-        .ignoresSafeArea()
+        .ignoresSafeArea(.all)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -304,18 +321,29 @@ struct MolibooBondStrip: View {
 
     var body: some View {
         HStack(spacing: ModulaSpacing.sm) {
-            Text(name)
-                .font(.headline)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color.green)
+                    .frame(width: 7, height: 7)
+                    .shadow(color: Color.green.opacity(0.6), radius: 4)
+                Text(name)
+                    .font(.subheadline.weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
             Spacer(minLength: ModulaSpacing.sm)
             MolibooBondRing(value: mood, symbol: "heart.fill", tint: .pink)
             MolibooBondRing(value: energy, symbol: "bolt.fill", tint: .orange)
         }
-        .padding(.horizontal, ModulaSpacing.md)
-        .frame(height: 44)
-        .frame(maxWidth: 520)
-        .modulaGlass(in: Capsule(), interactive: false)
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+        .frame(maxWidth: 420)
+        .modulaGlass(in: Capsule(), interactive: false, specular: true)
+        .overlay(
+            Capsule()
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+        )
+        .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name), mood \(Int(mood.rounded())) percent, energy \(Int(energy.rounded())) percent")
         .accessibilityIdentifier("world.bondStrip")

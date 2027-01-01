@@ -134,6 +134,7 @@ enum SettingsSearchDetail {
         var iconStyle = ""
         var interfaceShape = ""
         var tabCount = 0
+        var postPresentation = ""
         var dataSaver = false
         var feedMode = ""
         var videoQuality = ""
@@ -190,6 +191,8 @@ enum SettingsSearchDetail {
         case .appearance(.interfaceShape): return named("Now", values.interfaceShape)
         case .appearance(.tabBar):
             return values.tabCount > 0 ? "Now: \(values.tabCount) tabs" : nil
+        case .appearance(.postPresentation):
+            return named("Now", values.postPresentation)
         case .battery(.root): return "Data Saver \(values.dataSaver ? "on" : "off")"
         case .feed(.root): return named("Opens on", values.feedMode)
         case .media(.video): return named("Now", values.videoQuality)

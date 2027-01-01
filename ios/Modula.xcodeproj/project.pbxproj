@@ -50,6 +50,8 @@
 		F12A00000000000000000006 /* ArticleCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000005 /* ArticleCard.swift */; };
 		F12A00000000000000000008 /* ArticleEditorStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000007 /* ArticleEditorStore.swift */; };
 		F12A0000000000000000000A /* ArticleEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000009 /* ArticleEditorView.swift */; };
+		F12A0000000000000000000C /* ArticleCoAuthoring.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A0000000000000000000B /* ArticleCoAuthoring.swift */; };
+		F12A0000000000000000000E /* ArticleCoAuthoringViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A0000000000000000000D /* ArticleCoAuthoringViews.swift */; };
 		CB1214000000000000000002 /* ComposerWritingDesk.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1214000000000000000001 /* ComposerWritingDesk.swift */; };
 		838D878E1CDE4F0798B71159 /* PDFInlinePostUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02FB311CBAA4285B556D18C /* PDFInlinePostUITests.swift */; };
 		5EE15A11C0DE4A7E8B1A2D02 /* SidebarSwipeFreezeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EE15A11C0DE4A7E8B1A2D01 /* SidebarSwipeFreezeUITests.swift */; };
@@ -266,6 +268,7 @@
 		R50100000000000000000053 /* MonetisationSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000053 /* MonetisationSheets.swift */; };
 		R50100000000000000001219 /* MoneyGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000001219 /* MoneyGateTests.swift */; };
 		R50100000000000000001218 /* MoneyViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000001218 /* MoneyViews.swift */; };
+		R50100000000000000005501 /* DimonDevnetPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000005501 /* DimonDevnetPanel.swift */; };
 		R50100000000000000001217 /* MoneyCapability.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000001217 /* MoneyCapability.swift */; };
 		R50100000000000000000054 /* CreatorDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000054 /* CreatorDashboardView.swift */; };
 		Q50100000000000000000006 /* SettingsServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = Q40100000000000000000006 /* SettingsServiceTests.swift */; };
@@ -301,6 +304,7 @@
 		9A1B10000000000000000001 /* InMailInboxUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A1B00000000000000000001 /* InMailInboxUITests.swift */; };
 		0139D48F433333A6C105C394 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E9539623085AAA12077638F /* SettingsView.swift */; };
 		APPEARANCE121200000000B1 /* AppearanceSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = APPEARANCE121200000000F1 /* AppearanceSettingsView.swift */; };
+		ENGAGE1230000000000000B1 /* EngagementSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ENGAGE1230000000000000F1 /* EngagementSettingsView.swift */; };
 		AD8B8D1A67765427C26829F8 /* LayoutSettingsRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 175A04E3AD8B8D1A67765427 /* LayoutSettingsRows.swift */; };
 		5BC2CD708605BE414A846142 /* SettingsSecurityCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F7DC2CD708605BE414A8461 /* SettingsSecurityCenter.swift */; };
 
@@ -529,6 +533,8 @@
 		B6A6AE2B292755C9AEBA6A4F /* NodusContextBudget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A05D1CCD30E918E9BEC8E68 /* NodusContextBudget.swift */; };
 		B7E661790BD11DE3A721C204 /* ShellAccessory.swift in Sources */ = {isa = PBXBuildFile; fileRef = EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */; };
 		F7E100000000000000000002 /* ExpandableTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7E100000000000000000001 /* ExpandableTabBar.swift */; };
+		AD7AB00000000000000004 /* AdaptiveTabStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7AB00000000000000003 /* AdaptiveTabStrip.swift */; };
+		AD7AB00000000000000002 /* AdaptiveTabVideoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7AB00000000000000001 /* AdaptiveTabVideoStore.swift */; };
 		95CFBEDCF0B28DE0F40E21FC /* SearchOverlayHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6202CF0C2E13E2FA6E7E2FDD /* SearchOverlayHeader.swift */; };
 		F1A4D0853291497BA9A469FB /* QuickAccessSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17891DB169C242E1913665F6 /* QuickAccessSections.swift */; };
 		936F4EBCC4CFB7CBCF0A1554 /* ModulesDockSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = F134D9147A8AB50F7075003B /* ModulesDockSections.swift */; };
@@ -745,6 +751,7 @@
 		D1E1E266D5A898AC84EB6AB0 /* ImmersivePostCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E1E266D5A898AC84EB6AB0 /* ImmersivePostCard.swift */; };
 		E40100000000000000000018 /* PostCommentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000018 /* PostCommentsView.swift */; };
 		E40100000000000000000019 /* PostSystemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000019 /* PostSystemTests.swift */; };
+		ENGAGE1230000000000000B3 /* EngagementPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ENGAGE1230000000000000F3 /* EngagementPreferencesTests.swift */; };
 		9ABA9766C71FEDDD921F453C /* Round33Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F8F17A9ABA9766C71FEDDD /* Round33Tests.swift */; };
 		E423D28883AE5B3B8E115FCA /* Nodus02ATests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF7E2A43B8AEB5467D475D1F /* Nodus02ATests.swift */; };
 		E706DA503AC96378DE9BE822 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65C4B3534ABCFCD2C0AE4AB5 /* KeychainStore.swift */; };
@@ -890,6 +897,7 @@
 		25EA647BD3BCA74641F9C9C0 /* Round45Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1564A0C625EA647BD3BCA746 /* Round45Tests.swift */; };
 		21DC01DAE871AA1CDDA023DC /* Round46Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFDCF77821DC01DAE871AA1C /* Round46Tests.swift */; };
 		EA2A9F28CD2E458EB373A252 /* Round47Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B92426EA2A9F28CD2E458E /* Round47Tests.swift */; };
+		A6C000000000000000000002 /* ArticleCoAuthoringTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6C000000000000000000001 /* ArticleCoAuthoringTests.swift */; };
 		3B4978F5223293ED4A9ED1A4 /* Round48Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D91DD82B3B4978F5223293ED /* Round48Tests.swift */; };
 		6D1856F7CDE52A3B7AAF58CF /* Round49Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE839CA46D1856F7CDE52A3B /* Round49Tests.swift */; };
 		BA5B2D4D93BF2221CBADAFBE /* Round50Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F77E5AB1BA5B2D4D93BF2221 /* Round50Tests.swift */; };
@@ -1002,6 +1010,7 @@
 		R50100000000000000000003 /* PostSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000003 /* PostSharing.swift */; };
 		R50100000000000000000002 /* MessageInlineContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000002 /* MessageInlineContent.swift */; };
 		R50100000000000000000001 /* ModulaPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000001 /* ModulaPreferences.swift */; };
+		ENGAGE1230000000000000B2 /* EngagementPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = ENGAGE1230000000000000F2 /* EngagementPreferences.swift */; };
 		B24100000000000000000002 /* BreakReminder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B24100000000000000000001 /* BreakReminder.swift */; };
 		Q50100000000000000000004 /* ModulaSurfaceEffects.metal in Sources */ = {isa = PBXBuildFile; fileRef = Q40100000000000000000004 /* ModulaSurfaceEffects.metal */; };
 		Q50100000000000000000003 /* ModulaSurfaceEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = Q40100000000000000000003 /* ModulaSurfaceEffects.swift */; };
@@ -1104,6 +1113,8 @@
 		F12A00000000000000000005 /* ArticleCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleCard.swift; path = Features/Social/ArticleCard.swift; sourceTree = "<group>"; };
 		F12A00000000000000000007 /* ArticleEditorStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleEditorStore.swift; path = Features/Creation/Composer/ArticleEditorStore.swift; sourceTree = "<group>"; };
 		F12A00000000000000000009 /* ArticleEditorView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleEditorView.swift; path = Features/Creation/Composer/ArticleEditorView.swift; sourceTree = "<group>"; };
+		F12A0000000000000000000B /* ArticleCoAuthoring.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleCoAuthoring.swift; path = Features/Social/ArticleCoAuthoring.swift; sourceTree = "<group>"; };
+		F12A0000000000000000000D /* ArticleCoAuthoringViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleCoAuthoringViews.swift; path = Features/Social/ArticleCoAuthoringViews.swift; sourceTree = "<group>"; };
 		CB1214000000000000000001 /* ComposerWritingDesk.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ComposerWritingDesk.swift; path = Features/Creation/Composer/ComposerWritingDesk.swift; sourceTree = "<group>"; };
 		B02FB311CBAA4285B556D18C /* PDFInlinePostUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PDFInlinePostUITests.swift; sourceTree = "<group>"; };
 		5EE15A11C0DE4A7E8B1A2D01 /* SidebarSwipeFreezeUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SidebarSwipeFreezeUITests.swift; sourceTree = "<group>"; };
@@ -1321,6 +1332,7 @@
 		R40100000000000000000053 /* MonetisationSheets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MonetisationSheets.swift; path = Features/Monetisation/MonetisationSheets.swift; sourceTree = "<group>"; };
 		R40100000000000000001219 /* MoneyGateTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MoneyGateTests.swift; sourceTree = "<group>"; };
 		R40100000000000000001218 /* MoneyViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MoneyViews.swift; path = Features/Monetisation/MoneyViews.swift; sourceTree = "<group>"; };
+		R40100000000000000005501 /* DimonDevnetPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DimonDevnetPanel.swift; path = Features/Dimon/DimonDevnetPanel.swift; sourceTree = "<group>"; };
 		R40100000000000000001217 /* MoneyCapability.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MoneyCapability.swift; path = Features/Monetisation/MoneyCapability.swift; sourceTree = "<group>"; };
 		R40100000000000000000054 /* CreatorDashboardView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorDashboardView.swift; path = Features/Monetisation/CreatorDashboardView.swift; sourceTree = "<group>"; };
 		Q40100000000000000000006 /* SettingsServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsServiceTests.swift; sourceTree = "<group>"; };
@@ -1395,6 +1407,7 @@
 		8BB4C8A7DBAF1068946F2678 /* ActivityStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ActivityStore.swift; path = Features/Activity/ActivityStore.swift; sourceTree = "<group>"; };
 		8E9539623085AAA12077638F /* SettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsView.swift; path = Features/Settings/SettingsView.swift; sourceTree = "<group>"; };
 		APPEARANCE121200000000F1 /* AppearanceSettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppearanceSettingsView.swift; path = Features/Settings/AppearanceSettingsView.swift; sourceTree = "<group>"; };
+		ENGAGE1230000000000000F1 /* EngagementSettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = EngagementSettingsView.swift; path = Features/Settings/EngagementSettingsView.swift; sourceTree = "<group>"; };
 		175A04E3AD8B8D1A67765427 /* LayoutSettingsRows.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LayoutSettingsRows.swift; path = Features/Settings/LayoutSettingsRows.swift; sourceTree = "<group>"; };
 		5F7DC2CD708605BE414A8461 /* SettingsSecurityCenter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsSecurityCenter.swift; path = Features/Settings/SettingsSecurityCenter.swift; sourceTree = "<group>"; };
 
@@ -1794,6 +1807,7 @@
 		D0E1E266D5A898AC84EB6AB0 /* ImmersivePostCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ImmersivePostCard.swift; path = Features/Social/ImmersivePostCard.swift; sourceTree = "<group>"; };
 		E30100000000000000000018 /* PostCommentsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostCommentsView.swift; path = Features/Social/PostCommentsView.swift; sourceTree = "<group>"; };
 		E30100000000000000000019 /* PostSystemTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PostSystemTests.swift; sourceTree = "<group>"; };
+		ENGAGE1230000000000000F3 /* EngagementPreferencesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EngagementPreferencesTests.swift; sourceTree = "<group>"; };
 		A1F8F17A9ABA9766C71FEDDD /* Round33Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round33Tests.swift; path = Round33Tests.swift; sourceTree = "<group>"; };
 		E3E435D0DE95F2C71A8C5D51 /* NodusMemoryModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusMemoryModels.swift; path = Core/Intelligence/Nodus/Memory/NodusMemoryModels.swift; sourceTree = "<group>"; };
 		E490C161A4B61D0F2ED2F9CE /* Pods-ModulaTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ModulaTests.debug.xcconfig"; path = "Target Support Files/Pods-ModulaTests/Pods-ModulaTests.debug.xcconfig"; sourceTree = "<group>"; };
@@ -1824,6 +1838,8 @@
 		EB03DB7121ABD1E492F3AC7E /* IntelligenceProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceProvider.swift; path = Core/Intelligence/Contracts/IntelligenceProvider.swift; sourceTree = "<group>"; };
 		EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShellAccessory.swift; path = DesignSystem/ShellAccessory.swift; sourceTree = "<group>"; };
 		F7E100000000000000000001 /* ExpandableTabBar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExpandableTabBar.swift; path = DesignSystem/ExpandableTabBar.swift; sourceTree = "<group>"; };
+		AD7AB00000000000000003 /* AdaptiveTabStrip.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AdaptiveTabStrip.swift; path = DesignSystem/AdaptiveTabStrip.swift; sourceTree = "<group>"; };
+		AD7AB00000000000000001 /* AdaptiveTabVideoStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AdaptiveTabVideoStore.swift; path = DesignSystem/AdaptiveTabVideoStore.swift; sourceTree = "<group>"; };
 		6202CF0C2E13E2FA6E7E2FDD /* SearchOverlayHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchOverlayHeader.swift; path = DesignSystem/SearchOverlayHeader.swift; sourceTree = "<group>"; };
 		17891DB169C242E1913665F6 /* QuickAccessSections.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = QuickAccessSections.swift; path = DesignSystem/QuickAccessSections.swift; sourceTree = "<group>"; };
 		F134D9147A8AB50F7075003B /* ModulesDockSections.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulesDockSections.swift; path = DesignSystem/ModulesDockSections.swift; sourceTree = "<group>"; };
@@ -1936,6 +1952,7 @@
 		1564A0C625EA647BD3BCA746 /* Round45Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round45Tests.swift; path = Round45Tests.swift; sourceTree = "<group>"; };
 		CFDCF77821DC01DAE871AA1C /* Round46Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round46Tests.swift; path = Round46Tests.swift; sourceTree = "<group>"; };
 		A2B92426EA2A9F28CD2E458E /* Round47Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round47Tests.swift; path = Round47Tests.swift; sourceTree = "<group>"; };
+		A6C000000000000000000001 /* ArticleCoAuthoringTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleCoAuthoringTests.swift; path = ArticleCoAuthoringTests.swift; sourceTree = "<group>"; };
 		D91DD82B3B4978F5223293ED /* Round48Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round48Tests.swift; path = Round48Tests.swift; sourceTree = "<group>"; };
 		BE839CA46D1856F7CDE52A3B /* Round49Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round49Tests.swift; path = Round49Tests.swift; sourceTree = "<group>"; };
 		F77E5AB1BA5B2D4D93BF2221 /* Round50Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round50Tests.swift; path = Round50Tests.swift; sourceTree = "<group>"; };
@@ -2048,6 +2065,7 @@
 		R40100000000000000000003 /* PostSharing.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostSharing.swift; path = Features/Social/PostSharing.swift; sourceTree = "<group>"; };
 		R40100000000000000000002 /* MessageInlineContent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessageInlineContent.swift; path = Features/Messages/MessageInlineContent.swift; sourceTree = "<group>"; };
 		R40100000000000000000001 /* ModulaPreferences.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaPreferences.swift; path = Core/Preferences/ModulaPreferences.swift; sourceTree = "<group>"; };
+		ENGAGE1230000000000000F2 /* EngagementPreferences.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = EngagementPreferences.swift; path = Core/Preferences/EngagementPreferences.swift; sourceTree = "<group>"; };
 		B24100000000000000000001 /* BreakReminder.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BreakReminder.swift; path = Core/Preferences/BreakReminder.swift; sourceTree = "<group>"; };
 		Q40100000000000000000004 /* ModulaSurfaceEffects.metal */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.metal; name = ModulaSurfaceEffects.metal; path = DesignSystem/ModulaSurfaceEffects.metal; sourceTree = "<group>"; };
 		Q40100000000000000000003 /* ModulaSurfaceEffects.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaSurfaceEffects.swift; path = DesignSystem/ModulaSurfaceEffects.swift; sourceTree = "<group>"; };
@@ -2210,6 +2228,7 @@
 				1564A0C625EA647BD3BCA746 /* Round45Tests.swift */,
 				CFDCF77821DC01DAE871AA1C /* Round46Tests.swift */,
 				A2B92426EA2A9F28CD2E458E /* Round47Tests.swift */,
+				A6C000000000000000000001 /* ArticleCoAuthoringTests.swift */,
 				D91DD82B3B4978F5223293ED /* Round48Tests.swift */,
 				BE839CA46D1856F7CDE52A3B /* Round49Tests.swift */,
 				F77E5AB1BA5B2D4D93BF2221 /* Round50Tests.swift */,
@@ -2354,6 +2373,7 @@
 				F7CD44E7005F5B884E7B7310 /* Round23Tests.swift */,
 				PU5H00000000000000000003 /* PushNotificationTests.swift */,
 				E30100000000000000000019 /* PostSystemTests.swift */,
+				ENGAGE1230000000000000F3 /* EngagementPreferencesTests.swift */,
 				A1F8F17A9ABA9766C71FEDDD /* Round33Tests.swift */,
 				AA7F7ED971B64DE79A592E1E /* PDFInlineCarouselTests.swift */,
 				259E9F3382BC4EA5811690EC /* PDFReaderV2Tests.swift */,
@@ -2480,6 +2500,8 @@
 				F12A00000000000000000005 /* ArticleCard.swift */,
 				F12A00000000000000000007 /* ArticleEditorStore.swift */,
 				F12A00000000000000000009 /* ArticleEditorView.swift */,
+				F12A0000000000000000000B /* ArticleCoAuthoring.swift */,
+				F12A0000000000000000000D /* ArticleCoAuthoringViews.swift */,
 				CB1214000000000000000001 /* ComposerWritingDesk.swift */,
 				A03100000000000000000006 /* ContentPostCatalogView.swift */,
 				084039C8EE9493F07C7F4946 /* AppEnvironment.swift */,
@@ -2917,6 +2939,7 @@
 				R40100000000000000000052 /* MonetisationService.swift */,
 				R40100000000000000000053 /* MonetisationSheets.swift */,
 				R40100000000000000001218 /* MoneyViews.swift */,
+				R40100000000000000005501 /* DimonDevnetPanel.swift */,
 				R40100000000000000001217 /* MoneyCapability.swift */,
 				R40100000000000000000054 /* CreatorDashboardView.swift */,
 				CS1000000000000000000001 /* CreatorStudioView.swift */,
@@ -2931,6 +2954,7 @@
 				R40100000000000000000003 /* PostSharing.swift */,
 				R40100000000000000000002 /* MessageInlineContent.swift */,
 				R40100000000000000000001 /* ModulaPreferences.swift */,
+				ENGAGE1230000000000000F2 /* EngagementPreferences.swift */,
 				B24100000000000000000001 /* BreakReminder.swift */,
 				Q40100000000000000000004 /* ModulaSurfaceEffects.metal */,
 				Q40100000000000000000003 /* ModulaSurfaceEffects.swift */,
@@ -2963,6 +2987,7 @@
 				0C5683CD3D8C40C8B154FB19 /* FamilyCentreViews.swift */,
 				8E9539623085AAA12077638F /* SettingsView.swift */,
 				APPEARANCE121200000000F1 /* AppearanceSettingsView.swift */,
+				ENGAGE1230000000000000F1 /* EngagementSettingsView.swift */,
 				175A04E3AD8B8D1A67765427 /* LayoutSettingsRows.swift */,
 				5F7DC2CD708605BE414A8461 /* SettingsSecurityCenter.swift */,
 				5F250869F092AE8FAA2C9867 /* SettingsAuthFlows.swift */,
@@ -3093,6 +3118,8 @@
 				A5E0D5A04B04831431C46FFA /* ActivityScreen.swift */,
 				EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */,
 				F7E100000000000000000001 /* ExpandableTabBar.swift */,
+				AD7AB00000000000000003 /* AdaptiveTabStrip.swift */,
+				AD7AB00000000000000001 /* AdaptiveTabVideoStore.swift */,
 				6202CF0C2E13E2FA6E7E2FDD /* SearchOverlayHeader.swift */,
 				17891DB169C242E1913665F6 /* QuickAccessSections.swift */,
 				F134D9147A8AB50F7075003B /* ModulesDockSections.swift */,
@@ -3646,6 +3673,7 @@
 				25EA647BD3BCA74641F9C9C0 /* Round45Tests.swift in Sources */,
 				21DC01DAE871AA1CDDA023DC /* Round46Tests.swift in Sources */,
 				EA2A9F28CD2E458EB373A252 /* Round47Tests.swift in Sources */,
+				A6C000000000000000000002 /* ArticleCoAuthoringTests.swift in Sources */,
 				3B4978F5223293ED4A9ED1A4 /* Round48Tests.swift in Sources */,
 				6D1856F7CDE52A3B7AAF58CF /* Round49Tests.swift in Sources */,
 				BA5B2D4D93BF2221CBADAFBE /* Round50Tests.swift in Sources */,
@@ -3759,6 +3787,7 @@
 				005F5B884E7B73108C9B5D2E /* Round23Tests.swift in Sources */,
 				PU5H00000000000000000013 /* PushNotificationTests.swift in Sources */,
 				E40100000000000000000019 /* PostSystemTests.swift in Sources */,
+				ENGAGE1230000000000000B3 /* EngagementPreferencesTests.swift in Sources */,
 				9ABA9766C71FEDDD921F453C /* Round33Tests.swift in Sources */,
 				647C9C0055154B72875252C7 /* PDFInlineCarouselTests.swift in Sources */,
 				87FB5D4511AF4A7D9FCA8B8E /* PDFReaderV2Tests.swift in Sources */,
@@ -3843,6 +3872,8 @@
 				F12A00000000000000000006 /* ArticleCard.swift in Sources */,
 				F12A00000000000000000008 /* ArticleEditorStore.swift in Sources */,
 				F12A0000000000000000000A /* ArticleEditorView.swift in Sources */,
+				F12A0000000000000000000C /* ArticleCoAuthoring.swift in Sources */,
+				F12A0000000000000000000E /* ArticleCoAuthoringViews.swift in Sources */,
 				CB1214000000000000000002 /* ComposerWritingDesk.swift in Sources */,
 				A03200000000000000000006 /* ContentPostCatalogView.swift in Sources */,
 				C5321327FFFE3ADE609BB112 /* AppEnvironment.swift in Sources */,
@@ -4224,6 +4255,7 @@
 				R50100000000000000000052 /* MonetisationService.swift in Sources */,
 				R50100000000000000000053 /* MonetisationSheets.swift in Sources */,
 				R50100000000000000001218 /* MoneyViews.swift in Sources */,
+				R50100000000000000005501 /* DimonDevnetPanel.swift in Sources */,
 				R50100000000000000001217 /* MoneyCapability.swift in Sources */,
 				R50100000000000000000054 /* CreatorDashboardView.swift in Sources */,
 				CS2000000000000000000001 /* CreatorStudioView.swift in Sources */,
@@ -4238,6 +4270,7 @@
 				R50100000000000000000003 /* PostSharing.swift in Sources */,
 				R50100000000000000000002 /* MessageInlineContent.swift in Sources */,
 				R50100000000000000000001 /* ModulaPreferences.swift in Sources */,
+				ENGAGE1230000000000000B2 /* EngagementPreferences.swift in Sources */,
 				B24100000000000000000002 /* BreakReminder.swift in Sources */,
 				Q50100000000000000000004 /* ModulaSurfaceEffects.metal in Sources */,
 				Q50100000000000000000003 /* ModulaSurfaceEffects.swift in Sources */,
@@ -4286,6 +4319,7 @@
 				3724F3781D7842ECA9E588AD /* FamilyCentreViews.swift in Sources */,
 				0139D48F433333A6C105C394 /* SettingsView.swift in Sources */,
 				APPEARANCE121200000000B1 /* AppearanceSettingsView.swift in Sources */,
+				ENGAGE1230000000000000B1 /* EngagementSettingsView.swift in Sources */,
 				AD8B8D1A67765427C26829F8 /* LayoutSettingsRows.swift in Sources */,
 				5BC2CD708605BE414A846142 /* SettingsSecurityCenter.swift in Sources */,
 				5B0869F092AE8FAA2C9867BF /* SettingsAuthFlows.swift in Sources */,
@@ -4408,6 +4442,8 @@
 				22CC6AB6F1DCAECE01085714 /* ActivityScreen.swift in Sources */,
 				B7E661790BD11DE3A721C204 /* ShellAccessory.swift in Sources */,
 				F7E100000000000000000002 /* ExpandableTabBar.swift in Sources */,
+				AD7AB00000000000000004 /* AdaptiveTabStrip.swift in Sources */,
+				AD7AB00000000000000002 /* AdaptiveTabVideoStore.swift in Sources */,
 				95CFBEDCF0B28DE0F40E21FC /* SearchOverlayHeader.swift in Sources */,
 				F1A4D0853291497BA9A469FB /* QuickAccessSections.swift in Sources */,
 				936F4EBCC4CFB7CBCF0A1554 /* ModulesDockSections.swift in Sources */,

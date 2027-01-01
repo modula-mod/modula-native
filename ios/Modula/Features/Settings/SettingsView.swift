@@ -12,8 +12,8 @@ struct SettingsGroup<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !title.isEmpty {
-                Text(title).font(.footnote.weight(.semibold)).tracking(0.4).foregroundStyle(.secondary)
-                    .textCase(.uppercase).padding(.leading, 14)
+                Text(title).font(.caption.weight(.semibold)).tracking(0.6).foregroundStyle(.secondary)
+                    .textCase(.uppercase).padding(.leading, 16)
                     // M05: a real heading, so the VoiceOver Headings rotor can
                     // move group to group on a long Settings page. Find 802
                     // adds the level the trait alone never carried.
@@ -24,7 +24,7 @@ struct SettingsGroup<Content: View>: View {
                 .environment(\.settingsInsideCard, true)
             // iOS-style footer, only when a page supplies one.
             if let subtitle, !subtitle.isEmpty {
-                Text(subtitle).font(.caption).foregroundStyle(Color.primary.opacity(0.7)).padding(.horizontal, 14)
+                Text(subtitle).font(.caption).foregroundStyle(Color.primary.opacity(0.68)).padding(.horizontal, 16)
             }
         }
     }
@@ -231,6 +231,15 @@ enum SettingsCompanionCard {
 struct SettingsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotionRoot
+    @ModulaLivePalette private var settingsRootPalette
+    /// Settings root scroll offset (0 at rest), for the top blur's fade-in.
+    @State private var rootScrollOffset: CGFloat = 0
+    /// Live signed scroll offset (< 0 on pull-down, > 0 on scroll-up) for stretchy cover,
+    /// pull-down hero avatar expansion, and Dynamic Island metaball morph. Saturated past the header.
+    @State private var rootRawScrollOffset: CGFloat = 0
+    /// Measured scroll container width so pull-down hero expansion spans edge-to-edge on any device.
+    @State private var rootContainerWidth: CGFloat = UIScreen.main.bounds.width
     @State private var query = ""
     /// What the results list actually searches for: `query` debounced by
     /// ~150 ms so a fast typist doesn't re-scan the registry per keystroke.
@@ -286,25 +295,77 @@ struct SettingsView: View {
         // changes, the same bar every leaf page has, a pinned search
         // capsule the scroll is inset for, and a blur measured to stay
         // solid behind the whole chrome and fade only below it.
-        SettingsScrollCanvas {
+        SettingsScrollCanvas(bleedsTopHeader: true) {
             settingsCanvasContent
         }
         .modifier(SettingsTopEdgeEffectHidden())
+        .onScrollGeometryChange(for: SettingsRootScrollSample.self) { geometry in
+            SettingsRootScrollSample(
+                offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                width: geometry.containerSize.width
+            )
+        } action: { _, sample in
+            let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
+            let maxHeaderTrack = max(
+                SettingsRootCover.blurRampEnd,
+                SettingsRootCover.topChrome(safeTop: safeTop) + SettingsRootCover.coverArtHeight
+            ) + 24
+            let liveRaw = min(sample.offset, maxHeaderTrack)
+            if abs(liveRaw - rootRawScrollOffset) >= 0.25 || (liveRaw == 0 && rootRawScrollOffset != 0) {
+                rootRawScrollOffset = liveRaw
+            }
+            let clamped = min(max(0, (sample.offset / 2).rounded() * 2), SettingsRootCover.blurRampEnd + 2)
+            if clamped != rootScrollOffset { rootScrollOffset = clamped }
+            if sample.width > 0 && abs(sample.width - rootContainerWidth) >= 1 {
+                rootContainerWidth = sample.width
+            }
+        }
         .overlay(alignment: .top) {
             let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
+            // Raised: held solid only through the status bar and navigation
+            // bar, then the one canonical fade, which plays out behind the
+            // pinned glass search. Fades in only as the cover scrolls up
+            // under the nav bar (as on Profile and Discover), so at rest it
+            // never washes over the full-bleed cover.
             ModulaEdgeBlur(
                 edge: .top,
-                extendsIntoSafeArea: false,
-                solid: SettingsTopBlur.solidFraction(safeTop: safeTop),
+                chrome: SettingsTopBlur.chromeHeight(safeTop: safeTop),
                 reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
             )
             .frame(height: SettingsTopBlur.totalHeight(safeTop: safeTop))
-            .ignoresSafeArea(edges: .top)
+            .opacity(settingsRootBlurOpacity)
+            .animation(reduceMotionRoot ? nil : .easeOut(duration: 0.2), value: settingsRootBlurOpacity == 0)
+        }
+        .overlay(alignment: .top) {
+            ModulaIslandAvatarMorphOverlay(
+                state: settingsIslandMorphState,
+                initials: identityInitials,
+                url: identityAvatarURL,
+                accent: app.appearance.liveAccent
+            )
         }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                let settingsAlpha = (isSearching || searchPresented) ? 1.0 : settingsIslandMorphState.settingsTitleOpacity
+                let swap = (isSearching || searchPresented) ? 0 : settingsIslandMorphState.titleSwapProgress
+                ZStack {
+                    Text("Settings")
+                        .font(.headline.weight(.semibold))
+                        .lineLimit(1)
+                        .opacity(settingsAlpha)
+                        .offset(y: reduceMotionRoot ? 0 : -6 * CGFloat(1 - settingsAlpha))
+                    Text(identityDisplayName)
+                        .font(.headline.weight(.semibold))
+                        .lineLimit(1)
+                        .opacity(Double(swap))
+                        .offset(y: reduceMotionRoot ? 0 : 8 * (1 - swap))
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(swap > 0.5 ? identityDisplayName : "Settings")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showsQR = true } label: { Image(systemName: "qrcode") }
                     .accessibilityLabel("My QR code")
@@ -369,7 +430,7 @@ struct SettingsView: View {
         }
         // Liquid Glass search capsule pinned under the nav bar (replaces the system `.searchable`
         // field, which rendered as a flat grey rounded rect). Same query → same results.
-        .modifier(SettingsSearchBarPlacement(query: $query, presented: $searchPresented, onSubmit: openTopResult))
+        .modifier(SettingsSearchBarPlacement(query: $query, presented: $searchPresented, pullFade: Double(settingsPullDownHeroState.progress), onSubmit: openTopResult))
         .onChange(of: query) { _, q in
             if !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { ModulaTips.settingsSearched() }
             scheduleSearchDebounce()
@@ -408,12 +469,47 @@ struct SettingsView: View {
     // stages because the compiler could not type-check the whole body
     // expression in reasonable time. Same views, same order; ViewBuilder
     // stages keep the LazyVStack children flat.
+    /// 0 at rest (full-bleed cover clean) → 1 once the cover's bottom has
+    /// scrolled up past the bottom of the navigation bar.
+    private var settingsRootBlurOpacity: CGFloat {
+        let start = SettingsTopBlur.searchBarHeight + SettingsRootCover.coverArtHeight
+        return min(max((rootScrollOffset - start) / 24, 0), 1)
+    }
+
+    private var settingsPullDownHeroState: ModulaIslandAvatarMorphMath.PullDownHeroState {
+        let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
+        let restCoverHeight = SettingsRootCover.topChrome(safeTop: safeTop) + SettingsRootCover.coverArtHeight
+        let pull = (isSearching || searchPresented) ? 0 : max(0, -rootRawScrollOffset)
+        return ModulaIslandAvatarMorphMath.pullDownHero(
+            pull: pull,
+            restCoverHeight: restCoverHeight,
+            avatarSize: 88,
+            containerWidth: rootContainerWidth,
+            reduceMotion: reduceMotionRoot
+        )
+    }
+
+    private var settingsIslandMorphState: ModulaIslandAvatarMorphMath.IslandMorphState {
+        let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
+        let restAvatarCenterY = SettingsRootCover.topChrome(safeTop: safeTop) + SettingsRootCover.coverArtHeight
+        let scrollUp = (isSearching || searchPresented) ? 0 : max(0, rootRawScrollOffset)
+        return ModulaIslandAvatarMorphMath.islandMorph(
+            scrollUp: scrollUp,
+            restAvatarCenterY: restAvatarCenterY,
+            avatarSize: 88,
+            safeAreaTop: safeTop,
+            containerWidth: rootContainerWidth,
+            reduceMotion: reduceMotionRoot
+        )
+    }
+
     @ViewBuilder
     private var settingsCanvasContent: some View {
         if isSearching {
-            settingsSearchResults
+            // No cover while searching: keep the old 14 pt of air under the search bar.
+            settingsSearchResults.padding(.top, 14)
         } else if searchPresented {
-            suggestedSearches
+            suggestedSearches.padding(.top, 14)
         } else {
             settingsHomeTop
             settingsHomeMiddle
@@ -472,7 +568,9 @@ struct SettingsView: View {
 
                     SettingsGroup(title: "Account & Membership") {
                         ModulaListRow(title: "Account", symbol: "person.fill", action: { app.navigation.open(.settings(.account(.root))) }, style: .settingsTile)
+                        SettingsDivider()
                         ModulaListRow(title: "Arrangements", subtitle: "Setups you can switch, export and fork", symbol: "square.grid.2x2", action: { showsProfiles = true }, style: .settingsTile)
+                        SettingsDivider()
                         ModulaListRow(title: "Identities", subtitle: "Company identities you own and their transfers", symbol: "person.2.badge.gearshape", action: { showsIdentities = true }, style: .settingsTile, value: app.identities.incomingPendingCount > 0 ? "\(app.identities.incomingPendingCount) incoming" : nil)
                         SettingsDivider()
                         ModulaListRow(title: "Insights", subtitle: "How your posts are doing", symbol: "chart.line.uptrend.xyaxis", action: {
@@ -480,7 +578,7 @@ struct SettingsView: View {
                         }, style: .settingsTile)
                         if PremiumFeatureFlags.premiumEnabled() {
                             SettingsDivider()
-                            ModulaListRow(title: "Modula Premium", symbol: "sun.horizon.fill", action: {
+                            ModulaListRow(title: "modula Premium", symbol: "sun.horizon.fill", action: {
                                 app.navigation.open(.settings(.premium(.root)))
                             }, style: .settingsTile, value: PremiumEntitlementStore.shared.plan.shortTitle)
                             .accessibilityIdentifier("settings.premium")
@@ -557,12 +655,11 @@ struct SettingsView: View {
 
                     SettingsGroup(title: "Modules & Intelligence") {
                         ModulaListRow(title: "Modules", symbol: "shippingbox.fill", action: { app.navigation.open(.settings(.modules(.root))) }, style: .settingsTile, value: "\(app.catalogue.installedIDs.count)")
-                        SettingsDivider()
-                        ModulaListRow(title: "Finance", symbol: "banknote.fill", action: { showsFinance = true }, style: .settingsTile, value: app.catalogue.installations[FinanceBridge.moduleID]?.isRunnable == true ? "Installed"
-                                            : app.catalogue.product(FinanceBridge.moduleID) != nil ? "In Product Hub"
-                                            : app.catalogue.loaded ? "Not yet available" : nil)
-                            .accessibilityHint("Creator earnings, invoices and bookkeeping. Opens an explanation; nothing is installed from here unless Finance is a real catalogue product.")
-                            .accessibilityIdentifier("settings.finance")
+                        if app.catalogue.installations[FinanceBridge.moduleID]?.isRunnable == true || app.catalogue.product(FinanceBridge.moduleID) != nil {
+                            SettingsDivider()
+                            ModulaListRow(title: "Finance", symbol: "banknote.fill", action: { showsFinance = true }, style: .settingsTile, value: app.catalogue.installations[FinanceBridge.moduleID]?.isRunnable == true ? "Installed" : "In Product Hub")
+                                .accessibilityIdentifier("settings.finance")
+                        }
                         SettingsDivider()
                         ModulaListRow(title: "Intelligence", symbol: "brain", action: { app.navigation.open(.settings(.intelligence(.root))) }, style: .settingsTile, value: intelligenceStatus)
                     }
@@ -576,14 +673,7 @@ struct SettingsView: View {
                         SettingsDivider()
                         ModulaListRow(title: SettingsBatteryDataSummary.title, subtitle: SettingsBatteryDataSummary.subtitle(dataSaver: dataSaver, pauseAutoplayOnLowPower: pauseAutoplay), symbol: "battery.100.bolt", action: { app.navigation.open(.settings(.battery(.root))) }, style: .settingsTile)
                             .accessibilityIdentifier("settings.battery-data.open")
-                        // Atlas v5.0 M-01: after Devices/Storage, before Help & About.
-                        // Listable as an honest explanation, never a working command.
-                        if SettingsEligibility.decision(forRoute: .migration(.root), developerMode: SettingsEligibility.currentDeveloperMode) != .hidden {
-                            SettingsDivider()
-                            ModulaListRow(title: "Migration", symbol: "arrow.triangle.swap", action: { app.navigation.open(.settings(.migration(.root))) }, style: .settingsTile, value: "Not yet available")
-                                .accessibilityHint("Explanation only. Moving your account to another GreenField node is not available yet.")
-                                .accessibilityIdentifier("settings.migration")
-                        }
+
                     }
     }
 
@@ -602,7 +692,7 @@ struct SettingsView: View {
                     }
 
                     #if DEBUG
-                    SettingsGroup(title: "Developer", subtitle: "Debug builds only. Tools for building Modula — never in the App Store build.") {
+                    SettingsGroup(title: "Developer", subtitle: "Debug builds only. Tools for building modula — never in the App Store build.") {
                         row("Developer", "hammer.fill", value: nil, .developer(.root))
                         SettingsDivider()
                         row("Labs", "flask.fill", value: nil, .labs(.root))
@@ -612,28 +702,19 @@ struct SettingsView: View {
                         row("Runtime diagnostics", "stethoscope", value: nil, .developer(.runtime))
                             .accessibilityIdentifier("settings.runtime")
                     }
-                    SettingsGroup(title: "Previews — not real yet", subtitle: "Designed screens without a backend. Nothing here works, saves, or ships.") {
-                        tinted("Glass Privacy", "eye.slash.circle.fill", .teal, .privacy(.glassPrivacy))
-                        SettingsDivider()
-                        tinted("Connectors & Integrations", "link.circle.fill", .blue, .connectors(.root))
-                        SettingsDivider()
-                        tinted("Monetisation", "creditcard.fill", .green, .monetisation(.root))
-                        SettingsDivider()
-                        tinted("Widgets & Location", "location.square.fill", .purple, .widgets(.root))
-                    }
                     #endif
 
-                    // Pack 3.5.2: sign out / delete at the bottom, red, with confirmation.
-                    // The Account page keeps its own copies; this is the findable one.
                     if app.auth.account != nil {
                         SettingsGroup(title: "Session") {
-                            Button("Sign Out", role: .destructive) {
+                            SettingsDestructiveRow(
+                                title: "Sign Out",
+                                symbol: "rectangle.portrait.and.arrow.right",
+                                disabled: app.auth.busy
+                            ) {
                                 confirmSignOut = true
                             }
-                            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                            .disabled(app.auth.busy)
                             .accessibilityIdentifier("settings.sign-out")
-                            .confirmationDialog("Sign out of Modula?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                            .confirmationDialog("Sign out of modula?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                                 Button("Sign Out", role: .destructive) {
                                     Task { await app.performSignOut() }
                                 }
@@ -642,26 +723,39 @@ struct SettingsView: View {
                                 Text("Signing out clears the session on this device. You can sign back in any time.")
                             }
                             SettingsDivider()
-                            ModulaListRow(title: "Delete Account", symbol: "trash.fill", action: {
+                            SettingsDestructiveRow(
+                                title: "Delete Account",
+                                symbol: "trash.fill",
+                                showsChevron: true
+                            ) {
                                 app.navigation.open(.settings(.account(.deleteAccount)))
-                            }, style: .settingsTile)
+                            }
                             .accessibilityIdentifier("settings.delete-account")
                         }
                     }
 
-                    Text(versionSummary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 4)
-                        // Long-press to copy the exact version/build for bug reports.
-                        .contextMenu {
-                            Button {
-                                UIPasteboard.general.string = versionSummary
-                                HapticEngine.shared.play(.success)
-                            } label: { Label("Copy version", systemImage: "doc.on.doc") }
+                    Button {
+                        UIPasteboard.general.string = versionSummary
+                        HapticEngine.shared.play(.success)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(versionSummary)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "doc.on.doc")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
                         }
-                        .accessibilityIdentifier("settings.footer.version")
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.primary.opacity(0.05), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 4)
+                    .accessibilityLabel(versionSummary)
+                    .accessibilityHint("Copies the version and build number")
+                    .accessibilityIdentifier("settings.footer.version")
     }
 
     private func heroAvatar(size: CGFloat) -> some View {
@@ -671,23 +765,51 @@ struct SettingsView: View {
     /// Centred identity header: cover banner across the top of a glass card, the avatar centred on
     /// its lower edge (fully inside the card, never clipped), name and handle centred below, then
     /// Edit identity and tidy stats. Counts come from the profile store; signed out shows a hint.
+    /// Full-bleed identity cover + header: edge to edge from the physical top,
+    /// behind the status bar, navigation bar and pinned search. The cover grows
+    /// by that whole top chrome, so the avatar, name, handle, Edit identity and
+    /// stats sit below the search bar exactly as they did inside the old card.
     private var settingsHeader: some View {
         let profile = app.profile.ownProfile
         let avatarSize: CGFloat = 88
-        let card = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        let card = TopOpenBottomRoundedRect(radius: 28)
+        let bleed = !isSearching
+        let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
+        let topChrome = bleed ? SettingsRootCover.topChrome(safeTop: safeTop) : 0
+        let baseCoverHeight = SettingsRootCover.coverArtHeight + topChrome
+        let pull = bleed ? max(0, -rootRawScrollOffset) : 0
+        let heroState = settingsPullDownHeroState
+        let morphState = settingsIslandMorphState
         return VStack(spacing: 0) {
-            settingsCoverArt
-                .frame(height: 132)
+            Color.clear
+                .frame(height: baseCoverHeight)
                 .frame(maxWidth: .infinity)
-                .clipped()
-                .overlay(LinearGradient(colors: [.clear, .black.opacity(0.28)], startPoint: .top, endPoint: .bottom))
+                .overlay(alignment: .top) {
+                    settingsCoverArt
+                        .frame(width: rootContainerWidth, height: baseCoverHeight + pull)
+                        .clipped()
+                        .overlay(LinearGradient(colors: [.clear, .black.opacity(0.28)], startPoint: .top, endPoint: .bottom))
+                        .offset(y: -pull)
+                }
+                .overlay(alignment: .top) {
+                    ModulaPullDownHeroAvatar(
+                        state: heroState,
+                        initials: identityInitials,
+                        url: identityAvatarURL,
+                        accent: app.appearance.liveAccent,
+                        surfaceColor: settingsRootPalette.surface,
+                        safeAreaTop: safeTop
+                    )
+                }
                 .contentShape(Rectangle())
                 .onTapGesture { openProfileEdit() }
                 .accessibilityHidden(true)
+                .zIndex(1)
             VStack(spacing: 4) {
                 heroAvatar(size: avatarSize)
                     .overlay(Circle().strokeBorder(.white.opacity(0.92), lineWidth: 3))
                     .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+                    .opacity((heroState.isActive || morphState.hidesInFlowAvatar) ? 0 : 1)
                     .onTapGesture { openProfileEdit() }
                     .accessibilityLabel("Identity photo")
                     .accessibilityAddTraits(.isButton)
@@ -698,6 +820,7 @@ struct SettingsView: View {
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
+                    .opacity(Double(1 - morphState.titleSwapProgress))
                     .accessibilityAddTraits(.isHeader)
                 if let identityHandle {
                     Text(identityHandle)
@@ -705,6 +828,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
+                        .opacity(morphState.handleOpacity)
                 }
                 if let acting = app.actingActor.actingIdentityName {
                     ActingAsPill(name: acting)
@@ -738,9 +862,12 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
+            .zIndex(2)
         }
+        .background(settingsRootPalette.surface)
         .clipShape(card)
-        .settingsThemeSurface(radius: 28)
+        .padding(.horizontal, bleed ? -ModulaLayout.contentInset : 0)
+        .padding(.top, bleed ? 0 : 14)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("settings.cover")
     }
@@ -811,7 +938,7 @@ struct SettingsView: View {
     private var identityDisplayName: String {
         if let name = app.profile.ownProfile?.displayName, !name.isEmpty { return name }
         if let handle = app.auth.account?.primaryHandle, !handle.isEmpty { return handle }
-        return "Modula"
+        return "modula"
     }
 
     private var identityHandle: String? {
@@ -836,7 +963,7 @@ struct SettingsView: View {
     private var versionSummary: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
-        return "Modula \(version) (\(build))"
+        return "modula \(version) (\(build))"
     }
 
     private func searchItems(for query: String) -> [SettingsSearchItem] {
@@ -1157,6 +1284,7 @@ struct SettingsView: View {
             iconStyle: label(a.iconStyle.rawValue),
             interfaceShape: label(a.interfaceShape.rawValue),
             tabCount: a.tabBar.count,
+            postPresentation: PostPresentationPreferences.shared.summary,
             dataSaver: ModulaPreferences.dataSaver,
             feedMode: feedMode,
             videoQuality: videoQuality,
@@ -1323,7 +1451,7 @@ struct AppearancePreviewView: View {
                     Spacer()
                     ModulaBadge(title: "Live", symbol: "sparkles")
                 }
-                ModulaText(text: "Trying out a new look for my Modula. What do you think? 🎨", role: compact ? .body : .headline)
+                ModulaText(text: "Trying out a new look for my modula. What do you think? 🎨", role: compact ? .body : .headline)
                 // A realistic mini post, so accent / theme / density changes are visible live.
                 HStack(spacing: 18) {
                     Image(systemName: "heart.fill").foregroundStyle(.primary)
@@ -1761,7 +1889,7 @@ struct ComponentCatalogView: View {
                     NavigationLink {
                         ProfileCatalogLabView()
                     } label: {
-                        Label("Open profile media laboratory", systemImage: "person.crop.rectangle.stack")
+                        Label("Open identity media laboratory", systemImage: "person.crop.rectangle.stack")
                             .font(.headline)
                             .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch, alignment: .leading)
                     }
@@ -1840,7 +1968,7 @@ struct ComponentCatalogView: View {
                         }
                     }
                 }
-                catalog("Messages, stories, profile accent") {
+                catalog("Messages, stories, identity accent") {
                     VStack(alignment: .leading, spacing: 16) {
                         MessageBubble(message: MessagingFixtures.thread()[1]) { _ in }
                         MessageBubble(message: MessagingFixtures.thread()[0]) { _ in }
@@ -1885,7 +2013,7 @@ struct ComponentCatalogView: View {
                             item: DraftLibraryItem(
                                 id: "sample",
                                 kind: .post,
-                                preview: "Profile should become the social OS home",
+                                preview: "Identity should become the social OS home",
                                 lastEdited: Date(),
                                 mediaCount: 0,
                                 audienceTitle: nil
@@ -1893,7 +2021,7 @@ struct ComponentCatalogView: View {
                             onContinue: {},
                             onDelete: {}
                         )
-                        SharePreview(payload: .module(id: "digital.modula.vault-notes", name: "Vault Notes", publisher: "Modula"))
+                        SharePreview(payload: .module(id: "digital.modula.vault-notes", name: "Vault Notes", publisher: "modula"))
                         CollectionCard(collection: ModulaCollection(
                             id: "sample",
                             name: "Design inspiration",
@@ -1925,7 +2053,7 @@ private struct ProfileCatalogLabView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
-                lab("Profile Hero", note: "Uses the production cover crop, progressive fade, overlap geometry, and authenticated media loader.") {
+                lab("Identity Hero", note: "Uses the production cover crop, progressive fade, overlap geometry, and authenticated media loader.") {
                     ProfileCover(
                         coverURL: app.profile.ownProfile?.coverURL,
                         coverColour: app.profile.ownProfile?.coverColour ?? "#369CAA",
@@ -1947,7 +2075,7 @@ private struct ProfileCatalogLabView: View {
                         if let url = app.profile.ownProfile?.avatarURL { avatarState("Live", url: url) }
                     }
                 }
-                lab("Cover states", note: "The fallback is intentional Modula artwork; unavailable remote media exposes retry instead of appearing absent.") {
+                lab("Cover states", note: "The fallback is intentional modula artwork; unavailable remote media exposes retry instead of appearing absent.") {
                     VStack(spacing: ModulaSpacing.sm) {
                         ProfileCover(coverURL: nil, coverColour: "#369CAA", safeAreaTop: 0)
                             .frame(height: 170).clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium))
@@ -2022,9 +2150,15 @@ private struct FormFieldCatalogSample: View {
 /// Pins the search capsule at the top. On iOS 26 `safeAreaBar` lets the scroll view's soft top
 /// edge blur extend under it, so rows scrolling up dissolve behind the glass instead of
 /// running sharp under it.
+private struct SettingsRootScrollSample: Equatable {
+    var offset: CGFloat
+    var width: CGFloat
+}
+
 private struct SettingsSearchBarPlacement: ViewModifier {
     @Binding var query: String
     @Binding var presented: Bool
+    var pullFade: Double = 0
     var onSubmit: () -> Void = {}
 
     func body(content: Content) -> some View {
@@ -2041,6 +2175,8 @@ private struct SettingsSearchBarPlacement: ViewModifier {
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .padding(.bottom, 8)
+            .opacity(max(0, 1 - pullFade))
+            .allowsHitTesting(pullFade < 0.25)
     }
 }
 
@@ -2146,96 +2282,43 @@ enum SettingsV5Category {
 
 // MARK: - Custom navigation (tab bar)
 
-/// Settings › Appearance › Custom navigation (t226u/t227u). "In your tab bar" is an ordered list
-/// with native drag handles (Home pinned with a lock, − removes); "More destinations" adds with +.
-/// Presets, per-tab icon + colour, and bar options all preview live and save locally
-/// (`AppearanceStore.tabBar` + `TabBarCustomization`).
+/// Settings › Appearance › Custom navigation.
+/// X-style direct manipulation right on the live floating Liquid Glass preview pill:
+/// tap any slot to swap, customise, or remove; tap + to add; drag horizontally to reorder.
 struct CustomNavigationSettingsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     @State private var notice: String?
     @State private var noticeToken = 0
     @State private var editingTab: AppTab?
-    @State private var editMode: EditMode = .active
+    @State private var accessoryExpanded = false
 
     private var custom: TabBarCustomization { TabBarCustomization.shared }
 
     var body: some View {
         let bar = app.appearance.tabBar
-        let more = AppTab.barCandidates.filter { !bar.contains($0) }
-        List {
-            Section {
-                CustomNavigationPreviewBar(tabs: bar)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
-                    .listRowBackground(Color.clear)
-                presetGrid(bar: bar)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
-                    .listRowBackground(Color.clear)
-            } header: {
-                Text("Preview")
-            } footer: {
-                Text("Identity is always the circle beside the bar.")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                heroPreviewSection(bar: bar)
+                presetsSection(bar: bar)
+                lookCard(bar: bar)
+                behaviourCard
+                accessoryCard
+                restoreButton(bar: bar)
             }
-
-            Section {
-                ForEach(bar) { tab in
-                    barRow(tab, bar: bar)
-                        .moveDisabled(tab == .home)
-                        .listRowBackground(CustomNavigationRowGlass())
-                }
-                .onMove { from, to in move(from: from, to: to) }
-            } header: {
-                Text("In your tab bar · \(bar.count) of \(AppTab.maxBarCount)")
-            } footer: {
-                Text("Drag to reorder. Tap a tab to change its icon and colour.")
-            }
-
-            if !more.isEmpty {
-                Section {
-                    ForEach(more) { tab in
-                        moreRow(tab, full: bar.count >= AppTab.maxBarCount)
-                            .listRowBackground(CustomNavigationRowGlass())
-                    }
-                } header: {
-                    Text("More destinations")
-                } footer: {
-                    if bar.count >= AppTab.maxBarCount {
-                        Text("Your bar is full at \(AppTab.maxBarCount) tabs. Remove one above to add another.")
-                    }
-                }
-            }
-
-            accessorySection
-            lookSection
-            behaviourSection
-
-            Section {
-                Button { restore() } label: {
-                    Label("Restore to default", systemImage: "arrow.counterclockwise")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .modulaGlass(in: Capsule(), interactive: true)
-                .disabled(bar == AppTab.defaultBar && !custom.isCustomised && app.appearance.accessoryBar == .default)
-                .opacity(bar == AppTab.defaultBar && !custom.isCustomised && app.appearance.accessoryBar == .default ? 0.5 : 1)
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-                .accessibilityIdentifier("custom-navigation.restore")
-            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 32)
         }
-        .environment(\.editMode, $editMode)
-        .scrollContentBackground(.hidden)
+        .scrollIndicators(.hidden)
         .overlay(alignment: .bottom) { toast }
         .modulaSoftScrollEdge()
         .modulaCanvas()
         .navigationTitle("Custom navigation")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editingTab) { tab in
-            // Shared-sheet step 5.
             ModulaSheet(sizing: .form) {
                 TabAppearanceSheet(tab: tab)
             }
@@ -2246,185 +2329,288 @@ struct CustomNavigationSettingsView: View {
     // The notice itself is the island's (2026-12-16); nothing drawn here.
     @ViewBuilder private var toast: some View { EmptyView() }
 
-    private func presetGrid(bar: [AppTab]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            ForEach(TabBarPreset.allCases) { preset in
-                let active = bar == AppTab.sanitizedBar(preset.tabs)
-                Button { apply(preset) } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: preset.symbol).font(.body.weight(.semibold))
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(preset.title).font(.subheadline.weight(.semibold))
-                            Text("\(preset.tabs.count) tabs").font(.caption).foregroundStyle(active ? Color.modulaOnPrimary.opacity(0.75) : .secondary)
-                        }
-                        Spacer(minLength: 0)
-                        if active { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
-                    }
-                    .foregroundStyle(active ? Color.modulaOnPrimary : Color.primary)
-                    .padding(.horizontal, 14)
-                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                    .background {
-                        if active { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.modulaPrimaryFill) }
-                    }
-                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                }
-                .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
-                .accessibilityLabel("\(preset.title) preset: \(preset.tabs.map(\.title).joined(separator: ", "))")
-                .accessibilityAddTraits(active ? .isSelected : [])
-                .accessibilityIdentifier("custom-navigation.preset.\(preset.rawValue)")
-            }
-        }
-        if !TabBarPreset.allCases.contains(where: { bar == AppTab.sanitizedBar($0.tabs) }) {
-            // No preset is selected because none matches: say so, rather
-            // than four identical cards implying no arrangement at all.
-            Label("Custom arrangement", systemImage: "checkmark")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("custom-navigation.preset.custom")
-        }
-        }
-    }
+    // MARK: - Hero Direct-Manipulation Preview
 
-    private func icon(_ tab: AppTab, selected: Bool = false) -> some View {
-        let tint = custom.tint(for: tab).color
-        return Image(systemName: custom.symbol(for: tab, selected: selected))
-            .font(.system(size: 18, weight: .semibold))
-            .foregroundStyle(tint ?? Color.primary)
-            .frame(width: 40, height: 40)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: false)
-            .accessibilityHidden(true)
-    }
-
-    private func barRow(_ tab: AppTab, bar: [AppTab]) -> some View {
-        HStack(spacing: 12) {
-            if tab == .home {
-                Image(systemName: "lock.fill")
+    private func heroPreviewSection(bar: [AppTab]) -> some View {
+        VStack(spacing: 14) {
+            HStack {
+                Text("Tab bar")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 30, height: 30)
-                    .accessibilityLabel("Pinned")
-            } else {
-                Button { remove(tab) } label: {
-                    Image(systemName: "minus")
-                        .font(.footnote.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 30, height: 30)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.borderless)
-                .modulaGlass(in: Circle(), interactive: true)
-                .accessibilityLabel("Remove \(tab.title)")
-                .accessibilityIdentifier("custom-navigation.remove.\(tab.rawValue)")
+                    .textCase(.uppercase)
+                Spacer()
+                Text("\(bar.count) of \(AppTab.maxBarCount)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
+                    .accessibilityIdentifier("custom-navigation.count")
             }
-            Button { editingTab = tab } label: {
-                HStack(spacing: 12) {
-                    icon(tab, selected: true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(tab.title).font(.body.weight(.semibold)).foregroundStyle(.primary)
-                        Text(tab == .home ? "Always first" : tab.blurb)
-                            .font(.footnote).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 0)
-                    Text("\((bar.firstIndex(of: tab) ?? 0) + 1)")
-                        .font(.caption.weight(.bold)).monospacedDigit()
+
+            CustomNavigationPreviewBar(
+                tabs: bar,
+                onSwap: { existing, replacement in swap(existing, with: replacement) },
+                onAdd: { tab in add(tab) },
+                onRemove: { tab in remove(tab) },
+                onReorder: { fromIndex, toIndex in reorder(fromIndex: fromIndex, toIndex: toIndex) },
+                onCustomise: { tab in editingTab = tab }
+            )
+            .padding(.vertical, 10)
+
+            VStack(spacing: 4) {
+                Text("Tap any tab to swap, customise, or remove. Drag horizontally to reorder.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Text("Up to four tabs. Identity is the circle beside the bar. Swipe up on the bar for the Modules Dock.")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, 8)
+        }
+    }
+
+    // MARK: - Presets 2×2 Grid
+
+    private func presetsSection(bar: [AppTab]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Presets")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                Spacer()
+                if !TabBarPreset.allCases.contains(where: { bar == AppTab.sanitizedBar($0.tabs) }) {
+                    Label("Custom arrangement", systemImage: "slider.horizontal.3")
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+                        .accessibilityIdentifier("custom-navigation.preset.custom")
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
-            .accessibilityHint("Change icon and colour")
+
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                spacing: 10
+            ) {
+                ForEach(TabBarPreset.allCases) { preset in
+                    presetCard(preset, active: bar == AppTab.sanitizedBar(preset.tabs))
+                }
+            }
         }
-        .padding(.vertical, 2)
-        .accessibilityIdentifier("custom-navigation.bar.\(tab.rawValue)")
     }
 
-    private func moreRow(_ tab: AppTab, full: Bool) -> some View {
-        HStack(spacing: 12) {
-            Button { add(tab) } label: {
-                Image(systemName: "plus")
-                    .font(.footnote.weight(.bold))
-                    .foregroundStyle(full ? Color.secondary : Color.modulaOnPrimary)
-                    .frame(width: 30, height: 30)
-                    .background(full ? Color.clear : Color.modulaPrimaryFill, in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.borderless)
-            .modulaGlass(in: Circle(), interactive: true)
-            .disabled(full)
-            .opacity(full ? 0.4 : 1)
-            .accessibilityLabel("Add \(tab.title)")
-            .accessibilityHint(full ? "Your bar is full. Remove a tab first." : "")
-            .accessibilityIdentifier("custom-navigation.add.\(tab.rawValue)")
-            Button { editingTab = tab } label: {
-                HStack(spacing: 12) {
-                    icon(tab)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(tab.title).font(.body.weight(.semibold)).foregroundStyle(.primary)
-                        Text(tab.blurb).font(.footnote).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+
+    private func presetCard(_ preset: TabBarPreset, active: Bool) -> some View {
+        let iconColor: Color = active ? Color.modulaOnPrimary.opacity(0.85) : .secondary
+        let countColor: Color = active ? Color.modulaOnPrimary.opacity(0.75) : .secondary
+        return Button { apply(preset) } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: preset.symbol)
+                        .font(.subheadline.weight(.semibold))
+                    Text(preset.title)
+                        .font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 0)
+                    if active {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                }
+                HStack(spacing: 8) {
+                    ForEach(preset.tabs) { tab in
+                        Image(systemName: custom.symbol(for: tab, selected: tab == .home))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(iconColor)
                     }
                     Spacer(minLength: 0)
+                    Text("\(preset.tabs.count)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(countColor)
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .foregroundStyle(active ? Color.modulaOnPrimary : Color.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+            .background {
+                if active {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(Color.modulaPrimaryFill)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .padding(.vertical, 2)
-        .moveDisabled(true)
+        .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true, neverClear: true)
+        .accessibilityLabel("\(preset.title) preset: \(preset.tabs.map(\.title).joined(separator: ", "))")
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier("custom-navigation.preset.\(preset.rawValue)")
     }
 
-    /// Tab bar v2: the visible accessory bar and its panel, edited over
-    /// the same versioned value the bar reads — every control here changes
-    /// the real bar immediately. Hold identity joined when the gesture
-    /// did; no tab-scrub toggle, because scrub was not built (the Modules
-    /// summon outranks it) and a toggle for a gesture that does not exist
-    /// would be a fake row.
-    @ViewBuilder private var accessorySection: some View {
-        let bar = app.appearance.accessoryBar
-        // Enabled contexts in the user's order, then the rest, so one
-        // reorderable list edits order and enablement together.
-        let display = bar.contexts + AccessoryBarContext.allCases.filter { !bar.contexts.contains($0) }
-        Section {
-            optionRow("Accessory tray") {
-                ModulaSegmentedControl(
-                    segments: AccessoryBarPresentation.allCases.map { .init(id: $0, title: $0.title) },
-                    selection: animated(Binding(
-                        get: { app.appearance.accessoryBar.presentation },
-                        set: { app.appearance.accessoryBar.presentation = $0 })))
-            }
-            .accessibilityIdentifier("custom-navigation.accessory.presentation")
-            if bar.presentation != .off {
-                optionRow("Where") {
+    // MARK: - Look Card
+
+    private func lookCard(bar: [AppTab]) -> some View {
+        @Bindable var custom = TabBarCustomization.shared
+        let badged = bar.filter(\.hasTabBadge)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Look")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+
+            VStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Icons")
+                        .font(.subheadline.weight(.semibold))
                     ModulaSegmentedControl(
-                        segments: AccessoryBarVisibility.scopes.map { .init(id: $0, title: $0.title) },
-                        selection: animated(Binding(
-                            get: { app.appearance.accessoryBar.visibility },
-                            set: { app.appearance.accessoryBar.visibility = $0 })))
+                        segments: TabIconStyle.allCases.map { .init(id: $0, title: $0.title) },
+                        selection: animated($custom.iconStyle)
+                    )
+                }
+
+                Divider()
+
+                Toggle("Show labels", isOn: animated($custom.showLabels))
+                    .font(.subheadline.weight(.medium))
+
+                if badged.isEmpty {
+                    Divider()
+                    Text("Add Activity, Chats or Drafts to configure tab badges.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("custom-navigation.badges.none")
+                } else {
+                    ForEach(badged) { tab in
+                        Divider()
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("\(tab.title) badge")
+                                .font(.subheadline.weight(.semibold))
+                            ModulaSegmentedControl(
+                                segments: TabBadgeStyle.allCases.map { .init(id: $0, title: $0.title) },
+                                selection: animated(Binding(
+                                    get: { custom.badgeStyle(for: tab) },
+                                    set: { custom.setBadgeStyle($0, for: tab) }
+                                ))
+                            )
+                            .accessibilityIdentifier("custom-navigation.badge.\(tab.rawValue)")
+                        }
+                    }
                 }
             }
-            ForEach(display) { context in
-                accessoryContextRow(context, bar: bar)
-                    .listRowBackground(CustomNavigationRowGlass())
+            .padding(16)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false, neverClear: true)
+        }
+    }
+
+    // MARK: - Behaviour Card
+
+    private var behaviourCard: some View {
+        @Bindable var custom = TabBarCustomization.shared
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Behaviour")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+
+            VStack(spacing: 12) {
+                HStack {
+                    Text("Tap active tab")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Picker("Tap the tab you are on", selection: $custom.reselect) {
+                        ForEach(TabReselectAction.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .tint(.primary)
+                }
+
+                Divider()
+
+                Toggle("Haptics", isOn: $custom.haptics)
+                    .font(.subheadline.weight(.medium))
             }
-            .onMove { from, to in moveAccessoryContexts(display: display, from: from, to: to) }
-            Picker("Hold identity", selection: Binding(
-                get: { app.appearance.accessoryBar.identityLongPress },
-                set: { app.appearance.accessoryBar.identityLongPress = $0 })) {
-                ForEach(IdentityLongPressAction.allCases) { Text($0.title).tag($0) }
+            .padding(16)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false, neverClear: true)
+        }
+    }
+
+    // MARK: - Accessory Bar & Panels Card
+
+    private var accessoryCard: some View {
+        let bar = app.appearance.accessoryBar
+        let display = bar.contexts + AccessoryBarContext.allCases.filter { !bar.contexts.contains($0) }
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Accessory tray & identity")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+
+            VStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Accessory tray")
+                        .font(.subheadline.weight(.semibold))
+                    ModulaSegmentedControl(
+                        segments: AccessoryBarPresentation.allCases.map { .init(id: $0, title: $0.title) },
+                        selection: animated(Binding(
+                            get: { app.appearance.accessoryBar.presentation },
+                            set: { app.appearance.accessoryBar.presentation = $0 }
+                        ))
+                    )
+                    .accessibilityIdentifier("custom-navigation.accessory.presentation")
+                }
+
+                if bar.presentation != .off {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Where")
+                            .font(.subheadline.weight(.semibold))
+                        ModulaSegmentedControl(
+                            segments: AccessoryBarVisibility.scopes.map { .init(id: $0, title: $0.title) },
+                            selection: animated(Binding(
+                                get: { app.appearance.accessoryBar.visibility },
+                                set: { app.appearance.accessoryBar.visibility = $0 }
+                            ))
+                        )
+                    }
+
+                    Divider()
+
+                    DisclosureGroup("Contexts (\(bar.contexts.count) active)", isExpanded: $accessoryExpanded) {
+                        VStack(spacing: 10) {
+                            ForEach(display) { context in
+                                accessoryContextRow(context, bar: bar)
+                            }
+                        }
+                        .padding(.top, 8)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .tint(.primary)
+                }
+
+                Divider()
+
+                HStack {
+                    Text("Hold identity")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Picker("Hold identity", selection: Binding(
+                        get: { app.appearance.accessoryBar.identityLongPress },
+                        set: { app.appearance.accessoryBar.identityLongPress = $0 }
+                    )) {
+                        ForEach(IdentityLongPressAction.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .tint(.primary)
+                    .accessibilityIdentifier("custom-navigation.identity-long-press")
+                }
             }
-            .pickerStyle(.menu)
-            .tint(.primary)
-            .listRowBackground(CustomNavigationRowGlass())
-            .accessibilityIdentifier("custom-navigation.identity-long-press")
-            .moveDisabled(true)
-        } header: {
-            Text("Accessory bar & panels")
-        } footer: {
-            Text("On demand keeps one bar: tap the small handle above it, or pull it up, and the tray appears with the same contexts and actions, smaller. Swipe it down, tap the handle again, or choose an action to put it away; holding Home opens it too. Always show is the permanent bar, exactly as it was. The first context is the one the tray opens on. Drag to reorder. Swipe sideways to change context and up to show everything — or always tap the context name and the chevron. Tools lives on Home; other tabs show Modules and Quick. Swipe up on your identity for its panel, hold it for the choice above, and swipe a panel's header down to close it — you can always tap outside instead.")
+            .padding(16)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false, neverClear: true)
         }
     }
 
@@ -2433,14 +2619,14 @@ struct CustomNavigationSettingsView: View {
         let enabled = bar.contexts.contains(context)
         return HStack(spacing: 12) {
             Image(systemName: context.symbol)
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(enabled ? Color.primary : Color.secondary)
-                .frame(width: 40, height: 40)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: false)
+                .frame(width: 34, height: 34)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: 10, style: .continuous), interactive: false, neverClear: true)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    Text(context.title).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                    Text(context.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                     if bar.contexts.first == context {
                         Text("First")
                             .font(.caption2.weight(.bold))
@@ -2448,19 +2634,40 @@ struct CustomNavigationSettingsView: View {
                     }
                 }
                 Text(context.blurb)
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             Toggle(context.title, isOn: Binding(
                 get: { app.appearance.accessoryBar.contexts.contains(context) },
-                set: { setAccessoryContext(context, enabled: $0) }))
-                .labelsHidden()
-                .accessibilityLabel("Show \(context.title)")
-                .accessibilityIdentifier("custom-navigation.accessory.\(context.rawValue)")
+                set: { setAccessoryContext(context, enabled: $0) }
+            ))
+            .labelsHidden()
+            .accessibilityLabel("Show \(context.title)")
+            .accessibilityIdentifier("custom-navigation.accessory.\(context.rawValue)")
         }
-        .padding(.vertical, 2)
     }
+
+    // MARK: - Restore Button
+
+    private func restoreButton(bar: [AppTab]) -> some View {
+        let isDefault = bar == AppTab.defaultBar && !custom.isCustomised && app.appearance.accessoryBar == .default
+        return Button { restore() } label: {
+            Label("Restore to default", systemImage: "arrow.counterclockwise")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: Capsule(), interactive: true, neverClear: true)
+        .disabled(isDefault)
+        .opacity(isDefault ? 0.45 : 1)
+        .accessibilityIdentifier("custom-navigation.restore")
+    }
+
+    // MARK: - Mutations
 
     private func setAccessoryContext(_ context: AccessoryBarContext, enabled: Bool) {
         var contexts = app.appearance.accessoryBar.contexts
@@ -2480,89 +2687,21 @@ struct CustomNavigationSettingsView: View {
         }
     }
 
-    private func moveAccessoryContexts(display: [AccessoryBarContext],
-                                       from source: IndexSet, to destination: Int) {
-        var ordered = display
-        ordered.move(fromOffsets: source, toOffset: destination)
-        let enabled = app.appearance.accessoryBar.contexts
-        if custom.haptics { HapticEngine.shared.play(.selection) }
-        app.appearance.accessoryBar.contexts = ordered.filter { enabled.contains($0) }
-    }
-
-    @ViewBuilder private var lookSection: some View {
-        @Bindable var custom = TabBarCustomization.shared
-        Section {
-            optionRow("Icons") {
-                ModulaSegmentedControl(segments: TabIconStyle.allCases.map { .init(id: $0, title: $0.title) }, selection: animated($custom.iconStyle))
-            }
-            // No tab-bar-size row: the live bar never honoured it (and
-            // compact-on-scroll exists nowhere), so the row is gone rather
-            // than lying. The stored field stays for a slice that builds
-            // size with its metrics; labels, tint and haptics are live.
-            // Find 1000: each pinned tab that has something real to
-            // count chooses for itself, in bar order. A tab the bar
-            // has no count for gets no row and no invented dot.
-            let badged = app.appearance.tabBar.filter(\.hasTabBadge)
-            if badged.isEmpty {
-                Text("No tab in your bar has a badge. Activity, Chats and Drafts are the tabs that can.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .listRowBackground(CustomNavigationRowGlass())
-                    .accessibilityIdentifier("custom-navigation.badges.none")
-            } else {
-                ForEach(badged) { tab in
-                    optionRow("\(tab.title) badge") {
-                        ModulaSegmentedControl(
-                            segments: TabBadgeStyle.allCases.map { .init(id: $0, title: $0.title) },
-                            selection: animated(Binding(
-                                get: { custom.badgeStyle(for: tab) },
-                                set: { custom.setBadgeStyle($0, for: tab) })))
-                        .accessibilityIdentifier("custom-navigation.badge.\(tab.rawValue)")
-                    }
-                }
-            }
-            Toggle("Show labels", isOn: animated($custom.showLabels))
-                .listRowBackground(CustomNavigationRowGlass())
-        } header: {
-            Text("Look")
-        } footer: {
-            Text("A badge choice changes that tab only, not notifications or the app icon. Activity and Chats count unread items; Drafts counts unsent drafts on this iPhone. Labels off keeps the same bar and the same touch targets, icons only.")
-        }
-    }
-
-    @ViewBuilder private var behaviourSection: some View {
-        @Bindable var custom = TabBarCustomization.shared
-        Section {
-            Picker("Tap the tab you are on", selection: $custom.reselect) {
-                ForEach(TabReselectAction.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.menu)
-            .tint(.primary)
-            .listRowBackground(CustomNavigationRowGlass())
-            // No long-press-menu toggle: the live bar has no per-tab menu
-            // to switch. Home long-press shows all tools; the rest is
-            // reserved until each tab has real actions to offer.
-            Toggle("Haptics", isOn: $custom.haptics)
-                .listRowBackground(CustomNavigationRowGlass())
-        } header: {
-            Text("Behaviour")
-        } footer: {
-            Text("Tapping the tab you are on pops it to its start, or does this. Haptics cover tab taps, context changes and panels.")
-        }
-    }
-
-    private func optionRow<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.subheadline.weight(.semibold))
-            content()
-        }
-        .padding(.vertical, 4)
-        .listRowBackground(CustomNavigationRowGlass())
-    }
-
     private func animated<Value>(_ binding: Binding<Value>) -> Binding<Value> {
         binding.animation(motionPolicy.animation(.snappy))
+    }
+
+    private func swap(_ existing: AppTab, with replacement: AppTab) {
+        guard existing != .home, replacement != .home, existing != replacement else { return }
+        var bar = app.appearance.tabBar
+        guard let existingIndex = bar.firstIndex(of: existing) else { return }
+        if let replacementIndex = bar.firstIndex(of: replacement) {
+            bar.swapAt(existingIndex, replacementIndex)
+        } else {
+            bar[existingIndex] = replacement
+        }
+        if custom.haptics { HapticEngine.shared.play(.selection) }
+        commit(bar)
     }
 
     private func add(_ tab: AppTab) {
@@ -2588,9 +2727,13 @@ struct CustomNavigationSettingsView: View {
         commit(bar)
     }
 
-    private func move(from source: IndexSet, to destination: Int) {
+    private func reorder(fromIndex: Int, toIndex: Int) {
         var bar = app.appearance.tabBar
-        bar.move(fromOffsets: source, toOffset: max(destination, 1))
+        guard fromIndex > 0, toIndex > 0,
+              bar.indices.contains(fromIndex), bar.indices.contains(toIndex),
+              fromIndex != toIndex else { return }
+        let moved = bar.remove(at: fromIndex)
+        bar.insert(moved, at: toIndex)
         if custom.haptics { HapticEngine.shared.play(.selection) }
         commit(bar)
     }
@@ -2611,7 +2754,9 @@ struct CustomNavigationSettingsView: View {
 
     private func commit(_ bar: [AppTab]) {
         let clean = AppTab.sanitizedBar(bar)
-        withAnimation(motionPolicy.animation(.snappy)) { app.appearance.tabBar = clean }
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.36, dampingFraction: 0.78)) {
+            app.appearance.tabBar = clean
+        }
     }
 
     private func flash(_ message: String) {
@@ -2622,8 +2767,6 @@ struct CustomNavigationSettingsView: View {
         ModulaToastCenter.shared.show(message, symbol: "exclamationmark.triangle", tone: .warning)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
             guard token == noticeToken else { return }
-            // The automatic dismissal follows the same policy as the
-            // entrance (M03): it used to slide out unconditionally.
             withAnimation(motionPolicy.animation(.snappy)) { notice = nil }
         }
     }
@@ -2728,56 +2871,266 @@ private struct TabAppearanceSheet: View {
 }
 
 /// Glass row background for the Custom navigation list (solid with Reduce Transparency via modulaGlass).
-private struct CustomNavigationRowGlass: View {
-    var body: some View {
-        Color.clear.modulaGlass(in: Rectangle(), interactive: false)
-    }
-}
-
-/// Live, non-interactive copy of the bottom bar for the Custom navigation page.
+/// Interactive X-style direct-manipulation preview of the floating Liquid Glass tab bar.
+/// Tap any slot to swap destinations, customise icon & colour, or remove; tap + to add;
+/// press and drag any non-Home slot horizontally to reorder live.
 private struct CustomNavigationPreviewBar: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
     let tabs: [AppTab]
+    let onSwap: (AppTab, AppTab) -> Void
+    let onAdd: (AppTab) -> Void
+    let onRemove: (AppTab) -> Void
+    let onReorder: (Int, Int) -> Void
+    let onCustomise: (AppTab) -> Void
+
+    @State private var draggingTab: AppTab?
+    @State private var dragTranslation: CGFloat = 0
+    @State private var dragAnchorShift: CGFloat = 0
+
+    private var custom: TabBarCustomization { TabBarCustomization.shared }
+    private var canAdd: Bool { tabs.count < AppTab.maxBarCount }
+    private var canRemove: Bool { tabs.count > AppTab.minBarCount }
+    private var availableToAdd: [AppTab] { AppTab.barCandidates.filter { !tabs.contains($0) } }
+    private var swapCandidates: [AppTab] { AppTab.barCandidates.filter { $0 != .home } }
 
     var body: some View {
-        let custom = TabBarCustomization.shared
-        HStack(spacing: ShellTabBarMetrics.capsuleGap) {
-        HStack(spacing: 2) {
-            ForEach(Array(tabs.enumerated()), id: \.element) { offset, tab in
-                let selected = offset == 0
-                VStack(spacing: 3) {
-                    Image(systemName: custom.symbol(for: tab, selected: selected))
-                        .font(.system(size: custom.showLabels ? 18 : 21, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(custom.tint(for: tab).color ?? (selected ? app.appearance.liveAccent : Color.secondary))
-                        .contentTransition(motionPolicy.symbolContentTransition)
-                    if custom.showLabels {
-                        Text(tab.title)
-                            .font(.caption2.weight(selected ? .semibold : .medium))
-                            .foregroundStyle(selected ? Color.primary : Color.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                    }
+        let barHeight = ShellTabBarMetrics.barHeight(for: dynamicTypeSize)
+        let slotCount = tabs.count + (canAdd ? 1 : 0) + 1 // tabs + optional add + trailing Identity
+
+        GeometryReader { proxy in
+            let pillWidth = min(proxy.size.width, 440)
+            let inset: CGFloat = ShellTabBarMetrics.capsuleInternalPadding
+            let slotWidth = (pillWidth - inset * 2) / CGFloat(max(slotCount, 1))
+
+            HStack(spacing: 0) {
+                ForEach(tabs) { tab in
+                    previewSlot(tab, slotWidth: slotWidth, barHeight: barHeight)
+                        .transition(reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .scale(scale: 0.72).combined(with: .opacity),
+                                removal: .scale(scale: 0.72).combined(with: .opacity)
+                            ))
                 }
-                .frame(maxWidth: .infinity, minHeight: ShellTabBarMetrics.barHeight(for: dynamicTypeSize))
-                .transition(motionPolicy.transition(.scale.combined(with: .opacity)))
+
+                if canAdd {
+                    addSlotButton(slotWidth: slotWidth, barHeight: barHeight)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.72).combined(with: .opacity))
+                }
+
+                // Identity slot at the trailing end inside the single capsule
+                ZStack {
+                    ModulaAvatar(
+                        initials: ProfileTabAvatarRenderer.initials(
+                            profile: app.profile.ownProfile,
+                            account: app.auth.account
+                        ),
+                        url: app.profile.ownProfile?.avatarURL,
+                        size: 30
+                    )
+                }
+                .frame(width: slotWidth, height: barHeight)
+                .accessibilityLabel("Identity")
+            }
+            .padding(.horizontal, inset)
+            .frame(width: pillWidth, height: barHeight)
+            .coordinateSpace(name: "customNavPreviewPill")
+            .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: scheme == .dark
+                                ? [Color.white.opacity(contrast == .increased ? 0.34 : 0.20), Color.white.opacity(0.06)]
+                                : [Color.white.opacity(0.92), Color.black.opacity(contrast == .increased ? 0.14 : 0.06)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+            }
+            .shadow(
+                color: Color.black.opacity(scheme == .dark ? 0.32 : 0.10),
+                radius: 16,
+                x: 0,
+                y: 6
+            )
+            .frame(width: proxy.size.width, height: barHeight, alignment: .center)
+            .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.36, dampingFraction: 0.78), value: tabs)
+        }
+        .frame(height: barHeight)
+    }
+
+    @ViewBuilder
+    private func previewSlot(_ tab: AppTab, slotWidth: CGFloat, barHeight: CGFloat) -> some View {
+        let isHome = tab == .home
+        let isDragging = draggingTab == tab
+        let labelSize = ShellTabBarMetrics.labelSize(for: dynamicTypeSize)
+        let tint = custom.tint(for: tab).color
+        let iconColor: Color = tint ?? (isHome ? Color.primary : Color.primary.opacity(scheme == .dark ? 0.70 : 0.68))
+
+        let slotContent = VStack(spacing: 2) {
+            Image(systemName: custom.symbol(for: tab, selected: isHome || isDragging))
+                .font(.system(size: 20, weight: isHome || isDragging ? .semibold : .medium))
+                .foregroundStyle(iconColor)
+                .frame(width: ShellTabBarMetrics.iconBox, height: ShellTabBarMetrics.iconBox)
+            if custom.showLabels {
+                Text(tab.title)
+                    .font(.system(size: labelSize, weight: isHome || isDragging ? .semibold : .medium))
+                    .foregroundStyle(isHome || isDragging ? Color.primary : Color.primary.opacity(0.75))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .modulaGlass(in: Capsule(), interactive: false)
-        // The circle the footer promises, with the real identity image.
-        ModulaAvatar(initials: ProfileTabAvatarRenderer.initials(profile: app.profile.ownProfile, account: app.auth.account),
-                     url: app.profile.ownProfile?.avatarURL,
-                     size: ShellTabBarMetrics.identityDiameter(for: dynamicTypeSize))
+        .frame(width: slotWidth, height: barHeight)
+        .background {
+            if isHome && !isDragging {
+                Capsule(style: .continuous)
+                    .fill(scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.075))
+                    .overlay {
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: scheme == .dark
+                                        ? [Color.white.opacity(0.22), Color.white.opacity(0.05)]
+                                        : [Color.white.opacity(0.85), Color.black.opacity(0.06)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.75
+                            )
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.vertical, 4)
+            } else if isDragging {
+                Capsule(style: .continuous)
+                    .fill(app.appearance.liveAccent.opacity(scheme == .dark ? 0.24 : 0.14))
+                    .overlay {
+                        Capsule(style: .continuous)
+                            .strokeBorder(app.appearance.liveAccent.opacity(0.55), lineWidth: 1)
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.vertical, 4)
+            }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Tab bar preview: \(tabs.map(\.title).joined(separator: ", ")), and your identity circle")
+        .contentShape(Rectangle())
+
+        Menu {
+            if isHome {
+                Button {
+                    onCustomise(.home)
+                } label: {
+                    Label("Customise icon & colour…", systemImage: "paintbrush")
+                }
+                Divider()
+                Text("Home stays first in your tab bar")
+            } else {
+                if canRemove {
+                    Button(role: .destructive) {
+                        onRemove(tab)
+                    } label: {
+                        Label("Remove", systemImage: "minus.circle")
+                    }
+                }
+                Button {
+                    onCustomise(tab)
+                } label: {
+                    Label("Customise icon & colour…", systemImage: "paintbrush")
+                }
+                Divider()
+                Section("Swap destination") {
+                    ForEach(swapCandidates) { candidate in
+                        Button {
+                            onSwap(tab, candidate)
+                        } label: {
+                            if candidate == tab {
+                                Label(candidate.title, systemImage: "checkmark")
+                            } else {
+                                Label(candidate.title, systemImage: custom.symbol(for: candidate, selected: false))
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            slotContent
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(isDragging && !reduceMotion ? 1.12 : 1.0)
+        .offset(x: isDragging ? (dragTranslation - dragAnchorShift) : 0, y: isDragging ? -4 : 0)
+        .shadow(color: isDragging ? Color.black.opacity(scheme == .dark ? 0.35 : 0.16) : .clear, radius: 10, x: 0, y: 5)
+        .zIndex(isDragging ? 10 : 0)
+        .animation(reduceMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.28, dampingFraction: 0.76), value: isDragging)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 10, coordinateSpace: .named("customNavPreviewPill"))
+                .onChanged { value in
+                    guard !isHome else { return }
+                    if draggingTab == nil {
+                        guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                        draggingTab = tab
+                        dragAnchorShift = 0
+                        if custom.haptics { HapticEngine.shared.play(.selection) }
+                    }
+                    guard draggingTab == tab else { return }
+                    dragTranslation = value.translation.width
+                    let effectiveDelta = dragTranslation - dragAnchorShift
+                    let threshold = max(slotWidth * 0.52, 24)
+                    if abs(effectiveDelta) >= threshold,
+                       let currentIndex = tabs.firstIndex(of: tab) {
+                        let step = effectiveDelta > 0 ? 1 : -1
+                        let targetIndex = max(1, min(tabs.count - 1, currentIndex + step))
+                        if targetIndex != currentIndex {
+                            onReorder(currentIndex, targetIndex)
+                            dragAnchorShift += CGFloat(targetIndex - currentIndex) * slotWidth
+                        }
+                    }
+                }
+                .onEnded { _ in
+                    guard draggingTab == tab else { return }
+                    withAnimation(reduceMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.30, dampingFraction: 0.78)) {
+                        draggingTab = nil
+                        dragTranslation = 0
+                        dragAnchorShift = 0
+                    }
+                }
+        )
+        .accessibilityLabel("\(tab.title) tab")
+        .accessibilityHint(isHome ? "Tap to customise icon and colour" : "Tap to swap, customise, or remove. Drag horizontally to reorder.")
+        .accessibilityIdentifier("custom-navigation.bar.\(tab.rawValue)")
+    }
+
+    private func addSlotButton(slotWidth: CGFloat, barHeight: CGFloat) -> some View {
+        Menu {
+            ForEach(availableToAdd) { candidate in
+                Button {
+                    onAdd(candidate)
+                } label: {
+                    Label(candidate.title, systemImage: custom.symbol(for: candidate, selected: false))
+                }
+            }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.07))
+                    .frame(width: 34, height: 34)
+                Image(systemName: "plus")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(app.appearance.liveAccent)
+            }
+            .frame(width: slotWidth, height: barHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add tab")
+        .accessibilityIdentifier("custom-navigation.preview.add")
     }
 }
-
 
 /// Settings root: hide the system top scroll-edge band; the shared progressive blur replaces it.
 private struct SettingsTopEdgeEffectHidden: ViewModifier {
@@ -2794,30 +3147,41 @@ enum SettingsTopBlur {
     /// Pinned glass search bar: 44pt field + 4pt top + 8pt bottom padding.
     static let searchBarHeight: CGFloat = 56
     static let navigationBarHeight: CGFloat = 44
-    /// The fade below the chrome, and only below it.
-    static let fade: CGFloat = 28
+    /// The one canonical fade, shared with every other edge blur.
+    static let fade: CGFloat = 34 // == ModulaEdgeBlur.restingFade (a View static is main-actor isolated)
 
-    /// Everything the blur must stay solid behind: status area,
-    /// navigation bar and the pinned search capsule.
+    /// Everything the blur stays solid behind: the status area and the
+    /// navigation bar. Raised (2026-12-21) from the old hold that ran on
+    /// through the pinned search capsule: the hold now ends at the bottom
+    /// of the nav bar and the canonical fade plays out behind the glass
+    /// search.
     static func chromeHeight(safeTop: CGFloat) -> CGFloat {
-        safeTop + navigationBarHeight + searchBarHeight
+        safeTop + navigationBarHeight
     }
 
     static func totalHeight(safeTop: CGFloat) -> CGFloat {
         chromeHeight(safeTop: safeTop) + fade
     }
 
-    /// `ModulaEdgeBlur.solid` is a fraction of the blur's whole height.
-    /// It was a hand-picked 0.45, which on a Dynamic Island phone held
-    /// full strength for about 87 of the 159 pt of chrome — the ramp
-    /// was already half gone through the title and the search field,
-    /// so rows and the cover ghosted through both. Measured, the ramp
-    /// starts exactly where the chrome ends.
+    /// `ModulaEdgeBlur.solid` as a fraction of the blur's whole height,
+    /// measured from the chrome rather than hand-picked.
     static func solidFraction(safeTop: CGFloat) -> CGFloat {
-        let total = totalHeight(safeTop: safeTop)
-        guard total > 0 else { return 0 }
-        return chromeHeight(safeTop: safeTop) / total
+        ModulaEdgeBlur.solidFraction(chrome: chromeHeight(safeTop: safeTop),
+                                     total: totalHeight(safeTop: safeTop))
     }
+}
+
+/// Settings root full-bleed cover metrics.
+enum SettingsRootCover {
+    /// Status bar + navigation bar + pinned search: what the cover bleeds behind.
+    static func topChrome(safeTop: CGFloat) -> CGFloat {
+        safeTop + SettingsTopBlur.navigationBarHeight + SettingsTopBlur.searchBarHeight
+    }
+    /// The cover art below the search bar (the old card's 132 pt banner).
+    static let coverArtHeight: CGFloat = 132
+    /// Scroll offset at which the blur is fully in: the cover's bottom edge
+    /// reaches the bottom of the navigation bar, plus a short 24 pt ramp.
+    static let blurRampEnd: CGFloat = SettingsTopBlur.searchBarHeight + coverArtHeight + 24
 }
 
 
@@ -2903,7 +3267,7 @@ struct FinanceDiscoverySheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Finance").font(.largeTitle.weight(.bold))
                     .accessibilityAddTraits(.isHeader)
-                Text("What you earned on Modula, what is still pending, and your own bookkeeping beside it — invoices, expenses and receipts. Finance, not a bank: Modula holds no client money, and money only counts when the server confirms it.")
+                Text("What you earned on modula, what is still pending, and your own bookkeeping beside it — invoices, expenses and receipts. Finance, not a bank: modula holds no client money, and money only counts when the server confirms it.")
                     .foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 10) {
                     Label("Overview — creator earnings, in and out, invoices due", systemImage: "chart.bar")
@@ -2922,7 +3286,7 @@ struct FinanceDiscoverySheet: View {
                         .buttonStyle(.modulaPrimary)
                         .accessibilityIdentifier("settings.finance.open")
                 } else if published {
-                    Text("Finance is in Product Hub. Installing there shows its permissions first — seeing your Modula earnings, and keeping your invoices and expenses.")
+                    Text("Finance is in Product Hub. Installing there shows its permissions first — seeing your modula earnings, and keeping your invoices and expenses.")
                         .foregroundStyle(.secondary)
                     Button("View in Product Hub") {
                         go(.productHub(.module(FinanceBridge.moduleID, .overview)))
@@ -2950,5 +3314,413 @@ struct FinanceDiscoverySheet: View {
             .padding(20)
         }
         .task { if !app.catalogue.loaded { await app.catalogue.load() } }
+    }
+}
+
+
+// MARK: - Post & Media presentation (Settings › Appearance › Post & Media)
+
+/// Settings › Appearance › Post & Media.
+/// Matches the Liquid Glass look and feel of Custom navigation, with a live
+/// miniature preview of feed card density, media framing, and composer tools.
+struct PostPresentationSettingsView: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(ModulaPreferences.Key.networkAutoplayVideos) private var autoplayVideos = true
+    @State private var prefs = PostPresentationPreferences.shared
+    @State private var noticeText: String?
+
+    private var animation: Animation? {
+        reduceMotion ? nil : .snappy
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                livePreviewSection
+                feedDensityCard
+                mediaPresentationCard
+                composerQuickActionsCard
+                restoreButton
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 32)
+        }
+        .scrollIndicators(.hidden)
+        .modulaSoftScrollEdge()
+        .modulaCanvas()
+        .navigationTitle("Post & Media")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    // MARK: - Live Miniature Preview
+
+    private var livePreviewSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Live preview")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                Spacer()
+                Text(prefs.summary)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
+                    .accessibilityIdentifier("post-presentation.summary")
+            }
+
+            PostPresentationLivePreview(
+                density: prefs.feedCardDensity,
+                framing: prefs.mediaFraming,
+                enabledActions: prefs.enabledComposerActions,
+                accent: app.appearance.liveAccent,
+                fontDesign: app.appearance.fontDesign
+            )
+            .animation(animation, value: prefs.feedCardDensity)
+            .animation(animation, value: prefs.mediaFraming)
+            .animation(animation, value: prefs.enabledComposerActions)
+        }
+    }
+
+    // MARK: - Feed Card Density
+
+    private var feedDensityCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Feed card density")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+
+            VStack(alignment: .leading, spacing: 12) {
+                ModulaSegmentedControl(
+                    segments: FeedCardDensity.allCases.map { .init(id: $0, title: $0.title) },
+                    selection: Binding(
+                        get: { prefs.feedCardDensity },
+                        set: { next in
+                            HapticEngine.shared.play(.selection)
+                            withAnimation(animation) { prefs.feedCardDensity = next }
+                        }
+                    )
+                )
+                .accessibilityIdentifier("post-presentation.density")
+
+                Text(prefs.feedCardDensity.subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false, neverClear: true)
+        }
+    }
+
+    // MARK: - Media Presentation
+
+    private var mediaPresentationCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Media presentation")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Framing")
+                        .font(.subheadline.weight(.semibold))
+                    ModulaSegmentedControl(
+                        segments: PostMediaFraming.allCases.map { .init(id: $0, title: $0.title) },
+                        selection: Binding(
+                            get: { prefs.mediaFraming },
+                            set: { next in
+                                HapticEngine.shared.play(.selection)
+                                withAnimation(animation) { prefs.mediaFraming = next }
+                            }
+                        )
+                    )
+                    .accessibilityIdentifier("post-presentation.framing")
+
+                    Text(prefs.mediaFraming.subtitle)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Divider()
+
+                Toggle(isOn: Binding(
+                    get: { autoplayVideos },
+                    set: { next in
+                        HapticEngine.shared.play(.selection)
+                        autoplayVideos = next
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Autoplay feed videos")
+                            .font(.subheadline.weight(.medium))
+                        Text("Off means feed videos wait until you tap to play.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("post-presentation.autoplay")
+            }
+            .padding(16)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false, neverClear: true)
+        }
+    }
+
+    // MARK: - Composer Quick-Actions
+
+    private var composerQuickActionsCard: some View {
+        let order = prefs.composerActionOrder
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Composer quick-actions")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                Spacer()
+                Text("\(prefs.enabledComposerActions.count) of \(order.count)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(spacing: 0) {
+                ForEach(Array(order.enumerated()), id: \.element.id) { index, action in
+                    if index > 0 { Divider().padding(.vertical, 6) }
+                    composerActionRow(action, index: index, total: order.count)
+                }
+            }
+            .padding(16)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false, neverClear: true)
+
+            if let noticeText {
+                Text(noticeText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .transition(.opacity)
+            }
+
+            Text("Audience, Moliboo desk, and More stay pinned in the composer bar so nothing becomes unreachable.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func composerActionRow(_ action: ComposerQuickAction, index: Int, total: Int) -> some View {
+        let isEnabled = prefs.isComposerActionEnabled(action)
+        return HStack(spacing: 12) {
+            Image(systemName: action.symbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(isEnabled ? app.appearance.liveAccent : .secondary)
+                .frame(width: 26)
+
+            Text(action.title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(isEnabled ? Color.primary : Color.secondary)
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 4) {
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    withAnimation(animation) {
+                        prefs.moveComposerAction(action, direction: -1)
+                    }
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(index > 0 ? Color.secondary : Color.secondary.opacity(0.35))
+                .disabled(index == 0)
+                .accessibilityLabel("Move \(action.title) earlier")
+
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    withAnimation(animation) {
+                        prefs.moveComposerAction(action, direction: 1)
+                    }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(index < total - 1 ? Color.secondary : Color.secondary.opacity(0.35))
+                .disabled(index == total - 1)
+                .accessibilityLabel("Move \(action.title) later")
+            }
+
+            Toggle(action.title, isOn: Binding(
+                get: { prefs.isComposerActionEnabled(action) },
+                set: { next in
+                    let changed = prefs.setComposerAction(action, enabled: next)
+                    if changed {
+                        noticeText = nil
+                        HapticEngine.shared.play(.selection)
+                    } else {
+                        noticeText = "Keep at least one quick-action enabled in the composer bar."
+                    }
+                }
+            ))
+            .labelsHidden()
+            .accessibilityLabel("Show \(action.title) in composer")
+            .accessibilityIdentifier("post-presentation.composer.\(action.rawValue)")
+        }
+        .frame(minHeight: 36)
+    }
+
+    // MARK: - Restore Defaults
+
+    private var restoreButton: some View {
+        let isDefault = prefs.isDefault && autoplayVideos
+        return Button {
+            HapticEngine.shared.play(.selection)
+            withAnimation(animation) {
+                prefs.reset()
+                autoplayVideos = true
+                noticeText = nil
+            }
+        } label: {
+            Label("Restore to default", systemImage: "arrow.counterclockwise")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: Capsule(), interactive: true, neverClear: true)
+        .disabled(isDefault)
+        .opacity(isDefault ? 0.45 : 1)
+        .accessibilityIdentifier("post-presentation.restore")
+    }
+}
+
+/// Live miniature feed card + composer toolbar preview for Post & Media settings.
+private struct PostPresentationLivePreview: View {
+    let density: FeedCardDensity
+    let framing: PostMediaFraming
+    let enabledActions: [ComposerQuickAction]
+    let accent: Color
+    let fontDesign: Font.Design
+
+    @Environment(\.colorScheme) private var scheme
+
+    private var previewMediaHeight: CGFloat {
+        switch density {
+        case .cozy: 108
+        case .balanced: 92
+        case .compact: 72
+        }
+    }
+
+    private var previewMediaRadius: CGFloat {
+        framing == .rounded ? 12 : 0
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Miniature feed post card
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 10) {
+                    Circle()
+                        .fill(accent.opacity(0.22))
+                        .overlay {
+                            Image(systemName: "person.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(accent)
+                        }
+                        .frame(width: density.avatarSize * 0.85, height: density.avatarSize * 0.85)
+
+                    VStack(alignment: .leading, spacing: density.contentSpacing * 0.75) {
+                        HStack(spacing: 5) {
+                            Text("modula")
+                                .font(.system(.subheadline, design: fontDesign, weight: .semibold))
+                            Text("· Just now")
+                                .font(.system(.caption, design: fontDesign))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Image(systemName: "ellipsis")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Color.primary.opacity(0.18))
+                                .frame(height: 8)
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Color.primary.opacity(0.12))
+                                .frame(width: 170, height: 8)
+                        }
+
+                        LinearGradient(
+                            colors: [
+                                accent.opacity(scheme == .dark ? 0.55 : 0.38),
+                                accent.opacity(scheme == .dark ? 0.22 : 0.16)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .frame(height: previewMediaHeight)
+                        .clipShape(RoundedRectangle(cornerRadius: previewMediaRadius, style: .continuous))
+                        .overlay(alignment: .bottomLeading) {
+                            Label(framing.title, systemImage: framing == .rounded ? "rectangle.inset.filled" : "rectangle")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.black.opacity(0.45), in: Capsule())
+                                .padding(8)
+                        }
+
+                        HStack(spacing: 16) {
+                            Image(systemName: "heart")
+                            Image(systemName: "bubble.right")
+                            Image(systemName: "arrow.2.squarepath")
+                            Image(systemName: "bookmark")
+                            Spacer()
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, framing == .edgeToEdge ? 6 : 12)
+                .padding(.top, density.topInset + 2)
+                .padding(.bottom, density.bottomInset + 4)
+            }
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false, neverClear: true)
+
+            // Miniature composer quick-actions bar
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(enabledActions) { action in
+                        Image(systemName: action.symbol)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(accent)
+                            .frame(width: 30, height: 30)
+                    }
+                    Divider().frame(height: 16)
+                    Image(systemName: "ellipsis")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 30)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+            }
+            .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Composer preview with \(enabledActions.count) quick actions")
+        }
     }
 }

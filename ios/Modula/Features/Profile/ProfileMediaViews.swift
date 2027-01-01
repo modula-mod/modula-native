@@ -902,7 +902,6 @@ private struct IdentityPhotoAdjustmentSheet: View {
                 }
             }
         }
-        .modulaSystemSheetSize(.form)
         .accessibilityIdentifier("profile.media.adjust")
     }
 

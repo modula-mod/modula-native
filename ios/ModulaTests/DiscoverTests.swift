@@ -67,6 +67,74 @@ final class DiscoverPayloadDecoderTests: XCTestCase {
         XCTAssertNotNil(FeedsPayloadDecoder.feedItem(from: item(score: 2.5)))
     }
 
+    /// The "Test" post is the only "With media" match for "modula". Its search
+    /// hit (production shape, 2026-12-22) says kind media / mediaCount 1 but
+    /// carries no media URL, so the hit alone cannot draw the photo and the
+    /// row must load the full post.
+    func testSearchPostHitWithoutMediaURLNeedsFullPost() throws {
+        let hit: JSONValue = .object([
+            "entityType": .string("post"),
+            "entityId": .string("1b21d7ad-1a11-49a7-9070-32c955ee3d5e"),
+            "title": .string("Test"),
+            "excerpt": .string("Test"),
+            "ownerId": .string("actor-019feda2-9968-700b-a23d-e4981023eda0"),
+            "createdAt": .string("2026-08-11T21:14:51.171Z"),
+            "metadata": .object([
+                "kind": .string("media"),
+                "handle": .string("modula.digital"),
+                "audience": .string("public"),
+                "mediaCount": .number(1),
+                "authorDisplayName": .string("Andrei Milea")
+            ])
+        ])
+        let decoded = try XCTUnwrap(DiscoverPayloadDecoder.searchHit(hit))
+        XCTAssertNil(decoded.post?.media)
+        XCTAssertTrue(decoded.post?.asSocialPost().media.isEmpty ?? false)
+        XCTAssertTrue(SearchPostHydration.shouldLoadFullPost(hit: decoded, cached: nil))
+        // Once shared state holds the canonical post, the card uses that copy.
+        let full = try XCTUnwrap(decoded.post?.asSocialPost())
+        XCTAssertFalse(SearchPostHydration.shouldLoadFullPost(hit: decoded, cached: full))
+    }
+
+    func testSearchPostHitKeepsMediaWhenTheIndexSendsIt() throws {
+        let withMedia: JSONValue = .object([
+            "entityType": .string("post"),
+            "entityId": .string("post-media"),
+            "title": .string("Test"),
+            "media": .array([.object(["url": .string("https://api.modula.digital/v1/media/a.jpg")])]),
+            "metadata": .object(["kind": .string("media"), "mediaCount": .number(1)])
+        ])
+        let a = try XCTUnwrap(DiscoverPayloadDecoder.searchHit(withMedia))
+        XCTAssertEqual(a.post?.media?.url?.absoluteString, "https://api.modula.digital/v1/media/a.jpg")
+        XCTAssertEqual(a.post?.asSocialPost().media.first?.url?.absoluteString, "https://api.modula.digital/v1/media/a.jpg")
+
+        let withAttachment: JSONValue = .object([
+            "entityType": .string("post"),
+            "entityId": .string("post-attachment"),
+            "title": .string("Andrei Milea"),
+            "metadata": .object([
+                "kind": .string("media"),
+                "content": .array([.object([
+                    "type": .string("image"),
+                    "attachment": .object(["originalURL": .string("https://api.modula.digital/v1/attachments/b/content")])
+                ])])
+            ])
+        ])
+        let b = try XCTUnwrap(DiscoverPayloadDecoder.searchHit(withAttachment))
+        XCTAssertEqual(b.post?.media?.url?.absoluteString, "https://api.modula.digital/v1/attachments/b/content")
+    }
+
+    func testSearchNonPostHitsNeverLoadAFullPost() throws {
+        let profile: JSONValue = .object([
+            "entityType": .string("profile"),
+            "entityId": .string("profile-1"),
+            "title": .string("Andrei Milea"),
+            "metadata": .object(["handle": .string("modula.digital")])
+        ])
+        let hit = try XCTUnwrap(DiscoverPayloadDecoder.searchHit(profile))
+        XCTAssertFalse(SearchPostHydration.shouldLoadFullPost(hit: hit, cached: nil))
+    }
+
     func testSearchHitsDecodeEntityTypes() {
         let payload: JSONValue = .object([
             "results": .array([

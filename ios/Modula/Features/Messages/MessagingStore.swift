@@ -1176,8 +1176,12 @@ final class MessagingStore {
         }
     }
 
+    private var loadingMoreConversations = false
+
     func loadMoreConversations() async {
-        guard conversationHasMore, let cursor = conversationCursor else { return }
+        guard !loadingMoreConversations, conversationHasMore, let cursor = conversationCursor else { return }
+        loadingMoreConversations = true
+        defer { loadingMoreConversations = false }
         do {
             let startedAt = encryptionSwitchRevisions
             let page = try await repository.conversations(cursor: cursor)

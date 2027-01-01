@@ -426,7 +426,9 @@ struct ModuleVersionSwitchSheet: View {
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.vertical, 10)
-            .background { ModulaEdgeBlur(edge: .bottom, solid: 0.5).padding(.top, -24) }
+            // Canonical contract: held solid through the confirm bar (measured)
+            // and down behind the home indicator, the one fade above it.
+            .background { ModulaEdgeBlurBarBackdrop(edge: .bottom) }
         }
     }
 

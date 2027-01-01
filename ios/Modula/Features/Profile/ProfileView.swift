@@ -482,11 +482,14 @@ struct ProfileView: View {
             // bottom of the screen (2026-12-15 video). The people
             // shelves on show go in too, so the editor accounts
             // for every word in the row.
-            ProfileTabsEditorView(peopleTitles: shelfTabs
-                .filter { [.followers, .following, .connections, .links].contains($0) }
-                .map(\.title), account: accountHandle, handle: profile?.handle)
-                .modulaSystemSheetSize(.full)
-                .modulaSheetStyle()
+            Group {
+                ModulaSheet(sizing: .full) {
+                    ProfileTabsEditorView(peopleTitles: shelfTabs
+                        .filter { [.followers, .following, .connections, .links].contains($0) }
+                        .map(\.title), account: accountHandle, handle: profile?.handle)
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $showsFrames) {
             Group {
@@ -828,7 +831,7 @@ struct ProfileView: View {
                             } label: {
                                 Image(systemName: "qrcode")
                             }
-                            .accessibilityLabel(isOwnProfile ? "My Modula Code" : "Modula Code")
+                            .accessibilityLabel(isOwnProfile ? "My modula Code" : "modula Code")
                             .accessibilityIdentifier("profile.qr.toolbar")
                         }
                         if isOwnProfile {
@@ -895,24 +898,17 @@ struct ProfileView: View {
         // scrolling under it instead of cutting them on a line.
         // It is a backdrop behind the row, never a filter over
         // it, so View and Edit stay outside any filtered layer.
-        let totalHeight = header + (shelfPinned ? shelfBarHeight + 56
-                                                : ModulaEdgeBlur.restingFade)
+        // One canonical fade below the header (and below the pinned
+        // shelf): ModulaEdgeBlur.restingFade, the same on every screen.
+        let totalHeight = header + (shelfPinned ? shelfBarHeight : 0) + ModulaEdgeBlur.restingFade
         let solid = ProfileScrollMath.headerSolidFraction(protectedHeight: protectedHeight,
                                                           totalHeight: totalHeight)
         let reduceTransparency = navReduceTransparency
             || app.appearance.contrastTransparency == .reduceTransparency
         return Group {
             if isIdentityPanelRoot {
-                let stops = ModulaEdgeBlurRamp.held(ModulaEdgeBlurRamp.materialStops(), solid: solid)
-                FullBodyPanelBackdrop(reduceTransparency: reduceTransparency)
-                    .mask {
-                        LinearGradient(
-                            stops: stops.map { Gradient.Stop(color: .black.opacity($0.opacity),
-                                                             location: $0.location) },
-                            startPoint: .top, endPoint: .bottom)
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                // The shared frosted panel fade, sized and held for this header.
+                FullBodyPanelEdgeFade(edge: .top, height: totalHeight, solid: solid)
             } else {
                 ModulaEdgeBlur(edge: .top, extendsIntoSafeArea: false, solid: solid,
                                reduceTransparency: reduceTransparency)
@@ -2118,8 +2114,8 @@ struct ProfileView: View {
             // blur under it is the edge (2026-12-15).
             if !floating {
                 Rectangle()
-                    .fill(Color.primary.opacity(0.12))
-                    .frame(height: 0.5)
+                    .fill(Color.primary.opacity(ModulaQuietTextTabMetrics.hairlineOpacity))
+                    .frame(height: ModulaQuietTextTabMetrics.hairlineHeight)
                     .accessibilityHidden(true)
             }
         }
@@ -2399,7 +2395,7 @@ struct ProfileView: View {
     private var likedShelf: some View {
         ModulaEmptyState(
             title: "Likes aren’t public yet",
-            message: "Posts this identity likes will show here once Modula supports public likes.",
+            message: "Posts this identity likes will show here once modula supports public likes.",
             symbol: "heart"
         )
         .padding(.vertical, 8)
@@ -3163,7 +3159,28 @@ struct ProfileView: View {
             onShare: {
                 PostSharing.share(resolved, app: app)
             }
+,
+            onReact: {
+                Task {
+                    app.postActions.ingest(resolved)
+                    await app.postActions.toggleLike(resolved)
+                    app.home.syncVisibleEngagement()
+                }
+            },
+            onComment: {
+                app.navigation.open(.post(resolved.id, .comments))
+                HapticEngine.shared.play(.navigation)
+            },
+            onRepost: {
+                Task {
+                    app.postActions.ingest(resolved)
+                    await app.postActions.toggleRepost(resolved)
+                    app.home.syncVisibleEngagement()
+                }
+            },
+            onCopyLink: { PostSharing.copyLink(resolved, app: app) }
         ))
+
         .padding(.horizontal, -ModulaLayout.contentInset)
         .padding(.leading, -leadingInteractionInset)
         .padding(.trailing, -trailingInteractionInset)

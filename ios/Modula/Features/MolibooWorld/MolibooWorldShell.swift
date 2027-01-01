@@ -77,6 +77,7 @@ struct MolibooShellPanel<Content: View>: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 30, height: 30)
                         .background(Color.primary.opacity(0.07), in: Circle())
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)

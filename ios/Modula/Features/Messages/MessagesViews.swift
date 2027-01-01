@@ -210,7 +210,8 @@ struct ConversationListView: View {
         nonmutating set { filterRaw = newValue.rawValue }
     }
     /// Remembered, so "Your circle" doesn't pop in and out each time you come back to the inbox.
-    @AppStorage("messages.circle.open") private var circleOpen = false
+    @State private var circleExpanded = false
+    @Namespace private var circleNamespace
     @State private var showCompose = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selecting = false
@@ -227,6 +228,8 @@ struct ConversationListView: View {
     @State private var serverFolderID: String?
     @State private var managingFolders = false
     @State private var titleCollapsed = false
+    /// Bumped by the nav-bar circle pill: the list scrolls back to the top so the expanded card shows.
+    @State private var inboxScrollTopTick = 0
     /// The large title row as measured, Dynamic Type included;
     /// zero until first layout, which keeps the large title up.
     @State private var largeTitleHeight: CGFloat = 0
@@ -242,6 +245,9 @@ struct ConversationListView: View {
     @State private var leaveConfirm: Conversation?
     /// Round 61: bumps focus the search field (pull further down, the create menu, the hub).
     @State private var searchFocusTick = 0
+    /// Chats polish: the "Find a conversation" field is hidden by default and
+    /// revealed by the toolbar Search button (or any existing search entry point).
+    @State private var isSearchPresented = false
     @State private var pullStage: InboxPullStage = .none
     @State private var pullInteracting = false
     @State private var pullRefreshing = false
@@ -337,11 +343,26 @@ struct ConversationListView: View {
             .navigationBarBackButtonHidden(selecting)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    Text("Chats")
-                        .font(.headline)
-                        .opacity(titleCollapsed ? 1 : 0)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: titleCollapsed)
-                        .accessibilityHidden(!titleCollapsed)
+                    // Light-mode pass: once scrolled, the compact "Your circle" pill docks
+                    // inside the nav bar beside "Chats" instead of floating over list rows.
+                    HStack(spacing: 8) {
+                        Text("Chats")
+                            .font(.headline)
+                            .opacity(titleCollapsed ? 1 : 0)
+                            .accessibilityHidden(!titleCollapsed)
+                        if titleCollapsed && showCircleInHeader {
+                            circleCollapsedPill(onTap: {
+                                HapticEngine.shared.play(.selection)
+                                inboxScrollTopTick &+= 1
+                                withAnimation(circleBloomAnimation) {
+                                    circleExpanded = true
+                                }
+                            }, pinned: true)
+                            .scaleEffect(0.82)
+                            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                        }
+                    }
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: titleCollapsed)
                 }
                 // Round 61: no "Select" beside Back any more; select mode is reached from the ••• menu,
                 // a row's menu, or ⌘⇧A. While selecting, only "Done" sits on the leading side.
@@ -354,60 +375,37 @@ struct ConversationListView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    // Round 61: circle · + · ••• read as ONE glass group (same cells as the chat header; options last).
-                    ModulaHeaderActionGroup {
-                        if !circle.isEmpty {
-                            Button {
-                                HapticEngine.shared.play(.selection)
-                                withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.62)) {
-                                    circleOpen.toggle()
+                    // Light-mode pass: one ••• menu. New chat / group / folder live in the
+                    // bottom + orb beside the dock and in this menu's "New" section.
+                    if selecting {
+                        Menu {
+                            Section {
+                                Button { folderSheetIDs = Array(selectedIDs) } label: {
+                                    Label("Move to Folder…", systemImage: "folder")
                                 }
-                            } label: {
-                                // A single glyph: the overlapping avatar stack read as a broken "AN P6" pill.
-                                Image(systemName: circleOpen ? "person.2.fill" : "person.2")
-                            }
-                            .accessibilityLabel(circleOpen ? "Hide your circle" : "Show your circle")
-                            .accessibilityIdentifier("messages.circle.toggle")
-                        } else {
-                            // No circle yet: the people slot still carries a
-                            // people action (Contacts), so the shared pill
-                            // keeps its shape instead of losing the button.
-                            Button {
-                                HapticEngine.shared.play(.navigation)
-                                if let hub {
-                                    hub.show(.contacts, in: .chat)
-                                } else {
-                                    app.navigation.push(.messages(.calls))
+                                if app.messaging.capabilities.archive {
+                                    Button { Task { await hideSelected() } } label: {
+                                        Label("Hide", systemImage: "eye.slash")
+                                    }
                                 }
-                            } label: {
-                                Image(systemName: "person.2")
                             }
-                            .accessibilityLabel("Contacts")
-                            .accessibilityIdentifier("messages.contacts.shortcut")
+                        } label: {
+                            Image(systemName: "ellipsis")
                         }
-                        if !selecting { inboxCreateMenu }
-                        if selecting {
-                            Menu {
-                                // Only what the bottom InboxSelectionBar does not already
-                                // offer (Read, Pin, Mute, Archive live there, Round 61):
-                                // filing, plus Hide when Archive is a separate capability
-                                // (without it, the bar's Archive action is Hide itself).
-                                Section {
-                                    Button { folderSheetIDs = Array(selectedIDs) } label: {
-                                        Label("Move to Folder…", systemImage: "folder")
-                                    }
-                                    if app.messaging.capabilities.archive {
-                                        Button { Task { await hideSelected() } } label: {
-                                            Label("Hide", systemImage: "eye.slash")
-                                        }
-                                    }
-                                }
+                        .disabled(selectedIDs.isEmpty)
+                        .accessibilityLabel("Actions for selected chats")
+                    } else {
+                        // Chats polish: the shared grouped header toolbar (same pill
+                        // and dividers as Home's [search | bell | messages]), with
+                        // Search beside the ••• options.
+                        ModulaHeaderActionGroup {
+                            Button {
+                                toggleInboxSearch()
                             } label: {
-                                Image(systemName: "ellipsis")
+                                Image(systemName: "magnifyingglass")
                             }
-                            .disabled(selectedIDs.isEmpty)
-                            .accessibilityLabel("Actions for selected chats")
-                        } else {
+                            .accessibilityLabel(inboxSearchVisible ? "Hide search" : "Search chats")
+                            .accessibilityIdentifier("messages.inbox.search")
                             Menu {
                                 inboxOptionsMenu
                             } label: {
@@ -449,7 +447,7 @@ struct ConversationListView: View {
             .onChange(of: hub?.focusInboxSearch ?? false) { _, focus in
                 guard focus else { return }
                 hub?.focusInboxSearch = false
-                searchFocusTick &+= 1
+                presentInboxSearch()
             }
     }
 
@@ -587,15 +585,34 @@ struct ConversationListView: View {
                     }
                 .modulaSheetStyle()
             }
-            .navigationDestination(item: $inboxDestination) { destination in
-                switch destination {
-                case .archived:
-                    ArchivedChatsView(onOpen: open)
-                case .hidden:
-                    HiddenChatsView(onOpen: open)
-                case .folder(let name):
-                    FolderChatsView(name: name, onOpen: open)
+            .sheet(item: $inboxDestination) { destination in
+                NavigationStack {
+                    Group {
+                        switch destination {
+                        case .archived:
+                            ArchivedChatsView { convo in
+                                inboxDestination = nil
+                                open(convo)
+                            }
+                        case .hidden:
+                            HiddenChatsView { convo in
+                                inboxDestination = nil
+                                open(convo)
+                            }
+                        case .folder(let name):
+                            FolderChatsView(name: name) { convo in
+                                inboxDestination = nil
+                                open(convo)
+                            }
+                        }
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { inboxDestination = nil }
+                        }
+                    }
                 }
+                .modulaSheetStyle()
             }
             .alert("Can't hide chats", isPresented: Binding(get: { hideNotice != nil }, set: { if !$0 { hideNotice = nil } })) {
                 Button("OK", role: .cancel) { hideNotice = nil }
@@ -609,22 +626,63 @@ struct ConversationListView: View {
 
     /// Scope, search and filters scroll with the list (like Messages), so the large title
     /// collapses normally instead of starting half-faded under a tall pinned bar.
+    private var showCircleInHeader: Bool {
+        !circle.isEmpty && app.messaging.conversationQuery.isEmpty
+    }
+
+    private var circleBloomAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.80)
+    }
+
+    private func toggleCircle(_ expanded: Bool? = nil) {
+        HapticEngine.shared.play(.selection)
+        let next = expanded ?? !circleExpanded
+        withAnimation(circleBloomAnimation) {
+            circleExpanded = next
+        }
+    }
+
     private func header(matches: Int, visible: [Conversation], drafts: Set<ConversationID>) -> some View {
-        VStack(spacing: 8) {
-            inboxTitleMenu
-                .frame(maxWidth: .infinity, alignment: .leading)
+        ModulaGlassGroup(spacing: 12) {
+            VStack(spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
+                    inboxTitleMenu
+                    Spacer(minLength: 8)
+                    if showCircleInHeader {
+                        if circleExpanded {
+                            circleExpandedToggle
+                                .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .trailing)))
+                        } else {
+                            circleCollapsedPill(onTap: { toggleCircle(true) })
+                        }
+                    }
+                }
                 .padding(.horizontal, ModulaLayout.contentInset)
                 // Visual only: the filter menu stays reachable to
                 // VoiceOver, which scrolls it back into view.
                 .opacity(titleCollapsed ? 0 : 1)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: titleCollapsed)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { largeTitleHeight = $0 }
-            if circleOpen && !circle.isEmpty && app.messaging.conversationQuery.isEmpty {
-                circleRow
-                    .transition(.opacity)
-            }
-            MessagesGlassSearchField(text: Bindable(app.messaging).conversationQuery, prompt: "Find a conversation", focusTick: searchFocusTick)
-                .padding(.horizontal, ModulaLayout.contentInset)
+
+                if circleExpanded && showCircleInHeader {
+                    circleExpandedCard
+                        .padding(.horizontal, ModulaLayout.contentInset)
+                        .transition(.asymmetric(
+                            insertion: .opacity.combined(with: .scale(scale: 0.94, anchor: .topTrailing)),
+                            removal: .opacity.combined(with: .scale(scale: 0.94, anchor: .topTrailing))
+                        ))
+                }
+
+                if inboxSearchVisible {
+                    HStack(spacing: 10) {
+                        MessagesGlassSearchField(text: Bindable(app.messaging).conversationQuery, prompt: "Find a conversation", focusTick: searchFocusTick)
+                        Button("Cancel") { dismissInboxSearch() }
+                            .font(.body)
+                            .accessibilityIdentifier("messages.inbox.search.cancel")
+                    }
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                }
             searchScopeCaption(matches: matches)
             if showFilterChips || serverFolderID != nil { filterRow(all: visible, drafts: drafts) }
             if !app.messaging.conversationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -635,8 +693,9 @@ struct ConversationListView: View {
             if app.messaging.folderNames.count >= 2, !app.messaging.capabilities.features4.chatFolders {
                 folderRow
             }
+            }
+            .padding(.bottom, 6)
         }
-        .padding(.bottom, 6)
     }
 
     /// Big "Chats" title + glass ▾ menu (filters, places, tools), like X's but fuller. The current
@@ -645,10 +704,9 @@ struct ConversationListView: View {
         let folderName = serverFolderID.flatMap { id in app.messaging.serverFolders.first { $0.id == id }?.name }
         let current = folderName ?? filter.title
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("Chats")
-                .font(.largeTitle.weight(.bold))
-                .fixedSize()
-                .accessibilityAddTraits(.isHeader)
+            // Chats polish: the "Chats" title itself is the filter dropdown; the
+            // separate "All" pill is gone. When filtered, the active filter
+            // name sits beside the title.
             Menu {
                 // Round 61: four filters up front, the rest one level down, then places.
                 Section {
@@ -689,21 +747,31 @@ struct ConversationListView: View {
                         Label("Refresh chats", systemImage: "arrow.clockwise")
                     }
                     .disabled(pullRefreshing)
-                    Button { searchFocusTick &+= 1 } label: {
+                    Button { presentInboxSearch() } label: {
                         Label("Search chats", systemImage: "magnifyingglass")
                     }
                 }
             } label: {
-                HStack(spacing: 5) {
-                    Text(current).font(.subheadline.weight(.semibold)).fixedSize()
-                    Image(systemName: "chevron.down").font(.caption.weight(.bold))
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Chats")
+                        .font(.largeTitle.weight(.bold))
+                        .fixedSize()
+                    if serverFolderID != nil || filter != .all {
+                        Text(current)
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                            .transition(.opacity)
+                    }
+                    Image(systemName: "chevron.down")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.secondary)
                 }
                 .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 32)
-                .modulaGlass(in: Capsule(), interactive: true)
-                .contentShape(Capsule())
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
             .accessibilityLabel("Chats filter: \(current)")
             .accessibilityHint("Opens filters and places")
             .accessibilityIdentifier("messages.inbox.titleMenu")
@@ -798,56 +866,149 @@ struct ConversationListView: View {
         }
     }
 
-    /// The circle springs open into a scrollable row; tap a face to jump into that chat (Fitts: big targets).
-    private var circleRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Your circle")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, ModulaLayout.contentInset)
-                .accessibilityAddTraits(.isHeader)
-            ScrollView(.horizontal, showsIndicators: false) {
-                let value = InboxCircle.compute(app.messaging.conversations)
-                HStack(alignment: .top, spacing: 16) {
-                    ForEach(value.people, id: \.0) { item in
+    /// Compact Liquid Glass pill with overlapping circle avatars (adapted from liquid-glass-chat-ui).
+    /// Morphs elastically into circleExpandedCard via shared ModulaGlassGroup + circleNamespace.
+    private func circleCollapsedPill(onTap: @escaping () -> Void, pinned: Bool = false) -> some View {
+        let value = InboxCircle.compute(app.messaging.conversations)
+        let shown = Array(circle.prefix(4))
+        return Button(action: onTap) {
+            HStack(spacing: 6) {
+                HStack(spacing: -10) {
+                    ForEach(Array(shown.enumerated()), id: \.element.0) { idx, item in
                         let unread = value.unread.contains(item.0)
-                        Button {
-                            HapticEngine.shared.play(.navigation)
-                            app.navigation.push(.messages(.conversation(item.0)))
-                        } label: {
-                            VStack(spacing: 6) {
-                                ModulaAvatar(initials: item.1.initials, url: item.1.avatarURL, size: 58, name: item.1.displayName)
-                                    // Round 49: unread chats in your circle get an accent dot.
+                        ModulaAvatar(initials: item.1.initials, url: item.1.avatarURL, size: 30)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        unread ? app.appearance.liveAccent : Color(uiColor: .systemBackground).opacity(0.9),
+                                        lineWidth: unread ? 1.8 : 1.5
+                                    )
+                            )
+                            .overlay(alignment: .topTrailing) {
+                                if unread {
+                                    Circle().fill(app.appearance.liveAccent)
+                                        .frame(width: 8, height: 8)
+                                        .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 1.3))
+                                }
+                            }
+                            .matchedGeometryEffect(
+                                id: pinned ? "chats.circle.pinned.\(item.0)" : "chats.circle.avatar.\(item.0)",
+                                in: circleNamespace
+                            )
+                            .zIndex(Double(shown.count - idx))
+                    }
+                }
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 2)
+            }
+            .padding(.leading, 5)
+            .padding(.trailing, 8)
+            .padding(.vertical, 5)
+            .modulaGlass(in: Capsule(), interactive: true, specular: true)
+            .modulaGlassID(pinned ? "chats.circle.pinned.glass" : "chats.circle.glass", in: circleNamespace)
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
+        .accessibilityLabel("Expand your circle, \(circle.count) people")
+        .accessibilityIdentifier(pinned ? "messages.circle.pill.pinned" : "messages.circle.pill")
+    }
+
+    /// Subtle header collapse control shown beside "Chats" while the circle glass card is expanded.
+    private var circleExpandedToggle: some View {
+        Button {
+            toggleCircle(false)
+        } label: {
+            HStack(spacing: 5) {
+                Text("Your circle")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.up")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
+        .accessibilityLabel("Collapse your circle")
+        .accessibilityIdentifier("messages.circle.collapse")
+    }
+
+    /// Full-width Liquid Glass card that the compact pill elastically morphs into on tap.
+    private var circleExpandedCard: some View {
+        let value = InboxCircle.compute(app.messaging.conversations)
+        let cardShape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 16) {
+                ForEach(circle, id: \.0) { item in
+                    let unread = value.unread.contains(item.0)
+                    Button {
+                        if let convo = app.messaging.conversations.first(where: { $0.id == item.0 }) { open(convo) }
+                    } label: {
+                        VStack(spacing: 7) {
+                            ZStack {
+                                Circle()
+                                    .strokeBorder(
+                                        unread ? app.appearance.liveAccent.opacity(0.85) : Color.primary.opacity(0.12),
+                                        lineWidth: unread ? 2.0 : 1.0
+                                    )
+                                    .frame(width: 68, height: 68)
+                                ModulaAvatar(initials: item.1.initials, url: item.1.avatarURL, size: 60)
+                                    .matchedGeometryEffect(id: "chats.circle.avatar.\(item.0)", in: circleNamespace)
                                     .overlay(alignment: .topTrailing) {
                                         if unread {
                                             Circle().fill(app.appearance.liveAccent)
-                                                .frame(width: 14, height: 14)
-                                                .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
-                                                .offset(x: 1, y: -1)
-                                                .transition(.scale.combined(with: .opacity))
+                                                .frame(width: 12, height: 12)
+                                                .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
                                         }
                                     }
-                                // Wraps to a second line instead of cutting a long first name off.
-                                Text(item.1.displayName.split(separator: " ").first.map(String.init) ?? item.1.displayName)
-                                    .font(.caption.weight(unread ? .bold : .medium))
-                                    .foregroundStyle(.primary)
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(2)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(width: 66)
                             }
+                            Text(item.1.displayName.split(separator: " ").first.map(String.init) ?? item.1.displayName)
+                                .font(.caption.weight(unread ? .semibold : .medium))
+                                .foregroundStyle(unread ? .primary : .secondary)
+                                .lineLimit(1)
+                                .frame(width: 68)
                         }
-                        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
-                        .accessibilityLabel(unread ? "Chat with \(item.1.displayName), unread" : "Chat with \(item.1.displayName)")
                     }
+                    .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                    .accessibilityLabel(unread ? "Chat with \(item.1.displayName), unread" : "Chat with \(item.1.displayName)")
+                    .accessibilityIdentifier("messages.circle.member.\(item.0)")
                 }
-                .padding(.horizontal, ModulaLayout.contentInset)
             }
-            .modulaHorizontalRail()
-            .scrollClipDisabled()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+        }
+        .modulaGlass(in: cardShape, interactive: false, specular: true)
+        .modulaGlassID("chats.circle.glass", in: circleNamespace)
+        .accessibilityIdentifier("messages.circle.expanded")
+    }
+
+    /// When scrolled past the large title, keep the compact overlapping-avatar glass pill
+    /// cleanly accessible under the collapsed nav bar without clipping.
+    private func scrolledCircleInset(proxy: ScrollViewProxy) -> some View {
+        HStack {
+            Spacer(minLength: 0)
+            circleCollapsedPill(onTap: {
+                HapticEngine.shared.play(.selection)
+                withAnimation(circleBloomAnimation) {
+                    proxy.scrollTo(Self.topRowID, anchor: .top)
+                    circleExpanded = true
+                }
+            }, pinned: true)
+            Spacer(minLength: 0)
         }
         .padding(.top, 4)
-        .accessibilityIdentifier("messages.circle")
+        .padding(.bottom, 6)
+        .background(
+            LinearGradient(
+                colors: [Color(uiColor: .systemBackground).opacity(0.88),
+                         Color(uiColor: .systemBackground).opacity(0.0)],
+                startPoint: .top, endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+        )
     }
 
     /// Hardware keyboard, from the one registry (find 247): ⌘N new
@@ -1028,8 +1189,15 @@ struct ConversationListView: View {
                                            titleHeight: largeTitleHeight)
             } action: { _, zone in
                 switch zone {
-                case .collapsed: titleCollapsed = true
-                case .expanded: titleCollapsed = false
+                case .collapsed:
+                    titleCollapsed = true
+                    if circleExpanded {
+                        withAnimation(circleBloomAnimation) {
+                            circleExpanded = false
+                        }
+                    }
+                case .expanded:
+                    titleCollapsed = false
                 case .holding: break
                 }
             }
@@ -1066,6 +1234,9 @@ struct ConversationListView: View {
             .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: filter)
             // Round 61: pinning, archiving and new messages move rows with a short spring.
             .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: items.map(\.id))
+            .onChange(of: inboxScrollTopTick) { _, _ in
+                withAnimation(circleBloomAnimation) { proxy.scrollTo(Self.topRowID, anchor: .top) }
+            }
             }
             .transition(.opacity)
         }
@@ -1098,6 +1269,40 @@ struct ConversationListView: View {
         .accessibilityHidden(true)
     }
 
+    /// The search field shows while presented, and whenever a query is still
+    /// active so a filtered list is never left without its visible search.
+    private var inboxSearchVisible: Bool {
+        isSearchPresented || !app.messaging.conversationQuery.isEmpty
+    }
+
+    private var searchRevealAnimation: Animation? {
+        reduceMotion ? nil : .snappy(duration: 0.28)
+    }
+
+    /// Reveals the "Find a conversation" field and focuses it. The field focuses
+    /// on a change of searchFocusTick, so the tick is bumped just after the
+    /// field has been inserted.
+    private func presentInboxSearch() {
+        let wasVisible = inboxSearchVisible
+        withAnimation(searchRevealAnimation) { isSearchPresented = true }
+        Task { @MainActor in
+            if !wasVisible { try? await Task.sleep(for: .milliseconds(60)) }
+            searchFocusTick &+= 1
+        }
+    }
+
+    private func dismissInboxSearch() {
+        withAnimation(searchRevealAnimation) {
+            app.messaging.conversationQuery = ""
+            isSearchPresented = false
+        }
+    }
+
+    private func toggleInboxSearch() {
+        HapticEngine.shared.play(.navigation)
+        if inboxSearchVisible { dismissInboxSearch() } else { presentInboxSearch() }
+    }
+
     private func commitInboxPull() {
         let stage = pullStage
         pullStage = .none
@@ -1108,7 +1313,7 @@ struct ConversationListView: View {
             refreshInbox()
         case .search:
             HapticEngine.shared.play(.navigation)
-            searchFocusTick &+= 1
+            presentInboxSearch()
         }
     }
 
@@ -1456,7 +1661,7 @@ struct ConversationListView: View {
     @ViewBuilder
     private var inboxOptionsMenu: some View {
         Section("New") {
-            Button { startNewChat() } label: { Label("Chat", systemImage: "message.badge.plus") }
+            Button { startNewChat() } label: { Label("Chat", systemImage: "square.and.pencil") }
             if app.messaging.capabilities.groups {
                 Button { startNewGroup() } label: { Label("Group", systemImage: "person.2.badge.plus") }
             }
@@ -1464,7 +1669,7 @@ struct ConversationListView: View {
         }
         Section("View") {
             Button { setSelecting(true) } label: { Label("Select Chats", systemImage: "checkmark.circle") }
-            Button { searchFocusTick &+= 1 } label: { Label("Search", systemImage: "magnifyingglass") }
+            Button { presentInboxSearch() } label: { Label("Search", systemImage: "magnifyingglass") }
             if app.messaging.capabilities.markRead {
                 Button { Task { await app.messaging.markAllVisibleRead() } } label: {
                     Label("Mark All as Read", systemImage: "checkmark.message")
@@ -1482,7 +1687,7 @@ struct ConversationListView: View {
                 Label("Quick Reactions", systemImage: "face.smiling")
             }
             Button { showsModulaNumber = true } label: {
-                Label("Modula Number", systemImage: "circle.grid.3x3")
+                Label("modula Number", systemImage: "circle.grid.3x3")
             }
             Button {
                 if let hub { hub.showHome(.voice) } else { app.navigation.push(.messages(.calls)) }
@@ -1730,7 +1935,7 @@ struct ConversationListView: View {
     private func hideSelected(ids: [ConversationID]? = nil) async {
         let targets = ids ?? Array(selectedIDs)
         guard MessagePrivacyAuth.isAvailable else {
-            hideNotice = "Turn on a device passcode or Face ID in iOS Settings first. Hidden chats are locked with that, not a new Modula password."
+            hideNotice = "Turn on a device passcode or Face ID in iOS Settings first. Hidden chats are locked with that, not a new modula password."
             return
         }
         let ok = await MessagePrivacyAuth.confirm(reason: "Hide these chats")
@@ -1846,7 +2051,9 @@ extension View {
         } else {
             // iOS 18: the shared edge blur behind the bar, ramping out below it (was a hard `.bar` slab).
             self.safeAreaInset(edge: .top, spacing: 0) {
-                content.background { ModulaEdgeBlur(edge: .top, solid: 0.6).padding(.bottom, -ModulaEdgeBlur.restingFade) }
+                // Canonical contract: held solid through the nav bar and the pinned bar
+                // (measured), then the one fade below it, reaching up behind the nav bar.
+                content.background { ModulaEdgeBlurBarBackdrop(edge: .top) }
             }
         }
     }
@@ -2155,6 +2362,9 @@ struct ConversationView: View {
     @State private var replyQuote: String?
     @State private var composerFocused = false
     @State private var isAtBottom = true
+    /// Jump-to-latest visibility: the thread can scroll AND the reader is
+    /// more than ~120 pt above the end.
+    @State private var isAwayFromBottom = false
     @State private var didInitialScroll = false
     @State private var floatingDay: String?
     @State private var showsFloatingDay = false
@@ -2184,6 +2394,7 @@ struct ConversationView: View {
     @State private var highlightedID: MessageID?
     @State private var focusRequest: MessageFocusRequest?
     @State private var reactionGridFor: Message?
+    @State private var pendingReactionGridMessage: Message?
     @State private var reactorsFor: Message?
     @State private var receiptsFor: Message?
     @State private var remindFor: Message?
@@ -2206,6 +2417,10 @@ struct ConversationView: View {
     /// Sticker drawer open or a voice note recording: floating thread controls step aside.
     @State private var composerBusy = false
     @State private var confirmStandardSwitch = false
+    @State private var tempoPullStage: TempoPullStage = .idle
+    @State private var tempoPullInteracting = false
+    @State private var showTempoSlider = false
+    @State private var tempoStarting = false
     /// Tempo Chat: the local "now" the header line, thread bar and
     /// ended state read; advanced by runTempoClock while this is a
     /// live tempo chat. Starts at now so the first frame is honest.
@@ -2293,6 +2508,19 @@ struct ConversationView: View {
                     }
                 }
                 encryptionMenuItems
+                if canStartTempoFromThread {
+                    Section {
+                        Button {
+                            HapticEngine.shared.play(.selection)
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84)) {
+                                showTempoSlider = true
+                            }
+                        } label: {
+                            Label("Tempo chat…", systemImage: "timer")
+                        }
+                        .accessibilityIdentifier("messages.conversation.tempoMenu")
+                    }
+                }
                 Section {
                     Button {
                         searching = true
@@ -2394,7 +2622,7 @@ struct ConversationView: View {
                 // Design section 10.2 preview: exactly what will be
                 // sent, in plain language, before anything leaves the
                 // device. Only the reported message is disclosed.
-                Text("Encryption is turned on for this chat, so this message travelled as ciphertext. Reporting shares the message you selected — \u{201C}\(disclosureReportFor?.body.text ?? "")\u{201D} — with Modula's safety team, exactly as it appears on your phone. Nothing else from this chat is sent.")
+                Text("Encryption is turned on for this chat, so this message travelled as ciphertext. Reporting shares the message you selected — \u{201C}\(disclosureReportFor?.body.text ?? "")\u{201D} — with modula's safety team, exactly as it appears on your phone. Nothing else from this chat is sent.")
             }
             // Composer floats over the thread so messages scroll under its glass.
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -2538,18 +2766,19 @@ struct ConversationView: View {
             }
             // Hold to react: full-screen, transparent, presented without the slide-up animation so
             // the bubble appears to lift in place over a blurred thread.
-            .fullScreenCover(item: $focusRequest) { request in
+            .fullScreenCover(item: $focusRequest, onDismiss: {
+                if let pending = pendingReactionGridMessage {
+                    pendingReactionGridMessage = nil
+                    reactionGridFor = pending
+                }
+            }) { request in
                 MessageFocusOverlay(
                     request: request,
                     currentReaction: request.message.reactions.first(where: \.mine)?.emoji,
                     onSelect: { action in handle(action, message: request.message) },
                     onMoreReactions: {
-                        let message = request.message
+                        pendingReactionGridMessage = request.message
                         dismissFocus()
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(250))
-                            reactionGridFor = message
-                        }
                     },
                     onDismiss: { dismissFocus() }
                 )
@@ -2738,16 +2967,23 @@ struct ConversationView: View {
 
     /// Known calls keep a chat out of its empty starter even with no
     /// messages (placement already puts them in the trailing slot,
-    /// and is tested for it); a load still running or failed does
-    /// too, because neither proves there are no calls.
+    /// and is tested for it); a load still running does too, because
+    /// it has not yet proven there are no calls. A failed load
+    /// settles instead: the error banner carries it, with its retry.
     private var hasCallHistory: Bool {
         showsCallHistory && !app.calls.history(for: conversationID).isEmpty
     }
 
     private var callHistoryUnsettled: Bool {
+        // Loading only. An errored load used to count as unsettled
+        // forever, so a message-less direct chat whose call history
+        // failed never reached its starter/empty state: the thread
+        // body fell through to an empty scroll view and sat blank,
+        // looking stuck (2027-01-01 regression pass). The error
+        // itself is carried by callHistoryErrorBanner, with its
+        // own retry.
         showsCallHistory
-            && (app.calls.historyLoadingConversationIDs.contains(conversationID)
-                || app.calls.historyErrorByConversation[conversationID] != nil)
+            && app.calls.historyLoadingConversationIDs.contains(conversationID)
     }
 
     @ViewBuilder
@@ -3008,8 +3244,35 @@ struct ConversationView: View {
         }
         }
         .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.2), value: app.messaging.threadState[conversationID])
+        .overlay(alignment: .bottom) {
+            if tempoPullStage != .idle && !showTempoSlider {
+                TempoPullIndicator(stage: tempoPullStage)
+                    .padding(.bottom, 14)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if showTempoSlider {
+                TempoDurationSliderOverlay(
+                    peerName: headerTitle,
+                    isStarting: tempoStarting,
+                    onStart: { stop in
+                        startTempoFromThread(duration: stop.serverDuration)
+                    },
+                    onCancel: {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                            showTempoSlider = false
+                        }
+                    }
+                )
+                .transition(.opacity)
+            }
+        }
         }
     }
+
+
 
     /// Roadmap #21: a one-time, dismissible card that names the hidden chat gestures and their
     /// visible alternative (touch and hold / VoiceOver actions), with a link to Gesture settings.
@@ -3026,6 +3289,7 @@ struct ConversationView: View {
                 // A little room under the newest bubble; the composer's safe-area inset (which tracks
                 // the keyboard) does the rest, so no big dead gap above the composer.
                 .contentMargins(.bottom, 12, for: .scrollContent)
+                .scrollBounceBehavior(.always, axes: .vertical)
                 .scrollDismissesKeyboard(.interactively)
                 .modulaSoftScrollEdge()
                 // Hold-to-react: the thread must not scroll under the focused bubble / reaction bar.
@@ -3043,6 +3307,13 @@ struct ConversationView: View {
                     if label != floatingDay { floatingDay = label }
                 }
                 .onScrollPhaseChange { _, phase in
+                    let touching = phase == .interacting || phase == .tracking
+                    if touching {
+                        tempoPullInteracting = true
+                    } else if tempoPullInteracting {
+                        tempoPullInteracting = false
+                        commitTempoPull()
+                    }
                     if phase.isScrolling {
                         floatingDayHide?.cancel()
                         if !showsFloatingDay, !isAtBottom { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { showsFloatingDay = true } }
@@ -3080,9 +3351,23 @@ struct ConversationView: View {
 
     private func withThreadGeometry<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
         content
-                .onScrollGeometryChange(for: Bool.self) { geo in
-                    geo.contentOffset.y + geo.containerSize.height >= geo.contentSize.height + geo.contentInsets.bottom - 80
-                } action: { _, atBottom in
+                // Bottom test from the visible rect, which already accounts for the
+                // top and bottom safe-area insets (composer). The old offset formula
+                // ignored the bottom inset, so a thread resting at its end — and any
+                // short thread that cannot scroll at all — read as "not at bottom"
+                // and showed the jump-to-latest chevron.
+                .onScrollGeometryChange(for: ThreadBottomGeometry.self) { geo in
+                    let visible = geo.visibleRect
+                    let scrollable = geo.contentSize.height > visible.height + 1
+                    let distance = geo.contentSize.height + geo.contentInsets.bottom - visible.maxY
+                    return ThreadBottomGeometry(atBottom: !scrollable || distance <= 80,
+                                                awayFromBottom: scrollable && distance > 120)
+                } action: { _, geometry in
+                    let away = geometry.awayFromBottom
+                    if away != isAwayFromBottom {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { isAwayFromBottom = away }
+                    }
+                    let atBottom = geometry.atBottom
                     guard atBottom != isAtBottom else { return }
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
                         isAtBottom = atBottom
@@ -3096,19 +3381,74 @@ struct ConversationView: View {
                 } action: { _, nearTop in
                     if nearTop { prefetchOlderIfNeeded(y: 0, items: items, proxy: proxy) }
                 }
+                .onScrollGeometryChange(for: TempoPullStage.self) { geo in
+                    guard canStartTempoFromThread, !showTempoSlider else { return .idle }
+                    let maxOffset = max(0, geo.contentSize.height - geo.containerSize.height) - geo.contentInsets.top
+                    let bottomOverscroll = max(0, geo.contentOffset.y - maxOffset)
+                    return TempoPullStage.resolve(pull: bottomOverscroll)
+                } action: { previous, next in
+                    guard tempoPullInteracting, !tempoStarting, next != tempoPullStage else { return }
+                    let crossedSnap = (!previous.isSnapped && next.isSnapped) || (previous != .sliderReady && next == .sliderReady)
+                    tempoPullStage = next
+                    if crossedSnap {
+                        HapticEngine.shared.play(.selection)
+                    }
+                }
+
+    }
+
+    private var canStartTempoFromThread: Bool {
+        guard let peer = headerPeer, !peer.handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if conversation?.isTempo == true { return false }
+        if conversation?.kind == .group { return false }
+        return true
+    }
+
+    private func commitTempoPull() {
+        let stage = tempoPullStage
+        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85)) {
+            tempoPullStage = .idle
+        }
+        switch stage {
+        case .idle, .drawing:
+            break
+        case .tempoReady:
+            startTempoFromThread(duration: .oneHour)
+        case .sliderReady:
+            withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84)) {
+                showTempoSlider = true
+            }
+        }
+    }
+
+    private func startTempoFromThread(duration: TempoDuration) {
+        guard let handle = headerPeer?.handle.trimmingCharacters(in: .whitespacesAndNewlines),
+              !handle.isEmpty,
+              !tempoStarting else { return }
+        tempoStarting = true
+        Task {
+            defer { tempoStarting = false }
+            if let created = await app.messaging.startTempoConversation(handle: handle, duration: duration) {
+                showTempoSlider = false
+                app.navigation.push(.messages(.conversation(created.id)))
+            } else {
+                ModulaToastCenter.shared.show(
+                    app.messaging.actionError ?? "Couldn't start this Tempo Chat.",
+                    symbol: "timer.slash", tone: .error)
+            }
+        }
     }
 
     private func withThreadLifecycle<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
         content
-                // First open always lands on the newest message (2026-12-03, item 13).
-                // The first unread is still computed — it renders the "New messages"
-                // divider and powers the "First unread" jump button — but it no longer
-                // scrolls on appear. (Roadmap #03's open-at-first-unread is superseded
-                // by this decision.)
+                // First open lands on the first unread message when the chat has
+                // unread incoming messages, otherwise on the newest message
+                // (Andrei, 2026-12-21; supersedes the 2026-12-03 newest-only rule).
+                // The first unread also renders the "New messages" divider.
                 .onAppear {
                     guard !resolvedUnread else { return }
                     resolvedUnread = true
-                    firstUnreadID = app.messaging.firstUnreadLocally(in: conversationID)
+                    firstUnreadID = openingUnreadAnchor(items: items, conversation: conversation)
                     if firstUnreadID == nil, let last = items.last?.id {
                         app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration)
                     }
@@ -3118,16 +3458,30 @@ struct ConversationView: View {
                 }
                 // Follow the conversation only when the reader is already at the end or just sent:
                 // never yank someone reading history (respect for the user's place = control).
-                // First page on screen (cache, fixture or network): start at the newest message,
+                // First page on screen (cache, fixture or network): start at the first
+                // unread message, or at the newest message when there is none,
                 // without animation, exactly once.
                 .task(id: items.isEmpty) {
                     guard !items.isEmpty, !didInitialScroll, jumpTarget == nil else { return }
                     didInitialScroll = true
                     _ = autoScroll.observe(ids: items.map(\.id))
                     ModulaSignpost.end("ChatOpen", conversationID)
+                    if !resolvedUnread {
+                        resolvedUnread = true
+                        firstUnreadID = openingUnreadAnchor(items: items, conversation: conversation)
+                    } else if firstUnreadID == nil {
+                        firstUnreadID = openingUnreadAnchor(items: items, conversation: conversation)
+                    }
+                    let unread = firstUnreadID
                     try? await Task.sleep(for: .milliseconds(30))
                     var t = Transaction(); t.disablesAnimations = true
-                    withTransaction(t) { if let last = items.last?.id { proxy.scrollTo(last, anchor: .bottom) } }
+                    withTransaction(t) {
+                        if let unread, items.contains(where: { $0.id == unread }) {
+                            proxy.scrollTo(unread, anchor: .top)
+                        } else if !items.isEmpty {
+                            proxy.scrollTo(Self.threadBottomID, anchor: .bottom)
+                        }
+                    }
                 }
                 .onChange(of: items.map(\.id)) { _, ids in
                     // Find 491: genuinely new tail IDs, each once. A
@@ -3320,6 +3674,12 @@ struct ConversationView: View {
                                 .id("messages.typing")
                                 .transition(.opacity)
                         }
+                        // Bottom sentinel: scrolling here (anchor .bottom) rests the newest
+                        // message / typing dots above the composer stack with breathing room.
+                        Color.clear
+                            .frame(height: 14)
+                            .id(Self.threadBottomID)
+                            .accessibilityHidden(true)
                     }
                     // 16 pt side margins (bubbles keep their own max width, so nothing clips).
                     .padding(.horizontal, 16)
@@ -3393,15 +3753,32 @@ struct ConversationView: View {
     @ViewBuilder
     private func jumpControl(items: [Message], proxy: ScrollViewProxy) -> some View {
         if !composerBusy {
-            if autoScroll.isPaused || !isAtBottom {
+            if threadScrollsAway(items: items) {
                 let count = autoScroll.newCount
                 let liftsAboveFirstUnread = firstUnreadID != nil && count > 0
-                ModulaFloatingPill(title: count > 0 ? "\(count) new — Latest" : (autoScroll.isPaused ? "Latest" : nil),
-                                   symbol: "arrow.down", prominent: count > 0, compact: true, identifier: "messages.jumpToLatest") {
+                // Chevron-only circular Liquid Glass button; a count badge replaces the "Latest" text.
+                Button {
                     autoScroll.resume()
                     scrollToLatest(items, proxy: proxy)
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
+                        .modulaGlass(in: Circle(), interactive: true, specular: true)
+                        .overlay(alignment: .topTrailing) {
+                            if count > 0 {
+                                ModulaUnreadIndicator(count: count, tone: .accent, maximum: 99)
+                                    .scaleEffect(0.8)
+                                    .offset(x: 6, y: -6)
+                                    .accessibilityHidden(true)
+                            }
+                        }
                 }
-                .padding(.bottom, liftsAboveFirstUnread ? 56 : 6)
+                .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
+                .accessibilityIdentifier("messages.jumpToLatest")
+                .padding(.bottom, liftsAboveFirstUnread ? 56 : 10)
                 .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
                 .accessibilityLabel(count > 0 ? "\(count) new messages. Jump to latest" : "Jump to latest message")
             } else if !items.isEmpty {
@@ -3519,10 +3896,30 @@ struct ConversationView: View {
         }
     }
 
+    static let threadBottomID = "messages.thread.bottom"
+
+    /// Jump-to-latest shows only when the thread can scroll and the reader
+    /// has moved up away from the end (see the geometry reader above).
+    private func threadScrollsAway(items: [Message]) -> Bool {
+        !items.isEmpty && (isAwayFromBottom || (autoScroll.isPaused && !isAtBottom))
+    }
+
+    /// Where a freshly opened chat should land: the first unread incoming
+    /// message after this device's read anchor. When no local anchor exists
+    /// yet but the inbox says the chat has N unread, the Nth-from-last
+    /// incoming message starts the unread block.
+    private func openingUnreadAnchor(items: [Message], conversation: Conversation?) -> MessageID? {
+        if let local = app.messaging.firstUnreadLocally(in: conversationID) { return local }
+        guard let unread = conversation?.unreadCount, unread > 0 else { return nil }
+        let incoming = items.filter { !$0.isOwn && !$0.isDeleted }
+        guard !incoming.isEmpty else { return nil }
+        return incoming[max(0, incoming.count - unread)].id
+    }
+
     private func scrollToLatest(_ items: [Message], proxy: ScrollViewProxy) {
-        guard let last = items.last?.id else { return }
+        guard !items.isEmpty else { return }
         withAnimation(ModulaMotion.animation(.contentTransition, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-            proxy.scrollTo(last, anchor: .bottom)
+            proxy.scrollTo(Self.threadBottomID, anchor: .bottom)
         }
     }
 
@@ -3555,8 +3952,6 @@ struct ConversationView: View {
                     app.navigation.flash("Message sent", symbol: "arrow.uturn.backward", actionTitle: "Undo") {
                         Task { await app.messaging.unsend(sent) }
                     }
-                } else {
-                    IslandSendEffect.shared.fire("Message sent", accent: app.appearance.liveAccent)
                 }
             }
             return
@@ -3615,8 +4010,6 @@ struct ConversationView: View {
                 app.navigation.flash("Message sent", symbol: "arrow.uturn.backward", actionTitle: "Undo") {
                     Task { await app.messaging.unsend(sent) }
                 }
-            } else {
-                IslandSendEffect.shared.fire("Message sent", accent: app.appearance.liveAccent)
             }
         }
     }
@@ -3978,7 +4371,7 @@ struct ConversationView: View {
 
     @ViewBuilder
     private func unreadJump(proxy: ScrollViewProxy) -> some View {
-        if let target = firstUnreadID, !isAtBottom {
+        if let target = firstUnreadID, threadScrollsAway(items: app.messaging.messages(for: conversationID)) {
             Button {
                 HapticEngine.shared.play(.selection)
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
@@ -4149,14 +4542,15 @@ struct IdentifiedMessageID: Identifiable {
     let id: MessageID
 }
 
+struct ThreadBottomGeometry: Equatable {
+    var atBottom: Bool
+    var awayFromBottom: Bool
+}
+
 struct BottomAnchorIfNeeded: ViewModifier {
     var pinned: Bool
     func body(content: Content) -> some View {
-        if pinned {
-            content.defaultScrollAnchor(.bottom)
-        } else {
-            content
-        }
+        content.defaultScrollAnchor(pinned ? .bottom : nil)
     }
 }
 
@@ -5043,8 +5437,11 @@ struct MessageBubble: View {
         .accessibilityIdentifier("messages.bubble.\(message.id)")
     }
 
+    private enum SwipeAxis { case horizontal, vertical }
     @State private var replyOffset: CGFloat = 0
     @State private var timeReveal: CGFloat = 0
+    @State private var swipeAxis: SwipeAxis?
+    @State private var replyThresholdCrossed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let replyThreshold: CGFloat = 64
     private static let timeRevealMax: CGFloat = 56
@@ -5066,24 +5463,47 @@ struct MessageBubble: View {
     /// thread still scrolls vertically; under Reduce Motion the bubble doesn't follow
     /// the finger but the gesture still quotes the message.
     private var swipeToReply: some Gesture {
-        DragGesture(minimumDistance: 18)
+        DragGesture(minimumDistance: 14)
             .onChanged { value in
-                guard abs(value.translation.width) > abs(value.translation.height) * 1.6 else { return }
-                if value.translation.width < 0 {
-                    timeReveal = max(value.translation.width, -Self.timeRevealMax)
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if swipeAxis == nil {
+                    if abs(dx) > 10 || abs(dy) > 10 {
+                        swipeAxis = abs(dx) > abs(dy) * 1.35 ? .horizontal : .vertical
+                    } else {
+                        return
+                    }
+                }
+                guard swipeAxis == .horizontal else { return }
+                if dx < 0 {
+                    replyOffset = 0
+                    replyThresholdCrossed = false
+                    timeReveal = max(dx, -Self.timeRevealMax)
                     return
                 }
+                timeReveal = 0
                 guard ModulaPreferences.swipeToReply else { return }
-                if !reduceMotion { replyOffset = min(value.translation.width, Self.replyThreshold * 1.3) }
+                let clamped = min(dx, Self.replyThreshold * 1.3)
+                if !reduceMotion { replyOffset = clamped }
+                let crossed = dx >= Self.replyThreshold
+                if crossed && !replyThresholdCrossed {
+                    replyThresholdCrossed = true
+                    HapticEngine.shared.play(.selection)
+                } else if !crossed && replyThresholdCrossed {
+                    replyThresholdCrossed = false
+                }
             }
             .onEnded { value in
-                if timeReveal != 0 {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { timeReveal = 0 }
-                }
-                let triggered = ModulaPreferences.swipeToReply
+                let wasHorizontal = swipeAxis == .horizontal
+                let triggered = wasHorizontal
+                    && ModulaPreferences.swipeToReply
                     && value.translation.width >= Self.replyThreshold
-                    && abs(value.translation.width) > abs(value.translation.height) * 1.6
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { replyOffset = 0 }
+                swipeAxis = nil
+                replyThresholdCrossed = false
+                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
+                    timeReveal = 0
+                    replyOffset = 0
+                }
                 if triggered { onAction(.init(id: "reply", title: "Reply")) }
             }
     }
@@ -5262,19 +5682,30 @@ private struct MessageBubbleInteractions<Swipe: Gesture>: ViewModifier {
     var swipe: Swipe
     var onAction: (ModulaContextAction) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isPressing = false
+
     func body(content: Content) -> some View {
         if !enabled {
             content
         } else if focusable {
             content
-                .onTapGesture(count: 2, perform: onDoubleTap)
+                .scaleEffect(isPressing && !reduceMotion ? 0.975 : 1.0)
+                .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.80), value: isPressing)
                 .onTapGesture(count: 1, perform: onTap)
-                .onLongPressGesture(minimumDuration: 0.35, perform: onLongPress)
+                .simultaneousGesture(TapGesture(count: 2).onEnded { onDoubleTap() })
+                .onLongPressGesture(minimumDuration: 0.30, perform: {
+                    isPressing = false
+                    onLongPress()
+                }, onPressingChanged: { pressing in
+                    isPressing = pressing
+                    if pressing { HapticEngine.shared.play(.selection) }
+                })
                 .simultaneousGesture(swipe)
         } else {
             content
-                .onTapGesture(count: 2, perform: onDoubleTap)
                 .onTapGesture(count: 1, perform: onTap)
+                .simultaneousGesture(TapGesture(count: 2).onEnded { onDoubleTap() })
                 .simultaneousGesture(swipe)
                 .modulaContextMenu(actions: actions, onSelect: onAction)
         }
@@ -6958,6 +7389,7 @@ struct DirectMessageView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var resolving = true
+    @State private var showsDirectFailureHint = true
     @State private var composerFocused = false
     @State private var pendingStickers: [PendingChatSticker] = []
     @State private var pendingGif: PendingChatGif?
@@ -7004,7 +7436,25 @@ struct DirectMessageView: View {
             } else {
                 newChat
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        VStack(spacing: 0) {
+                            if showsDirectFailureHint, !resolving,
+                               pending.contains(where: { $0.delivery == .failed }) {
+                                Text("Not sent — tap the message to try again.")
+                                    .font(.caption).foregroundStyle(.red)
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                                    .padding(.horizontal, ModulaLayout.contentInset)
+                                    .padding(.bottom, 6)
+                                    .accessibilityIdentifier("messages.direct.failed")
+                                    .transition(.opacity)
+                            }
+                            composer
+                        }
+                    }
+                    // Leaving the new chat (back to Chats, or replaced by the real
+                    // thread) drops the hint, so it can never linger over the list.
+                    .onDisappear { showsDirectFailureHint = false }
+                    .onAppear { showsDirectFailureHint = true }
             }
         }
         .navigationTitle(name)
@@ -7109,7 +7559,8 @@ struct DirectMessageView: View {
                 draftText = ""
                 Task {
                     if let conversation = await app.messaging.startDirect(handle: handle, viewer: viewer, text: text) {
-                        IslandSendEffect.shared.fire("Message sent", accent: app.appearance.liveAccent)
+                        // First message: no centre-screen "Message sent" card. The starter
+                        // crossfades into the thread and the new bubble springs in.
                         open(conversation)
                     }
                 }
@@ -7271,7 +7722,7 @@ struct DirectMessageView: View {
                         app.navigation.push(.profile(handle, .overview))
                         HapticEngine.shared.play(.navigation)
                     } label: {
-                        Label("View profile", systemImage: "person.crop.circle")
+                        Label("View identity", systemImage: "person.crop.circle")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
                     }
@@ -7293,12 +7744,9 @@ struct DirectMessageView: View {
                         .onTapGesture { if message.delivery == .failed { retry(message) } }
                         .accessibilityHint(message.delivery == .failed ? "Not sent. Double tap to retry." : "")
                     }
-                    if pending.contains(where: { $0.delivery == .failed }) {
-                        Text("Not sent — tap the message to try again.")
-                            .font(.caption).foregroundStyle(.red)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                            .accessibilityIdentifier("messages.direct.failed")
-                    }
+                    // The failure hint lives in the composer stack above the input
+                    // (see `composer`), never at the end of the scroll content where
+                    // it could slide under the composer and the bottom dock.
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.vertical, 12)

@@ -320,6 +320,8 @@ struct PostDetailView: View {
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var post: SocialPost?
+    /// The feed's copy of this post, if it was already loaded there.
+    private var cachedPost: SocialPost? { app.posts.post(id: postID) }
     @State private var loadError: String?
     @State private var isLoading = true
     @State private var focusComposerRequest = 0
@@ -474,11 +476,11 @@ struct PostDetailView: View {
     @ViewBuilder
     private var rootDestination: some View {
         Group {
-                if isLoading && post == nil {
+                if isLoading && post == nil && cachedPost == nil {
                     skeleton
-                } else if let loadError, post == nil {
+                } else if let loadError, post == nil, cachedPost == nil {
                     unavailable(loadError)
-                } else if let base = post {
+                } else if let base = post ?? cachedPost {
                     let resolved = app.posts.resolved(base)
                     PostCommentsView(
                         postID: postID,
