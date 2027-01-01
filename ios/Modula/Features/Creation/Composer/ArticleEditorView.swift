@@ -200,21 +200,6 @@ struct ArticleEditorView: View {
                         if store.publishedPost != nil { dismiss() }
                     }
                 }
-                .font(.headline)
-                .foregroundStyle(app.appearance.liveAccent)
-                .disabled(!store.isValid || store.isPublishing || store.accountChangedDuringPublish)
-                .accessibilityIdentifier("article.editor.saveChanges")
-            } else {
-                Button(store.isPublishing ? "Publishing…" : "Publish") {
-                    Task {
-                        await store.publish()
-                        if store.publishedPost != nil { dismiss() }
-                    }
-                }
-                .font(.headline)
-                .foregroundStyle(app.appearance.liveAccent)
-                .disabled(!store.isValid || store.isPublishing || store.accountChangedDuringPublish)
-                .accessibilityIdentifier("article.editor.publish")
             }
             .font(.headline)
             .foregroundStyle(app.appearance.liveAccent)
