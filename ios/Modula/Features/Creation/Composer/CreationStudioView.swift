@@ -1750,7 +1750,7 @@ struct CreationStudioView: View {
                             // first with hidden tools out. Lens and More are
                             // pinned, so customising can never lock a person
                             // out of who-sees-this or the way back.
-                            ForEach(dockStore.prefs(for: dockScope).ordered(availableToolIDs(store)), id: \.self) { toolID in
+                            ForEach(dockStore.prefs(for: dockScope).ordered(PostPresentationPreferences.shared.orderedEnabledComposerToolIDs(from: availableToolIDs(store))), id: \.self) { toolID in
                                 dockTool(toolID, store, accent: accent)
                             }
                             barIcon("eye", "Who sees this", id: "compose.tool.lens", accent: accent) {

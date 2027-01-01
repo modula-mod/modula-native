@@ -266,6 +266,7 @@
 		R50100000000000000000053 /* MonetisationSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000053 /* MonetisationSheets.swift */; };
 		R50100000000000000001219 /* MoneyGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000001219 /* MoneyGateTests.swift */; };
 		R50100000000000000001218 /* MoneyViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000001218 /* MoneyViews.swift */; };
+		R50100000000000000005501 /* DimonDevnetPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000005501 /* DimonDevnetPanel.swift */; };
 		R50100000000000000001217 /* MoneyCapability.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000001217 /* MoneyCapability.swift */; };
 		R50100000000000000000054 /* CreatorDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000054 /* CreatorDashboardView.swift */; };
 		Q50100000000000000000006 /* SettingsServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = Q40100000000000000000006 /* SettingsServiceTests.swift */; };
@@ -1310,6 +1311,7 @@
 		R40100000000000000000053 /* MonetisationSheets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MonetisationSheets.swift; path = Features/Monetisation/MonetisationSheets.swift; sourceTree = "<group>"; };
 		R40100000000000000001219 /* MoneyGateTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MoneyGateTests.swift; sourceTree = "<group>"; };
 		R40100000000000000001218 /* MoneyViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MoneyViews.swift; path = Features/Monetisation/MoneyViews.swift; sourceTree = "<group>"; };
+		R40100000000000000005501 /* DimonDevnetPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DimonDevnetPanel.swift; path = Features/Dimon/DimonDevnetPanel.swift; sourceTree = "<group>"; };
 		R40100000000000000001217 /* MoneyCapability.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MoneyCapability.swift; path = Features/Monetisation/MoneyCapability.swift; sourceTree = "<group>"; };
 		R40100000000000000000054 /* CreatorDashboardView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorDashboardView.swift; path = Features/Monetisation/CreatorDashboardView.swift; sourceTree = "<group>"; };
 		Q40100000000000000000006 /* SettingsServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsServiceTests.swift; sourceTree = "<group>"; };
@@ -2895,6 +2897,7 @@
 				R40100000000000000000052 /* MonetisationService.swift */,
 				R40100000000000000000053 /* MonetisationSheets.swift */,
 				R40100000000000000001218 /* MoneyViews.swift */,
+				R40100000000000000005501 /* DimonDevnetPanel.swift */,
 				R40100000000000000001217 /* MoneyCapability.swift */,
 				R40100000000000000000054 /* CreatorDashboardView.swift */,
 				CS1000000000000000000001 /* CreatorStudioView.swift */,
@@ -4191,6 +4194,7 @@
 				R50100000000000000000052 /* MonetisationService.swift in Sources */,
 				R50100000000000000000053 /* MonetisationSheets.swift in Sources */,
 				R50100000000000000001218 /* MoneyViews.swift in Sources */,
+				R50100000000000000005501 /* DimonDevnetPanel.swift in Sources */,
 				R50100000000000000001217 /* MoneyCapability.swift in Sources */,
 				R50100000000000000000054 /* CreatorDashboardView.swift in Sources */,
 				CS2000000000000000000001 /* CreatorStudioView.swift in Sources */,

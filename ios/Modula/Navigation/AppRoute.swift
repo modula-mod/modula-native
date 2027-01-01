@@ -231,6 +231,8 @@ enum AppearanceSettingsRoute: String, CaseIterable, Codable, Hashable {
     case tabBar = "tab-bar"
     /// Engagement & Swipes: post action row and post swipe actions.
     case engagement
+    /// Post & Media presentation: feed card density, media framing, and composer quick-actions.
+    case postPresentation = "post-presentation"
     case appIcon = "app-icon", density, motion, haptics, contrastTransparency = "contrast-transparency"
     case iconStyle = "icon-style", interfaceShape = "interface-shape", moduleBranding = "module-branding"
     case preview
@@ -243,6 +245,7 @@ enum FeatureSettingsRoute: String, CaseIterable, Codable, Hashable { case root, 
 enum UpdateSettingsRoute: String, CaseIterable, Codable, Hashable { case root, channel, stable, unstable, versionLock = "version-lock" }
 enum DeveloperSettingsRoute: String, CaseIterable, Codable, Hashable {
     case root, runtime, modules, network, featureFlags = "feature-flags", environment, components, diagnostics, intelligence
+    case dimon
     case nodus, nodusChat = "nodus-chat", nodusKnowledge = "nodus-knowledge"
     case nodusMemory = "nodus-memory", nodusLearning = "nodus-learning"
     case nodusModel = "nodus-model", nodusSearch = "nodus-search"

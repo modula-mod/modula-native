@@ -155,7 +155,8 @@ enum PostMediaAspectPolicy {
         items: [PostMediaAspectItem],
         containerWidth: CGFloat,
         context: PostMediaAspectContext,
-        clearance: PostMediaChromeClearance = .zero
+        clearance: PostMediaChromeClearance = .zero,
+        heightScale: CGFloat = 1.0
     ) -> PostMediaAspectPlan {
         let width = containerWidth > 0 && containerWidth.isFinite ? containerWidth : 390
         guard let first = items.first else {
@@ -165,16 +166,18 @@ enum PostMediaAspectPolicy {
                 trailingClearance: 0, itemSizes: [])
         }
 
-        if items.count == 1, let ratio = first.ratio, fillRatios.contains(ratio) {
-            // Exact aspect, full width, chrome overlaid as designed.
-            let height = width / ratio
-            return PostMediaAspectPlan(
-                mode: .singleFill, containerWidth: width, stageHeight: height,
-                mediaHeight: height, topClearance: 0, bottomClearance: 0,
-                trailingClearance: 0, itemSizes: [CGSize(width: width, height: height)])
-        }
+        let cap = mediaHeightCap(width: width, context: context, clearance: clearance, heightScale: heightScale)
 
-        let cap = mediaHeightCap(width: width, context: context, clearance: clearance)
+        if items.count == 1, let ratio = first.ratio, fillRatios.contains(ratio) {
+            let height = width / ratio
+            if context != .feed || height <= cap {
+                // Exact aspect, full width, chrome overlaid as designed.
+                return PostMediaAspectPlan(
+                    mode: .singleFill, containerWidth: width, stageHeight: height,
+                    mediaHeight: height, topClearance: 0, bottomClearance: 0,
+                    trailingClearance: 0, itemSizes: [CGSize(width: width, height: height)])
+            }
+        }
 
         if items.count == 1 {
             let ratio = first.ratio ?? unknownRatio
@@ -232,14 +235,16 @@ enum PostMediaAspectPolicy {
     private static func mediaHeightCap(
         width: CGFloat,
         context: PostMediaAspectContext,
-        clearance: PostMediaChromeClearance
+        clearance: PostMediaChromeClearance,
+        heightScale: CGFloat = 1.0
     ) -> CGFloat {
+        let clampedScale = max(0.65, min(1.2, heightScale))
         let media: CGFloat
         let stage: CGFloat
         switch context {
         case .feed:
-            media = min(500, max(340, width * 1.32))
-            stage = 700
+            media = min(500, max(340, width * 1.32)) * clampedScale
+            stage = 700 * clampedScale
         case .detail:
             media = min(600, max(400, width * 1.55))
             stage = 820
@@ -407,14 +412,15 @@ struct PostMediaAspectContainer<Content: View>: View {
     let items: [PostMediaAspectItem]
     var context: PostMediaAspectContext = .feed
     var clearance: PostMediaChromeClearance = .zero
+    var heightScale: CGFloat = 1.0
     @ViewBuilder var content: (PostMediaAspectPlan) -> Content
 
     var body: some View {
-        PostMediaAspectStageLayout(items: items, context: context, clearance: clearance) {
+        PostMediaAspectStageLayout(items: items, context: context, clearance: clearance, heightScale: heightScale) {
             GeometryReader { proxy in
                 content(PostMediaAspectPolicy.plan(
                     items: items, containerWidth: proxy.size.width,
-                    context: context, clearance: clearance))
+                    context: context, clearance: clearance, heightScale: heightScale))
                 .frame(width: proxy.size.width, height: proxy.size.height)
             }
         }
@@ -425,11 +431,12 @@ private struct PostMediaAspectStageLayout: Layout {
     let items: [PostMediaAspectItem]
     let context: PostMediaAspectContext
     let clearance: PostMediaChromeClearance
+    let heightScale: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 390
         let plan = PostMediaAspectPolicy.plan(
-            items: items, containerWidth: width, context: context, clearance: clearance)
+            items: items, containerWidth: width, context: context, clearance: clearance, heightScale: heightScale)
         return CGSize(width: width, height: plan.stageHeight)
     }
 

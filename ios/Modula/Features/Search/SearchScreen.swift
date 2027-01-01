@@ -616,7 +616,7 @@ private struct SearchScreenContent: View {
                 }
             )
         } else if hit.entityType == "post", let post = hit.post {
-            SharedFeedPostCard(post: post.asSocialPost(), identifierPrefix: "search")
+            SearchPostResultRow(post: post.asSocialPost(), hit: hit)
         } else if hit.entityType == "topic", let topic = hit.topic {
             // Full width like the post / module results around it (was a lone 168 pt card).
             DiscoverTopicCard(topic: topic, fillsWidth: true, highlightQuery: SearchQuerySyntax.term(query)) {
@@ -1024,6 +1024,23 @@ private struct SearchScreenContent: View {
     }
 }
 
+
+/// A post result. The search hit has no media URL, so the row loads the
+/// full post once into shared post state; `SharedFeedPostCard` then shows
+/// the cached copy with its media, avatar and engagement.
+private struct SearchPostResultRow: View {
+    let post: SocialPost
+    let hit: SearchHit
+    @Environment(AppEnvironment.self) private var app
+
+    var body: some View {
+        SharedFeedPostCard(post: post, identifierPrefix: "search")
+            .task(id: post.id) {
+                guard SearchPostHydration.shouldLoadFullPost(hit: hit, cached: app.posts.post(id: post.id)) else { return }
+                _ = try? await app.postActions.loadServerPost(id: post.id)
+            }
+    }
+}
 
 /// One Moliboo hit: glossy figure (never clipped), name, personality and a Premium lock when gated.
 private struct SearchMolibooRow: View {

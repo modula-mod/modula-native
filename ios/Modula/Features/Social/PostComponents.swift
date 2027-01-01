@@ -77,9 +77,10 @@ struct PostCard: View {
         }
         let usesRail = showsActionRail && layout.prefersActionRail && !dynamicTypeSize.isAccessibilitySize
             && ModulaPostLayoutPolicy.canOverlayActionRail(aspectRatio: ratio)
-        VStack(alignment: .leading, spacing: 10 * app.appearance.density.spacingScale) {
+        let feedScale = app.appearance.density.spacingScale * PostPresentationPreferences.shared.feedCardDensity.standardSpacingMultiplier
+        VStack(alignment: .leading, spacing: 10 * feedScale) {
             ZStack(alignment: .trailing) {
-                VStack(alignment: .leading, spacing: 10 * app.appearance.density.spacingScale) {
+                VStack(alignment: .leading, spacing: 10 * feedScale) {
                     PostHeader(
                         post: post,
                         showsCompactAuthor: showsCompactAuthor,

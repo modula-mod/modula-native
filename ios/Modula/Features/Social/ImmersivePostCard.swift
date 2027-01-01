@@ -606,7 +606,8 @@ struct ImmersivePostCard: View {
         PostMediaAspectContainer(
             items: pages.map(PostMediaAspectItem.init),
             context: isDetail ? .detail : .feed,
-            clearance: mediaClearance(canonical, pages: pages)
+            clearance: mediaClearance(canonical, pages: pages),
+            heightScale: isDetail ? 1.0 : PostPresentationPreferences.shared.feedCardDensity.mediaHeightScale
         ) { plan in
             // Detail's hero is a dark stage; the frameless feed is the
             // canvas itself -- a preserved picture gets no black bands.
@@ -717,7 +718,7 @@ struct ImmersivePostCard: View {
                     coordinator: videoCoordinator,
                     onExpand: { viewer = ImmersiveViewerItem(attachment: attachment, gallery: gallery) },
                     height: nil,
-                    cornerRadius: isDetail && fillsFrame ? 0 : 16,
+                    cornerRadius: isDetail ? (fillsFrame ? 0 : 16) : PostPresentationPreferences.shared.mediaFraming.videoCornerRadius,
                     immersive: true,
                     preservesAspect: true,
                     disclosures: post.disclosures
@@ -728,7 +729,7 @@ struct ImmersivePostCard: View {
                 .frame(width: size.width, height: size.height)
             } else {
                 PostMediaAspectImage(attachment: attachment, displaySize: size,
-                                     fillsFrame: fillsFrame, cornerRadius: isDetail && fillsFrame ? 0 : ModulaRadius.postMedia)
+                                     fillsFrame: fillsFrame, cornerRadius: isDetail ? (fillsFrame ? 0 : ModulaRadius.postMedia) : PostPresentationPreferences.shared.mediaFraming.imageCornerRadius)
                     .scaleEffect(pinchScale)
                     .animation(calm ? nil : .interactiveSpring(response: 0.28, dampingFraction: 0.82), value: pinchScale)
                     .contentShape(Rectangle())
@@ -1735,10 +1736,12 @@ struct ImmersivePostCard: View {
     /// renderers, gestures and action closures, so scroll, swipe, paging,
     /// pinch, double-tap and the reaction picker behave as they did.
     private func framelessFeed(_ canonical: ModulaPost, pages: [ModulaAttachment]) -> some View {
-        VStack(spacing: 0) {
+        let presentation = PostPresentationPreferences.shared
+        let density = presentation.feedCardDensity
+        return VStack(spacing: 0) {
             HStack(alignment: .top, spacing: FramelessFeedPostPolicy.columnSpacing) {
                 feedAvatar
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: density.contentSpacing) {
                     feedByline
                     feedContextLine(canonical)
                     feedContent(canonical, pages: pages)
@@ -1747,9 +1750,9 @@ struct ImmersivePostCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, FramelessFeedPostPolicy.horizontalInset)
-            .padding(.top, FramelessFeedPostPolicy.topInset)
-            .padding(.bottom, 4)
+            .padding(.horizontal, presentation.mediaFraming == .edgeToEdge ? 4 : FramelessFeedPostPolicy.horizontalInset)
+            .padding(.top, density.topInset)
+            .padding(.bottom, density.bottomInset)
             Divider()
         }
         .environment(\.modulaFramelessFeedPost, true)
@@ -1760,7 +1763,7 @@ struct ImmersivePostCard: View {
             ModulaAvatar(
                 initials: post.author?.initials ?? "M",
                 url: post.author?.avatarURL,
-                size: FramelessFeedPostPolicy.avatarSize,
+                size: PostPresentationPreferences.shared.feedCardDensity.avatarSize,
                 name: post.author?.displayName
             )
             .frame(width: 44, height: 44)
@@ -1910,7 +1913,7 @@ struct ImmersivePostCard: View {
     @ViewBuilder
     private func feedContent(_ canonical: ModulaPost, pages: [ModulaAttachment]) -> some View {
         let hasText = post.text?.isEmpty == false
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: PostPresentationPreferences.shared.feedCardDensity.mediaStackSpacing) {
             if post.article != nil {
                 ArticleCard(post: post) { articleReader = post }
                     .frame(maxWidth: .infinity, alignment: .leading)

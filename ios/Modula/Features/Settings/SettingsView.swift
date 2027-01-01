@@ -1284,6 +1284,7 @@ struct SettingsView: View {
             iconStyle: label(a.iconStyle.rawValue),
             interfaceShape: label(a.interfaceShape.rawValue),
             tabCount: a.tabBar.count,
+            postPresentation: PostPresentationPreferences.shared.summary,
             dataSaver: ModulaPreferences.dataSaver,
             feedMode: feedMode,
             videoQuality: videoQuality,
@@ -3313,5 +3314,413 @@ struct FinanceDiscoverySheet: View {
             .padding(20)
         }
         .task { if !app.catalogue.loaded { await app.catalogue.load() } }
+    }
+}
+
+
+// MARK: - Post & Media presentation (Settings › Appearance › Post & Media)
+
+/// Settings › Appearance › Post & Media.
+/// Matches the Liquid Glass look and feel of Custom navigation, with a live
+/// miniature preview of feed card density, media framing, and composer tools.
+struct PostPresentationSettingsView: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(ModulaPreferences.Key.networkAutoplayVideos) private var autoplayVideos = true
+    @State private var prefs = PostPresentationPreferences.shared
+    @State private var noticeText: String?
+
+    private var animation: Animation? {
+        reduceMotion ? nil : .snappy
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                livePreviewSection
+                feedDensityCard
+                mediaPresentationCard
+                composerQuickActionsCard
+                restoreButton
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 32)
+        }
+        .scrollIndicators(.hidden)
+        .modulaSoftScrollEdge()
+        .modulaCanvas()
+        .navigationTitle("Post & Media")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    // MARK: - Live Miniature Preview
+
+    private var livePreviewSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Live preview")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                Spacer()
+                Text(prefs.summary)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
+                    .accessibilityIdentifier("post-presentation.summary")
+            }
+
+            PostPresentationLivePreview(
+                density: prefs.feedCardDensity,
+                framing: prefs.mediaFraming,
+                enabledActions: prefs.enabledComposerActions,
+                accent: app.appearance.liveAccent,
+                fontDesign: app.appearance.fontDesign
+            )
+            .animation(animation, value: prefs.feedCardDensity)
+            .animation(animation, value: prefs.mediaFraming)
+            .animation(animation, value: prefs.enabledComposerActions)
+        }
+    }
+
+    // MARK: - Feed Card Density
+
+    private var feedDensityCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Feed card density")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+
+            VStack(alignment: .leading, spacing: 12) {
+                ModulaSegmentedControl(
+                    segments: FeedCardDensity.allCases.map { .init(id: $0, title: $0.title) },
+                    selection: Binding(
+                        get: { prefs.feedCardDensity },
+                        set: { next in
+                            HapticEngine.shared.play(.selection)
+                            withAnimation(animation) { prefs.feedCardDensity = next }
+                        }
+                    )
+                )
+                .accessibilityIdentifier("post-presentation.density")
+
+                Text(prefs.feedCardDensity.subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false, neverClear: true)
+        }
+    }
+
+    // MARK: - Media Presentation
+
+    private var mediaPresentationCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Media presentation")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Framing")
+                        .font(.subheadline.weight(.semibold))
+                    ModulaSegmentedControl(
+                        segments: PostMediaFraming.allCases.map { .init(id: $0, title: $0.title) },
+                        selection: Binding(
+                            get: { prefs.mediaFraming },
+                            set: { next in
+                                HapticEngine.shared.play(.selection)
+                                withAnimation(animation) { prefs.mediaFraming = next }
+                            }
+                        )
+                    )
+                    .accessibilityIdentifier("post-presentation.framing")
+
+                    Text(prefs.mediaFraming.subtitle)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Divider()
+
+                Toggle(isOn: Binding(
+                    get: { autoplayVideos },
+                    set: { next in
+                        HapticEngine.shared.play(.selection)
+                        autoplayVideos = next
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Autoplay feed videos")
+                            .font(.subheadline.weight(.medium))
+                        Text("Off means feed videos wait until you tap to play.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("post-presentation.autoplay")
+            }
+            .padding(16)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false, neverClear: true)
+        }
+    }
+
+    // MARK: - Composer Quick-Actions
+
+    private var composerQuickActionsCard: some View {
+        let order = prefs.composerActionOrder
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Composer quick-actions")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                Spacer()
+                Text("\(prefs.enabledComposerActions.count) of \(order.count)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(spacing: 0) {
+                ForEach(Array(order.enumerated()), id: \.element.id) { index, action in
+                    if index > 0 { Divider().padding(.vertical, 6) }
+                    composerActionRow(action, index: index, total: order.count)
+                }
+            }
+            .padding(16)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false, neverClear: true)
+
+            if let noticeText {
+                Text(noticeText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .transition(.opacity)
+            }
+
+            Text("Audience, Moliboo desk, and More stay pinned in the composer bar so nothing becomes unreachable.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func composerActionRow(_ action: ComposerQuickAction, index: Int, total: Int) -> some View {
+        let isEnabled = prefs.isComposerActionEnabled(action)
+        return HStack(spacing: 12) {
+            Image(systemName: action.symbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(isEnabled ? app.appearance.liveAccent : .secondary)
+                .frame(width: 26)
+
+            Text(action.title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(isEnabled ? Color.primary : Color.secondary)
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 4) {
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    withAnimation(animation) {
+                        prefs.moveComposerAction(action, direction: -1)
+                    }
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(index > 0 ? Color.secondary : Color.secondary.opacity(0.35))
+                .disabled(index == 0)
+                .accessibilityLabel("Move \(action.title) earlier")
+
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    withAnimation(animation) {
+                        prefs.moveComposerAction(action, direction: 1)
+                    }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(index < total - 1 ? Color.secondary : Color.secondary.opacity(0.35))
+                .disabled(index == total - 1)
+                .accessibilityLabel("Move \(action.title) later")
+            }
+
+            Toggle(action.title, isOn: Binding(
+                get: { prefs.isComposerActionEnabled(action) },
+                set: { next in
+                    let changed = prefs.setComposerAction(action, enabled: next)
+                    if changed {
+                        noticeText = nil
+                        HapticEngine.shared.play(.selection)
+                    } else {
+                        noticeText = "Keep at least one quick-action enabled in the composer bar."
+                    }
+                }
+            ))
+            .labelsHidden()
+            .accessibilityLabel("Show \(action.title) in composer")
+            .accessibilityIdentifier("post-presentation.composer.\(action.rawValue)")
+        }
+        .frame(minHeight: 36)
+    }
+
+    // MARK: - Restore Defaults
+
+    private var restoreButton: some View {
+        let isDefault = prefs.isDefault && autoplayVideos
+        return Button {
+            HapticEngine.shared.play(.selection)
+            withAnimation(animation) {
+                prefs.reset()
+                autoplayVideos = true
+                noticeText = nil
+            }
+        } label: {
+            Label("Restore to default", systemImage: "arrow.counterclockwise")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: Capsule(), interactive: true, neverClear: true)
+        .disabled(isDefault)
+        .opacity(isDefault ? 0.45 : 1)
+        .accessibilityIdentifier("post-presentation.restore")
+    }
+}
+
+/// Live miniature feed card + composer toolbar preview for Post & Media settings.
+private struct PostPresentationLivePreview: View {
+    let density: FeedCardDensity
+    let framing: PostMediaFraming
+    let enabledActions: [ComposerQuickAction]
+    let accent: Color
+    let fontDesign: Font.Design
+
+    @Environment(\.colorScheme) private var scheme
+
+    private var previewMediaHeight: CGFloat {
+        switch density {
+        case .cozy: 108
+        case .balanced: 92
+        case .compact: 72
+        }
+    }
+
+    private var previewMediaRadius: CGFloat {
+        framing == .rounded ? 12 : 0
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Miniature feed post card
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 10) {
+                    Circle()
+                        .fill(accent.opacity(0.22))
+                        .overlay {
+                            Image(systemName: "person.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(accent)
+                        }
+                        .frame(width: density.avatarSize * 0.85, height: density.avatarSize * 0.85)
+
+                    VStack(alignment: .leading, spacing: density.contentSpacing * 0.75) {
+                        HStack(spacing: 5) {
+                            Text("modula")
+                                .font(.system(.subheadline, design: fontDesign, weight: .semibold))
+                            Text("· Just now")
+                                .font(.system(.caption, design: fontDesign))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Image(systemName: "ellipsis")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Color.primary.opacity(0.18))
+                                .frame(height: 8)
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Color.primary.opacity(0.12))
+                                .frame(width: 170, height: 8)
+                        }
+
+                        LinearGradient(
+                            colors: [
+                                accent.opacity(scheme == .dark ? 0.55 : 0.38),
+                                accent.opacity(scheme == .dark ? 0.22 : 0.16)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .frame(height: previewMediaHeight)
+                        .clipShape(RoundedRectangle(cornerRadius: previewMediaRadius, style: .continuous))
+                        .overlay(alignment: .bottomLeading) {
+                            Label(framing.title, systemImage: framing == .rounded ? "rectangle.inset.filled" : "rectangle")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.black.opacity(0.45), in: Capsule())
+                                .padding(8)
+                        }
+
+                        HStack(spacing: 16) {
+                            Image(systemName: "heart")
+                            Image(systemName: "bubble.right")
+                            Image(systemName: "arrow.2.squarepath")
+                            Image(systemName: "bookmark")
+                            Spacer()
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, framing == .edgeToEdge ? 6 : 12)
+                .padding(.top, density.topInset + 2)
+                .padding(.bottom, density.bottomInset + 4)
+            }
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false, neverClear: true)
+
+            // Miniature composer quick-actions bar
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(enabledActions) { action in
+                        Image(systemName: action.symbol)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(accent)
+                            .frame(width: 30, height: 30)
+                    }
+                    Divider().frame(height: 16)
+                    Image(systemName: "ellipsis")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 30)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+            }
+            .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Composer preview with \(enabledActions.count) quick actions")
+        }
     }
 }

@@ -79,6 +79,7 @@ struct AppearanceSettingsView: View {
                 accentSection(store)
                 brandingSection(store)
                 navigationSection(store)
+                postPresentationSection
                 typeLayoutSection(store)
                 glassMotionSection(store)
                 progressWritingSection(store)
@@ -172,7 +173,7 @@ struct AppearanceSettingsView: View {
     /// Where a focused route lands on the one page.
     static func anchor(for focus: AppearanceSettingsRoute) -> String? {
         switch focus {
-        case .root, .tabBar, .appIcon, .preview, .engagement: nil
+        case .root, .tabBar, .postPresentation, .appIcon, .preview, .engagement: nil
         case .theme, .darkStyle: "appearance.theme"
         case .accent: "appearance.accent"
         case .typography: "appearance.typography"
@@ -636,6 +637,37 @@ struct AppearanceSettingsView: View {
         .accessibilityHint("Choose the actions under posts and what swiping a post does")
         .accessibilityIdentifier("appearance.engagement")
       }
+    }
+
+    /// Settings › Appearance › Post & Media (feed card density, media framing, composer quick-actions).
+    private var postPresentationSection: some View {
+        let prefs = PostPresentationPreferences.shared
+        return Button {
+            app.navigation.open(.settings(.appearance(.postPresentation)))
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "rectangle.stack")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Post & Media").font(.headline)
+                    Text(prefs.summary)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(16)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .accessibilityHint("Customise feed card density, media framing and composer tools")
+        .accessibilityIdentifier("appearance.post-presentation")
     }
 
 
