@@ -1,6 +1,32 @@
 import SwiftUI
 import UIKit
 
+/// Metrics for Home's top progressive blur (restored 2027-01-01):
+/// solid behind the status area and the toolbar, fading only below
+/// them -- the same measurement SettingsTopBlur makes for Settings'
+/// chrome, minus the pinned search capsule Home does not have.
+enum HomeTopBlur {
+    static let navigationBarHeight: CGFloat = 44
+    /// The fade below the chrome, and only below it.
+    static let fade: CGFloat = 28
+
+    static func chromeHeight(safeTop: CGFloat) -> CGFloat {
+        safeTop + navigationBarHeight
+    }
+
+    static func totalHeight(safeTop: CGFloat) -> CGFloat {
+        chromeHeight(safeTop: safeTop) + fade
+    }
+
+    /// `ModulaEdgeBlur.solid` is a fraction of the blur's whole height:
+    /// the ramp starts exactly where the chrome ends.
+    static func solidFraction(safeTop: CGFloat) -> CGFloat {
+        let total = totalHeight(safeTop: safeTop)
+        guard total > 0 else { return 0 }
+        return chromeHeight(safeTop: safeTop) / total
+    }
+}
+
 /// Pure sizing/threshold maths for Home's feed picker and tabs-away
 /// pill (2026-12-15 liquid QA), so the panel fits its real rows and
 /// the pill never shares a band with visible tabs. Unit-tested.
@@ -358,13 +384,12 @@ struct HomeView: View {
             .scrollPosition($scrollPosition)
             .scrollDisabled(feedPickerOpen)
             .accessibilityHidden(feedPickerOpen)
-            // The system scroll edge owns header legibility (2026-12-15
-            // liquid QA): Home used to hide it and draw a 34 pt custom
-            // edge blur instead, which was too weak to protect the
-            // wordmark over dark media and sat as a second translucent
-            // layer under the toolbar glass. One edge treatment, Apple's,
-            // designed for exactly the glass bar above it.
-            .modulaSoftScrollEdge()
+            // The system soft edge is hidden at the top: Home draws
+            // its own progressive blur there (the ModulaEdgeBlur
+            // overlay on the page below -- the same component Settings
+            // and Profile use), and the two never stack. The shell's
+            // stack-level treatment still owns the bottom edge.
+            .modulaCustomScrollEdge(.top)
             // Explicit on Home's own scroll view, not only inherited from
             // the tab stack: the accessory strip (Tools / Modules /
             // Quick, one swipeable bar) plus the tab capsule are reserved
@@ -448,6 +473,28 @@ struct HomeView: View {
         // shelf as the page moved under it. It lives in its own
         // in-flow dock strip now (the moliboo section), so no scroll
         // position or Stories state can put a control under it.
+        // Home's top progressive blur (restored 2027-01-01 -- Andrei's
+        // phone verdict on 5829bc7d: "the top on home is not progressive
+        // blur"). The 2026-12-15 liquid QA swapped Home's own progressive
+        // edge blur for Apple's system soft edge; the soft edge is not
+        // the progressive blur, is not matched to the theme canvas
+        // (Apple offers no tint) and renders nothing before iOS 26.
+        // The theme-matched ModulaEdgeBlur every other top surface uses
+        // is back: solid behind the whole chrome (status area +
+        // toolbar), fading only below it. Feed branch only: the Board
+        // keeps its own header treatment.
+        .overlay(alignment: .top) {
+            if !showsBoard {
+                let safeTop = ProfileFullBleedMetrics.windowSafeAreaTop
+                ModulaEdgeBlur(
+                    edge: .top,
+                    extendsIntoSafeArea: false,
+                    solid: HomeTopBlur.solidFraction(safeTop: safeTop)
+                )
+                .frame(height: HomeTopBlur.totalHeight(safeTop: safeTop))
+                .ignoresSafeArea(edges: .top)
+            }
+        }
         .overlay { homeFeedPickerHeader }
         .sheet(isPresented: $editingHome) {
             Group {
@@ -485,9 +532,10 @@ struct HomeView: View {
         }
         // Clean canvas (2026-12-14): no ambient colour wash behind the feed.
         .modulaCanvas()
-        // No .modulaSoftScrollEdge() here: the ScrollView above already applies it, and a
-        // second application on the whole page re-anchors the bottom fade away from the
-        // scroll view's bottom edge (the blur "jumping up" over content). One anchor only.
+        // No scroll-edge effect on the whole page: the ScrollView above owns the top
+        // edge (its progressive-blur overlay), and a second application here would
+        // re-anchor the bottom fade away from the scroll view's bottom edge (the blur
+        // "jumping up" over content). One anchor only.
         // No system title on a feed: the wordmark in the leading
         // item is the title, and a centred text title beside it
         // would be the double header the video showed ghosting.
