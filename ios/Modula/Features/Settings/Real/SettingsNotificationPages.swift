@@ -233,7 +233,7 @@ struct NotificationPreferenceRow: Equatable, Sendable, Identifiable {
     /// different `announcements` app preference in Digests.
     static let fromModula: [NotificationPreferenceRow] = [
         .init("adminAnnouncementEnabled", "Announcements in Activity",
-              "Modula operator announcements in Activity"),
+              "modula operator announcements in Activity"),
     ]
 
     static let modules: [NotificationPreferenceRow] = [
@@ -305,7 +305,7 @@ struct NotificationCategoriesView: View {
                     .disabled(!editable)
                 }
                 if scope == .social {
-                    SettingsGroup(title: "From Modula", subtitle: "This is only the Activity entry. Announcement push follows Push settings, and announcement messages in In-Mail and email are under Digests.") {
+                    SettingsGroup(title: "From modula", subtitle: "This is only the Activity entry. Announcement push follows Push settings, and announcement messages in In-Mail and email are under Digests.") {
                         SettingsToggleCard {
                             ForEach(NotificationPreferenceRow.fromModula) { row in toggleRow(row) }
                         }
@@ -490,6 +490,15 @@ struct QuietHoursSettingsView: View {
         // different insets, and the whole page disabled when signed out.
         SettingsScrollCanvas {
             if let prefs = model.accountID == app.auth.account?.accountId ? model.preferences : nil {
+                SettingsHeroBanner(
+                    title: "Quiet Hours",
+                    subtitle: "Hold push notifications, digests and badges during your chosen window.",
+                    symbol: "moon.fill",
+                    showsTitle: false,
+                    badge: prefs.quietHours.enabled ? "Scheduled" : "Off",
+                    badgeSymbol: prefs.quietHours.enabled ? "moon.stars.fill" : "moon",
+                    badgeTint: prefs.quietHours.enabled ? nil : .secondary
+                )
                 SettingsGroup(
                     title: "Quiet hours",
                     subtitle: "While quiet hours are on, push is held and delivered when the window ends, no digest is emailed, and the Activity badge stays hidden — one window for everything, the same one as Settings → Notifications → Push. Saved to your account; times use \(prefs.quietHours.timezone)."
@@ -501,7 +510,9 @@ struct QuietHoursSettingsView: View {
                         ))
                         .accessibilityIdentifier("settings.quietHours.enabled")
                         if prefs.quietHours.enabled {
+                            SettingsDivider()
                             DatePicker("From", selection: timeBinding(prefs.quietHours.start) { clock in save(PushPreferencesModel.quietHoursPatch(start: clock)) }, displayedComponents: .hourAndMinute)
+                            SettingsDivider()
                             DatePicker("Until", selection: timeBinding(prefs.quietHours.end) { clock in save(PushPreferencesModel.quietHoursPatch(end: clock)) }, displayedComponents: .hourAndMinute)
                         }
                         if prefs.quietHours.timezone != TimeZone.current.identifier {

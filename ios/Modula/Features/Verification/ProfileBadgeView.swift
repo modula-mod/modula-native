@@ -160,7 +160,7 @@ struct ProfileBadgeClaimSheet: View {
                     }
                 }
                 Section {
-                    Text("This is a Modula badge record for this identity. It is not identity verification.")
+                    Text("This is a modula badge record for this identity. It is not identity verification.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -173,6 +173,6 @@ struct ProfileBadgeClaimSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+
     }
 }

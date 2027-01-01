@@ -315,7 +315,7 @@ struct ModulaReactionSummaryLabel: View {
                         .zIndex(Double(3 - index))
                 }
             }
-            if let text = ModulaCountFormat.compact(count) {
+            if EngagementPreferences.shared.showCounts, let text = ModulaCountFormat.compact(count) {
                 Text(text)
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(onMedia ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))

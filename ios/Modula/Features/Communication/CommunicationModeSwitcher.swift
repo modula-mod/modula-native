@@ -46,7 +46,7 @@ enum CommunicationMode: String, CaseIterable, Identifiable, Sendable {
     var blurb: String {
         switch self {
         case .chat: "Chats, folders and requests"
-        case .inMail: "Longer mail, in Modula"
+        case .inMail: "Longer mail, in modula"
         case .voice: "Calls, contacts and keypad"
         }
     }
@@ -173,7 +173,7 @@ struct CommunicationModeSwitcher: View {
         } label: {
             VStack(spacing: 3) {
                 ZStack(alignment: .topTrailing) {
-                    Image(systemName: dockState.mode.selectedSymbol)
+                    Image(systemName: isSelected ? dockState.mode.selectedSymbol : dockState.mode.symbol)
                         .font(.system(size: 19, weight: .semibold))
                     if CommunicationUnread.total(app: app) > 0 {
                         ModulaUnreadIndicator(count: CommunicationUnread.total(app: app), tone: .accent, maximum: 99)
@@ -193,7 +193,7 @@ struct CommunicationModeSwitcher: View {
                         .rotationEffect(.degrees(dockState.switcherOpen ? 180 : 0))
                 }
             }
-            .foregroundStyle(Color.primary)
+            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
             .frame(maxWidth: .infinity, minHeight: 52)
             .background {
                 ZStack {

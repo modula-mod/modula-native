@@ -38,15 +38,27 @@ struct SettingsSecurityCenter: View {
 
     var body: some View {
         let lock = app.appLock.settings
+        let passkeyOn = activePasskeys?.isEmpty == false
+        let recoveryOn = recoveryRemaining.map { $0 > 0 } ?? false
+        let activeCount = [passkeyOn, recoveryOn, lock.enabled].filter { $0 }.count
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Security Centre", subtitle: "Sign-in methods, recovery, devices and this iPhone's lock.", symbol: "lock.shield.fill", showsTitle: false)
-            SettingsGroup(title: "Overview", subtitle: "A green check means that protection is on. Each section below explains what it does and how to change it.") {
+            SettingsHeroBanner(
+                title: "Security Centre",
+                subtitle: "Sign-in methods, recovery codes, signed-in devices and this iPhone’s lock.",
+                symbol: "lock.shield.fill",
+                showsTitle: false,
+                badge: activeCount == 3 ? "All 3 active" : "\(activeCount) of 3 active",
+                badgeSymbol: activeCount == 3 ? "checkmark.shield.fill" : "shield.lefthalf.filled",
+                badgeTint: activeCount == 3 ? .green : nil
+            )
+            SettingsGroup(title: "Overview", subtitle: "A green check means that protection is active.") {
                 SettingsToggleCard {
                     statusRow("Passkeys", value: activePasskeys.map { $0.isEmpty ? "None" : "\($0.count)" } ?? "…",
-                              symbol: "person.badge.key.fill", good: (activePasskeys?.isEmpty == false))
-                    statusRow("Recovery codes", value: recoverySummary, symbol: "key.horizontal.fill", good: recoveryRemaining.map { $0 > 0 } ?? false)
+                              symbol: "person.badge.key.fill", good: passkeyOn)
+                    SettingsDivider()
+                    statusRow("Recovery codes", value: recoverySummary, symbol: "key.horizontal.fill", good: recoveryOn)
+                    SettingsDivider()
                     statusRow("App Lock", value: lock.enabled ? "On" : "Off", symbol: "lock.fill", good: lock.enabled)
-            
                 }
             }
             SettingsGroup(title: "Passkeys", subtitle: "Passkeys let you sign in with Face ID instead of a password. Removing one signs that passkey out everywhere. ") {
@@ -131,7 +143,7 @@ struct SettingsSecurityCenter: View {
                 }
             }
             SettingsAPIFootnote(text: appleMessage ?? (appleConfigured == false
-                                 ? "Modula's server hasn't turned on Sign in with Apple yet. When it does, you can link your Apple ID here."
+                                 ? "modula's server hasn't turned on Sign in with Apple yet. When it does, you can link your Apple ID here."
                                  : "Link your Apple ID so you can sign in with one tap. Your password keeps working."))
             SettingsGroup(title: "Recovery codes") {
                 SettingsToggleCard {
@@ -172,17 +184,17 @@ struct SettingsSecurityCenter: View {
                 }
                 .padding(.vertical, ModulaSpacing.xs)
             }
-            SettingsGroup(title: "This iPhone", subtitle: "App Lock protects Modula on this device only. Login alerts for new sign-ins aren't available yet.") {
+            SettingsGroup(title: "This iPhone", subtitle: "App Lock protects modula on this device only. Login alerts for new sign-ins aren't available yet.") {
                 VStack(spacing: 0) {
-                    ModulaListRow(title: "App Lock", subtitle: "Hide Modula behind Face ID or a passcode", symbol: "lock.fill", action: {
+                    ModulaListRow(title: "App Lock", subtitle: "Hide modula behind Face ID or a passcode", symbol: "lock.fill", action: {
                         app.navigation.open(.settings(.privacy(.appLock)))
                     }, style: .settingsTile, value: lock.enabled ? "On" : "Off")
                     SettingsDivider()
-                    ModulaListRow(title: "Face ID / Touch ID", subtitle: "Unlock Modula with biometrics", symbol: "faceid", action: {
+                    ModulaListRow(title: "Face ID / Touch ID", subtitle: "Unlock modula with biometrics", symbol: "faceid", action: {
                         app.navigation.open(.settings(.privacy(.biometrics)))
                     }, style: .settingsTile, value: lock.biometricsEnabled ? "On" : "Off")
                     SettingsDivider()
-                    ModulaListRow(title: "Change password", subtitle: "Your Modula account password", symbol: "key.fill", action: {
+                    ModulaListRow(title: "Change password", subtitle: "Your modula account password", symbol: "key.fill", action: {
                         app.navigation.open(.settings(.account(.password)))
                     }, style: .settingsTile)
                 }

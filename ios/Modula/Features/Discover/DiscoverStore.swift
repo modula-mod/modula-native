@@ -228,7 +228,7 @@ final class DiscoverStore {
                 let page = try await repository.modules(cursor: cursor)
                 guard generation == scopeGenerations[.modules, default: 0] else { return }
                 let existing = Set(modules.items.map(\.id))
-                modules.items.append(contentsOf: page.items.filter { !existing.contains($0.id) })
+                modules.items.append(contentsOf: page.items.filter { !$0.isDiscoverPlaceholder && !existing.contains($0.id) })
                 modules.nextCursor = page.nextCursor
                 modules.loadState = .loaded
             } catch {
@@ -572,6 +572,7 @@ final class DiscoverStore {
 
     func visibleModules(installedIDs: Set<String>) -> [CatalogueProduct] {
         modules.items.filter { product in
+            if product.isDiscoverPlaceholder { return false }
             if modules.filter.installedOnly && !installedIDs.contains(product.id) { return false }
             if modules.filter.compatibleOnly && !product.installable { return false }
             if modules.filter.firstPartyOnly && !Self.isFirstParty(product) { return false }
@@ -898,9 +899,12 @@ final class DiscoverStore {
             async let dashboard = repository.dashboard()
             let page = try await modulesPage
             let featured = (try? await dashboard)?.featuredModules ?? []
-            modules.items = page.items
+            let liveItems = page.items.filter { !$0.isDiscoverPlaceholder }
+            modules.items = liveItems
             modules.nextCursor = page.nextCursor
-            modules.featured = featured.compactMap { GreenfieldDiscoverRepository.resolve($0, in: page.items) }
+            modules.featured = featured
+                .compactMap { GreenfieldDiscoverRepository.resolve($0, in: liveItems) }
+                .filter { !$0.isDiscoverPlaceholder }
             modules.loadState = .loaded
             modules.lastRefresh = Date()
             actionError = nil

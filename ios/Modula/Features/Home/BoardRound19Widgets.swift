@@ -19,10 +19,9 @@ extension BoardWallpaper {
 }
 
 enum BoardEdges {
-    /// Blur height below the navigation bar (the blur also runs up behind the bar and status bar).
-    static let topBlurHeight: CGFloat = 30
-    /// Blur height above the tab bar (it also runs down behind the tab bar and home indicator).
-    static let bottomBlurHeight: CGFloat = 64
+    // Edge blur heights are no longer Board-specific: both Board edges use the
+    // shared ModulaEdgeBlur contract (held through the chrome, then
+    // ModulaEdgeBlur.restingFade).
     /// Room kept free under the last widget row so labels never sit under the page dots.
     static func bottomClearance(safeBottom: CGFloat, pages: Int) -> CGFloat {
         safeBottom + (pages > 1 ? 76 : 44)

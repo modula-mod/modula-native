@@ -37,7 +37,7 @@ struct GubicGameDetailView: View {
                     hero(game)
                     if self.game == nil {
                         Text(refreshFailed
-                             ? "Couldn't check the latest details. This is the list copy — installing waits until Modula can check."
+                             ? "Couldn't check the latest details. This is the list copy — installing waits until modula can check."
                              : "Checking the latest details…")
                             .font(.footnote).foregroundStyle(.secondary)
                             .accessibilityIdentifier("gubic.detail.freshness")

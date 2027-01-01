@@ -77,7 +77,7 @@ struct StoryAvatar: View {
                 MolibooEmptyArt(mood: .happy, size: (size - 2) * 0.4, animated: false)
                     .frame(width: size - 2, height: size - 2)
                     .clipShape(Circle())
-                    .background(Circle().fill(Color(hex: "#369CAA").opacity(0.10)))
+                    .background(Circle().fill(accent.opacity(0.10)))
             } else {
                 ModulaAvatar(initials: group.author.initials, url: group.author.avatarURL, size: size - 2)
             }
@@ -682,13 +682,41 @@ struct StoriesLiquidCell: View {
     @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .caption2) private var nameSize: CGFloat = 11
 
+    /// Portrait-first visual interpolation for intermediate drag frames:
+    /// settles to the exact same circle (p=0) and tall portrait card (p=1)
+    /// as StoriesLiquidMorph.geometry, while growing height ahead of width
+    /// during the pull so cells stretch gracefully into portrait cards and
+    /// never squash into awkward squares mid-drag.
     private var geometry: StoriesLiquidMorph.Geometry {
-        // No real preview and not your own card: the avatar is
-        // the subject. Your own centre is the plus's.
         let hero = kind != .create && group?.isOwn != true
             && previewURL == nil && previewText == nil
-        return StoriesLiquidMorph.geometry(progress: progress, labelHeight: labelHeight,
-                                           avatar: hero ? .hero : .corner)
+        let p = min(max(progress, 0), 1)
+        var g = StoriesLiquidMorph.geometry(progress: p, labelHeight: labelHeight,
+                                            avatar: hero ? .hero : .corner)
+        guard p > 0 && p < 1 else { return g }
+        let label = max(labelHeight, 12)
+        let collapsedHeight = StoriesLiquidMorph.circleDiameter + 5 + label
+        let expandedHeight = StoriesLiquidMorph.cardHeight + max(0, label - 16)
+        let heightT = 1 - pow(1 - p, 1.55)
+        let widthT = pow(p, 0.85)
+        let bodyW = StoriesLiquidMorph.lerp(StoriesLiquidMorph.circleDiameter, StoriesLiquidMorph.cardWidth, widthT)
+        let bodyH = StoriesLiquidMorph.lerp(StoriesLiquidMorph.circleDiameter, expandedHeight, heightT)
+        let cellW = StoriesLiquidMorph.lerp(68, StoriesLiquidMorph.cardWidth, widthT)
+        let cellH = StoriesLiquidMorph.lerp(collapsedHeight, expandedHeight, heightT)
+        g.cellWidth = cellW
+        g.cellHeight = cellH
+        g.bodyWidth = bodyW
+        g.bodyHeight = bodyH
+        g.bodyCenter = CGPoint(x: cellW / 2, y: bodyH / 2)
+        g.cornerRadius = min(StoriesLiquidMorph.lerp(StoriesLiquidMorph.circleDiameter / 2, 20, heightT), bodyW / 2)
+        g.nameCenterY = bodyH + StoriesLiquidMorph.lerp(5 + label / 2, -44, StoriesLiquidMorph.nameTuck(p))
+        g.subtitleCenterY = bodyH + StoriesLiquidMorph.lerp(5 + label, -19, StoriesLiquidMorph.subtitleTuck(p))
+        g.plusSize = StoriesLiquidMorph.lerp(20, 38, StoriesLiquidMorph.fade(p, from: 0.25, to: 0.92))
+        g.plusCenter = CGPoint(
+            x: StoriesLiquidMorph.lerp(57, bodyW / 2, widthT),
+            y: StoriesLiquidMorph.lerp(57, bodyH / 2, heightT)
+        )
+        return g
     }
     private var opaque: Bool {
         reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
@@ -793,8 +821,12 @@ struct StoriesLiquidCell: View {
         let colours: [Color] = switch treatment {
         case .photo, .identity:
             kind == .create
-                ? [Color(hex: "#3FA9B8"), Color(hex: "#1D6474"), Color(hex: "#14424F")]
-                : [Color(hex: "#2E8B9A"), Color(hex: "#1B5B74"), Color(hex: "#14344D")]
+                ? [accent.mix(with: .white, by: 0.10),
+                   accent.mix(with: .black, by: 0.24),
+                   accent.mix(with: .black, by: 0.46)]
+                : [accent.mix(with: .black, by: 0.08),
+                   accent.mix(with: .black, by: 0.30),
+                   accent.mix(with: .black, by: 0.52)]
         case .quiet:
             [palette.elevated, palette.surface]
         }
@@ -918,7 +950,7 @@ struct StoriesLiquidCell: View {
             // shell's own fill at rest: a black disc in the
             // middle of a dark card read as a hole.
             .foregroundStyle(Color.modulaOnPrimary.mix(
-                with: Color(hex: "#17505F"), by: Double(min(max(progress, 0), 1))))
+                with: accent.mix(with: .black, by: 0.35), by: Double(min(max(progress, 0), 1))))
             .frame(width: size, height: size)
             .background(Color.modulaPrimaryFill.mix(
                 with: .white, by: Double(min(max(progress, 0), 1))), in: Circle())
@@ -941,9 +973,9 @@ struct StoriesLiquidCell: View {
                 ? resting.mix(with: .white, by: Double(StoriesLiquidMorph.nameTuck(p)))
                 : palette.primary)
             .lineLimit(1)
-            .minimumScaleFactor(0.85)
+            .minimumScaleFactor(0.75)
             .truncationMode(.tail)
-            .frame(width: StoriesLiquidMorph.lerp(68, StoriesLiquidMorph.cardWidth - 16, p))
+            .frame(width: max(g.cellWidth - 10, 74))
             .position(x: g.cellWidth / 2, y: g.nameCenterY)
     }
 
@@ -984,6 +1016,9 @@ struct StoryTray: View {
     /// row -- is the tray exactly as it was, with no recognizer
     /// installed at all.
     var cardsExpanded: Binding<Bool>? = nil
+    /// Optional live morph progress (0...1) mirrored to the host header
+    /// so the chevron rotates smoothly in real time during a pull.
+    var morphLiveProgress: Binding<CGFloat>? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .caption2) private var morphLabelHeight: CGFloat = 16
@@ -1004,7 +1039,16 @@ struct StoryTray: View {
     private var morphs: Bool { cardsExpanded != nil && !compact }
     private var expanded: Bool { cardsExpanded?.wrappedValue ?? false }
     private var morphGeometry: StoriesLiquidMorph.Geometry {
-        StoriesLiquidMorph.geometry(progress: morphProgress, labelHeight: morphLabelHeight)
+        let p = min(max(morphProgress, 0), 1)
+        var g = StoriesLiquidMorph.geometry(progress: p, labelHeight: morphLabelHeight)
+        if p > 0 && p < 1 {
+            let label = max(morphLabelHeight, 12)
+            let collapsedHeight = StoriesLiquidMorph.circleDiameter + 5 + label
+            let expandedHeight = StoriesLiquidMorph.cardHeight + max(0, label - 16)
+            let heightT = 1 - pow(1 - p, 1.55)
+            g.cellHeight = StoriesLiquidMorph.lerp(collapsedHeight, expandedHeight, heightT)
+        }
+        return g
     }
 
     private var ownHandle: String? { app.auth.account?.primaryHandle.lowercased() }
@@ -1051,28 +1095,43 @@ struct StoryTray: View {
                     onChange: { translationY in
                         morphDragging = true
                         tapsSuppressedUntil = .distantFuture
-                        morphProgress = StoriesLiquidMorph.progress(
-                            translationY: translationY, wasExpanded: expanded)
+                        let towardsMorph = expanded ? -translationY : translationY
+                        let travelled = min(max(towardsMorph - StoriesLiquidMorph.activationDistance, 0), 76)
+                        let fraction = travelled / 76
+                        let next = expanded ? 1 - fraction : fraction
+                        morphProgress = next
+                        morphLiveProgress?.wrappedValue = next
                     },
                     onEnd: { translationY, velocityY, cancelled in
                         let wasExpanded = expanded
-                        let progress = StoriesLiquidMorph.progress(
-                            translationY: translationY, wasExpanded: wasExpanded)
-                        let settled = StoriesLiquidMorph.settlesExpanded(
-                            progress: progress, velocityY: velocityY,
-                            wasExpanded: wasExpanded, cancelled: cancelled)
+                        let towardsMorph = wasExpanded ? -translationY : translationY
+                        let travelled = min(max(towardsMorph - StoriesLiquidMorph.activationDistance, 0), 76)
+                        let fraction = travelled / 76
+                        let progress = wasExpanded ? 1 - fraction : fraction
+                        let settled: Bool
+                        if cancelled {
+                            settled = wasExpanded
+                        } else if velocityY >= 360 {
+                            settled = true
+                        } else if velocityY <= -360 {
+                            settled = false
+                        } else {
+                            settled = wasExpanded ? progress > 0.68 : progress >= 0.30
+                        }
                         morphDragging = false
                         tapsSuppressedUntil = Date().addingTimeInterval(0.4)
                         if settled == wasExpanded {
                             settleMorph(expanded: settled)
                         } else {
-                            // The onChange below springs it; springing
-                            // here as well restarted the same animation.
                             cardsExpanded?.wrappedValue = settled
                         }
                         if settled != wasExpanded { HapticEngine.shared.play(.selection) }
                     }))
-                .onAppear { morphProgress = expanded ? 1 : 0 }
+                .onAppear {
+                    let initial: CGFloat = expanded ? 1 : 0
+                    morphProgress = initial
+                    morphLiveProgress?.wrappedValue = initial
+                }
                 .onChange(of: expanded) { _, now in
                     // The heading's control, or a settle that has
                     // already sprung to the same place. Never under
@@ -1092,14 +1151,12 @@ struct StoryTray: View {
         let target: CGFloat = expanded ? 1 : 0
         guard !reduceMotion else {
             morphProgress = target
+            morphLiveProgress?.wrappedValue = target
             return
         }
-        // Critically damped: an overshooting spring only parked
-        // the clamped geometry at the end and wobbled the row
-        // height on its way back. Still interruptible -- a new
-        // settle or a finger simply takes the progress over.
         withAnimation(.spring(response: 0.38, dampingFraction: 1.0)) {
             morphProgress = target
+            morphLiveProgress?.wrappedValue = target
         }
     }
 
@@ -1256,7 +1313,7 @@ struct StoryTray: View {
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: morphs ? morphGeometry.plusSize * 0.48 : 12, weight: .bold))
-                .foregroundStyle(morphs ? Color(hex: "#17505F") : Color.modulaOnPrimary)
+                .foregroundStyle(morphs ? app.appearance.liveAccent.mix(with: .black, by: 0.35) : Color.modulaOnPrimary)
                 .frame(width: morphs ? morphGeometry.plusSize : 20,
                        height: morphs ? morphGeometry.plusSize : 20)
                 // White on the morphing card, as the create card's
@@ -2277,7 +2334,7 @@ struct StoryViewer: View {
                 if let media = item.media, media.canPlayVideo {
                     let attachment = ModulaAttachment(id: media.id, kind: .video, remoteURL: media.url, thumbnailURL: media.posterURL, duration: media.duration)
                     if expandedVideo == nil {
-                        ModulaVideoSurface(attachment: attachment, coordinator: videoCoordinator, onExpand: { expandedVideo = attachment })
+                        ModulaVideoSurface(attachment: attachment, coordinator: videoCoordinator, onExpand: { expandedVideo = attachment }, allowsAdaptiveHandoff: false)
                             .onAppear { didDisplay(item) }
                     }
                 } else {
@@ -3429,11 +3486,7 @@ enum StoryLayoutSharePolicy {
 }
 
 enum StoryMusicCatalog {
-    static let tracks: [(title: String, artist: String)] = [
-        ("Midnight Drive", "Modula FM"), ("Soft Focus", "Studio Waves"), ("Neon Pulse", "City Lights"),
-        ("Golden Hour", "Sunroom"), ("Low Battery", "Lo-Fi Lab"), ("Afterglow", "Night Bus"),
-        ("Paper Planes", "Loft Tapes"), ("Slow Motion", "Velvet Room"),
-    ]
+    static let tracks: [(title: String, artist: String)] = []
 }
 
 /// Speed: picked photos are decoded straight to the editor's working size with ImageIO, off the
@@ -4897,6 +4950,7 @@ struct StoryCreateView: View {
                 ), supportsOpacity: false)
                 .labelsHidden()
                 .frame(width: 30, height: 30)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 .accessibilityLabel("Custom colour or eyedropper")
                 ForEach(Self.palette, id: \.self) { hex in
                     Button {
@@ -5091,6 +5145,19 @@ struct StoryCreateView: View {
                 .padding(.vertical, 8)
                 .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
+            if StoryMusicCatalog.tracks.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "music.note")
+                        .font(.subheadline.weight(.semibold))
+                    Text("No tracks available yet — music library isn’t connected yet.")
+                        .font(.caption)
+                }
+                .foregroundStyle(.white.opacity(0.75))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 16)
+            } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(StoryMusicCatalog.tracks, id: \.title) { track in
@@ -5120,6 +5187,7 @@ struct StoryCreateView: View {
                 .padding(.horizontal, 16)
             }
             .modulaHorizontalRail()
+            }
         }
     }
 

@@ -2118,7 +2118,7 @@ struct PostCommentsView: View {
                     ModulaAvatar(initials: author.initials, url: author.avatarURL, size: avatarSize)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Open \(author.displayName)’s profile")
+                .accessibilityLabel("Open \(author.displayName)’s identity")
             } else {
                 Circle().fill(Color.primary.opacity(0.08)).frame(width: avatarSize, height: avatarSize)
             }

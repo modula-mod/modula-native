@@ -70,12 +70,12 @@ struct LegalDocumentView: View {
                         app.navigation.open(.settings(.about(other == .privacy ? .privacy : .terms)))
                     }, style: .settingsTile)
                     SettingsDivider()
-                    ModulaListRow(title: "Questions?", subtitle: "Open a case with the Modula team", symbol: "envelope", action: {
+                    ModulaListRow(title: "Questions?", subtitle: "Open a case with the modula team", symbol: "envelope", action: {
                         app.navigation.open(.settings(.help(.contact)))
                     }, style: .settingsTile)
                 }
             }
-            SettingsAPIFootnote(text: "This document is part of the app, so you can read it offline. A web copy will follow when Modula on the web launches.")
+            SettingsAPIFootnote(text: "This document is part of the app, so you can read it offline. A web copy will follow when modula on the web launches.")
         }
         .navigationTitle(document.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -92,7 +92,7 @@ struct LegalDocumentView: View {
                 VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     Text("Draft")
                         .font(.headline)
-                    Text("This is a working draft that describes how Modula works today. It hasn’t been finalised and may change before release.")
+                    Text("This is a working draft that describes how modula works today. It hasn’t been finalised and may change before release.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

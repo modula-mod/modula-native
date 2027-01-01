@@ -843,6 +843,60 @@ final class RNLocalImportHarnessTests: XCTestCase {
         try importBundle(bounded, descriptorData: try descriptor(id: "digital.example.book-0"))
     }
 
+    func testOpeningLocalImportCannotAlsoUninstallIt() throws {
+        let controller = activation()
+        let release = try importBundle(controller, descriptorData: try descriptor(
+            id: "digital.modula.open-test", permissions: ["diagnostics.ready", "settings.own"], collections: []))
+        let runtime = ModuleRuntimeController(manifests: [])
+        runtime.activation = controller
+        runtime.setAccount("one")
+        runtime.installationGate = { _ in .notInstalled }
+        let environment = ModuleEnvironment(colorScheme: "light", oled: false,
+                                            reduceMotion: false, textScale: 1)
+        var actions = RNLocalImportActions()
+        for placement in [RNContributionPlacement.module, .panel, .tab, .module] {
+            actions.open(release)
+            // Even if a List row dispatches both closures, the second loses.
+            actions.requestRemoval(release)
+            XCTAssertNil(actions.pendingRemoval)
+            let target = try XCTUnwrap(actions.opening)
+            XCTAssertTrue(target.isCurrent(accountID: runtime.accountID, activation: controller))
+            let session = try XCTUnwrap(runtime.prepare(moduleID: target.id, environment: environment,
+                                                        placement: placement))
+            XCTAssertTrue(session.canMountReactNative)
+            XCTAssertEqual(session.rnPackage?.distribution, .localDevelopment)
+            XCTAssertEqual(session.placement, placement)
+            runtime.unmount(session)
+            actions.opening = nil
+            let active = try XCTUnwrap(controller.active(accountID: "one", moduleId: release.moduleId))
+            XCTAssertEqual(try controller.store.frontendData(for: active), bundle)
+        }
+        try RNLocalImportHarness.remove(moduleID: release.moduleId, accountID: "one", activation: controller)
+        XCTAssertNil(controller.active(accountID: "one", moduleId: release.moduleId))
+    }
+
+    func testLocalRemovalCanBeCancelledAndCannotFollowAnAccountOrReleaseChange() throws {
+        let controller = activation()
+        let release = try importBundle(controller)
+        var actions = RNLocalImportActions()
+        actions.requestRemoval(release)
+        actions.open(release)
+        XCTAssertNil(actions.opening)
+        let target = try XCTUnwrap(actions.pendingRemoval)
+        XCTAssertTrue(target.isCurrent(accountID: "one", activation: controller))
+        XCTAssertFalse(target.isCurrent(accountID: nil, activation: controller))
+        XCTAssertFalse(target.isCurrent(accountID: "two", activation: controller))
+        actions.pendingRemoval = nil
+        actions.open(release)
+        XCTAssertEqual(actions.opening?.id, release.moduleId)
+        XCTAssertEqual(try controller.store.frontendData(for: release), bundle)
+        let replacement = bundle + Data("// update".utf8)
+        let current = try importBundle(controller, descriptorData: try descriptor(
+            sha256: RNContributionPreparer.digest(replacement)), bundleData: replacement)
+        XCTAssertFalse(target.isCurrent(accountID: "one", activation: controller))
+        XCTAssertEqual(try controller.store.frontendData(for: current), replacement)
+    }
+
     func testLocalImportOpensThroughTheOrdinaryGatesWithoutACatalogueInstallation() throws {
         let controller = activation()
         try importBundle(controller, descriptorData: try descriptor(

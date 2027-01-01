@@ -81,6 +81,12 @@ final class NavigationCoordinator {
     private(set) var pendingReturnRoute: AppRoute?
     /// Settings control to scroll to and briefly emphasize after search.
     var settingsFocusAnchor: String?
+    /// Tracks whether Home's inline composer prompt (with its own + button) is currently
+    /// visible on screen so the floating tab-bar + never duplicates it.
+    var isHomeInlineComposerVisible = true
+    /// Scroll-driven X-style bar collapse: shrinks the tab capsule to a leading
+    /// circle with the selected icon while keeping the detached identity button on the right.
+    var isTabBarCollapsed = false
     var currentRoute: AppRoute { paths[selectedTab]?.last ?? roots[selectedTab] ?? selectedTab.defaultRoute }
     var currentPath: String { RouteSerializer.serialize(currentRoute) }
 
@@ -839,11 +845,11 @@ enum ShellTabBarMetrics {
     /// Real gap between the tab capsule and the identity circle. The glass
     /// container's fusion spacing stays below this, or the two objects
     /// would visually merge back into one.
-    static let capsuleGap: CGFloat = ModulaSpacing.xs
+    static let capsuleGap: CGFloat = 10
     static let glassFusionSpacing: CGFloat = ModulaSpacing.xxs
     /// Gap above the bottom safe-area inset (never touching the home indicator).
     static let bottomOffset: CGFloat = ModulaSpacing.xs
-    static let capsuleInternalPadding: CGFloat = ModulaSpacing.xxs
+    static let capsuleInternalPadding: CGFloat = 6
     /// Fewer tabs shrink the capsule instead of stretching cells cavernous;
     /// this also caps the bar on iPad instead of running it full width.
     static let maximumCellWidth: CGFloat = 76
@@ -954,14 +960,18 @@ enum ShellTabBarMetrics {
     /// capsule takes only what its cells need (capped per cell), so a
     /// two-tab bar and an iPad bar stay floating objects, centred as a
     /// group with the identity still one gap away.
+    /// Tab capsule + detached trailing identity circle with a clear gap.
+    /// The capsule narrows to fit the visible tabs alongside the identity circle.
     static func layout(availableWidth: CGFloat, tabCount: Int, showsSpaces: Bool,
                        dynamicTypeSize: DynamicTypeSize = .large) -> Layout {
         let count = max(tabCount, 1)
         let identity = identityDiameter(for: dynamicTypeSize)
         let fixed = capsuleInternalPadding * 2 + (showsSpaces ? spacesWidth : 0)
-        let wanted = fixed + maximumCellWidth * CGFloat(count)
+        // Wider bar (Andrei, 2026-12-22): the capsule takes the available
+        // width up to the clear gap before the identity circle, so four
+        // tabs sit with wide even gaps like X instead of a short capsule.
         let allowed = max(availableWidth - capsuleGap - identity, fixed)
-        let capsule = min(wanted, allowed)
+        let capsule = allowed
         return Layout(capsuleWidth: capsule,
                       cellWidth: (capsule - fixed) / CGFloat(count),
                       identityDiameter: identity)
