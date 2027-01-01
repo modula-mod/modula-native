@@ -1894,3 +1894,377 @@ struct IslandSendLayer: View {
         .position(x: size.width / 2, y: size.height - 150)
     }
 }
+
+
+// MARK: - Dynamic Island Avatar Morph & Pull-Down Hero
+
+/// Pure geometry math for stretchy full-bleed identity headers:
+/// 1. Pull-down rubber-band hero avatar expansion (circle -> full-width edge-to-edge photo)
+/// 2. Scroll-up Telegram-style Dynamic Island metaball avatar absorption + nav title handoff
+enum ModulaIslandAvatarMorphMath {
+    struct PullDownHeroState: Equatable {
+        var isActive: Bool
+        var progress: CGFloat
+        var width: CGFloat
+        var height: CGFloat
+        /// Top edge relative to the header's local origin (which moves down by +pull in the ScrollView).
+        var localTopY: CGFloat
+        var cornerRadius: CGFloat
+        var ringOpacity: Double
+        var blendGradientOpacity: Double
+    }
+
+    struct IslandMorphState: Equatable {
+        var hasIsland: Bool
+        var isActive: Bool
+        var hidesInFlowAvatar: Bool
+        var progress: CGFloat
+        var diameter: CGFloat
+        var centerY: CGFloat
+        var islandTopY: CGFloat
+        var islandWidth: CGFloat
+        var islandHeight: CGFloat
+        var metaballOpacity: Double
+        var photoOpacity: Double
+        var photoDarken: Double
+        var settingsTitleOpacity: Double
+        var titleSwapProgress: CGFloat
+        var handleOpacity: Double
+    }
+
+    static func clamp(_ value: CGFloat, _ lower: CGFloat = 0, _ upper: CGFloat = 1) -> CGFloat {
+        min(max(value, lower), upper)
+    }
+
+    static func smoothstep(_ t: CGFloat) -> CGFloat {
+        let x = clamp(t)
+        return x * x * (3 - 2 * x)
+    }
+
+    static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
+        a + (b - a) * t
+    }
+
+    /// Computes the pull-down hero expansion frame from live rubber-band overscroll (pull >= 0).
+    static func pullDownHero(
+        pull: CGFloat,
+        restCoverHeight: CGFloat,
+        avatarSize: CGFloat,
+        containerWidth: CGFloat,
+        reduceMotion: Bool
+    ) -> PullDownHeroState {
+        let clampedPull = max(0, pull)
+        let active = !reduceMotion && clampedPull > 0.5 && containerWidth > avatarSize
+        guard active else {
+            return PullDownHeroState(
+                isActive: false,
+                progress: 0,
+                width: avatarSize,
+                height: avatarSize,
+                localTopY: restCoverHeight - avatarSize / 2,
+                cornerRadius: avatarSize / 2,
+                ringOpacity: 1,
+                blendGradientOpacity: 0
+            )
+        }
+        let progress = smoothstep(clampedPull / 110)
+        let width = lerp(avatarSize, containerWidth, progress)
+        let restTopScreenY = restCoverHeight - avatarSize / 2 + clampedPull
+        let restBottomScreenY = restCoverHeight + avatarSize / 2 + clampedPull
+        let targetBottomScreenY = restCoverHeight + avatarSize / 2 + 64 + clampedPull
+        let screenTopY = lerp(restTopScreenY, 0, progress)
+        let screenBottomY = lerp(restBottomScreenY, targetBottomScreenY, progress)
+        let height = max(avatarSize, screenBottomY - screenTopY)
+        return PullDownHeroState(
+            isActive: true,
+            progress: progress,
+            width: width,
+            height: height,
+            localTopY: screenTopY - clampedPull,
+            cornerRadius: (avatarSize / 2) * (1 - progress),
+            ringOpacity: Double(max(0, 1 - progress * 3)),
+            blendGradientOpacity: Double(progress)
+        )
+    }
+
+    /// Computes the scroll-up Dynamic Island metaball absorption state (scrollUp >= 0).
+    static func islandMorph(
+        scrollUp: CGFloat,
+        restAvatarCenterY: CGFloat,
+        avatarSize: CGFloat,
+        safeAreaTop: CGFloat,
+        containerWidth: CGFloat,
+        reduceMotion: Bool
+    ) -> IslandMorphState {
+        let metrics = IslandBannerMetrics.resolve(safeAreaTop: safeAreaTop, containerWidth: containerWidth)
+        let hasIsland = metrics.style == .island
+        let islandTopY = metrics.topPadding
+        let islandWidth = metrics.seedWidth
+        let islandHeight = metrics.seedHeight
+        let islandCenterY = islandTopY + islandHeight / 2
+
+        let morphStart: CGFloat = 12
+        let morphEnd = max(morphStart + 120, restAvatarCenterY - islandCenterY)
+        let rawProgress = clamp((scrollUp - morphStart) / (morphEnd - morphStart))
+
+        // Clear "Settings" early (0.12 -> 0.38) before the rising avatar enters the nav bar,
+        // and glide the identity name in only as the avatar finishes absorbing into the island (0.82 -> 0.98).
+        let settingsTitleOpacity = Double(1 - smoothstep((rawProgress - 0.12) / 0.26))
+        let titleSwapProgress = smoothstep((rawProgress - 0.82) / 0.16)
+        let handleOpacity = Double(1 - smoothstep((rawProgress - 0.15) / 0.45))
+
+        guard scrollUp > morphStart else {
+            return IslandMorphState(
+                hasIsland: hasIsland,
+                isActive: false,
+                hidesInFlowAvatar: false,
+                progress: 0,
+                diameter: avatarSize,
+                centerY: restAvatarCenterY,
+                islandTopY: islandTopY,
+                islandWidth: islandWidth,
+                islandHeight: islandHeight,
+                metaballOpacity: 0,
+                photoOpacity: 1,
+                photoDarken: 0,
+                settingsTitleOpacity: 1,
+                titleSwapProgress: 0,
+                handleOpacity: 1
+            )
+        }
+
+        let eased = smoothstep(rawProgress)
+        let diameter = lerp(avatarSize, hasIsland ? 26 : 38, eased)
+        let centerY = lerp(restAvatarCenterY - morphStart, islandCenterY, rawProgress)
+        let isActive = rawProgress < 1.0
+
+        if hasIsland && !reduceMotion {
+            let avatarTopY = centerY - diameter / 2
+            let islandBottomY = islandTopY + islandHeight
+            let gap = avatarTopY - islandBottomY
+            let metaballFadeIn = clamp((56 - gap) / 30)
+            let metaballFadeOut = clamp((1 - rawProgress) / 0.08)
+            let metaballOpacity = Double(metaballFadeIn * metaballFadeOut)
+            let photoDarken = Double(clamp((28 - gap) / 36))
+            let photoOpacity = max(0, 1 - photoDarken)
+            return IslandMorphState(
+                hasIsland: true,
+                isActive: isActive,
+                hidesInFlowAvatar: true,
+                progress: rawProgress,
+                diameter: diameter,
+                centerY: centerY,
+                islandTopY: islandTopY,
+                islandWidth: islandWidth,
+                islandHeight: islandHeight,
+                metaballOpacity: metaballOpacity,
+                photoOpacity: photoOpacity,
+                photoDarken: photoDarken,
+                settingsTitleOpacity: settingsTitleOpacity,
+                titleSwapProgress: titleSwapProgress,
+                handleOpacity: handleOpacity
+            )
+        } else {
+            return IslandMorphState(
+                hasIsland: hasIsland,
+                isActive: isActive,
+                hidesInFlowAvatar: true,
+                progress: rawProgress,
+                diameter: diameter,
+                centerY: centerY,
+                islandTopY: islandTopY,
+                islandWidth: islandWidth,
+                islandHeight: islandHeight,
+                metaballOpacity: 0,
+                photoOpacity: Double(1 - rawProgress),
+                photoDarken: 0,
+                settingsTitleOpacity: settingsTitleOpacity,
+                titleSwapProgress: titleSwapProgress,
+                handleOpacity: handleOpacity
+            )
+        }
+    }
+}
+
+/// Clips bottom corners cleanly while leaving the top open so a stretchy cover
+/// or pull-down hero photo extending into negative Y is never clipped.
+struct TopOpenBottomRoundedRect: Shape {
+    var radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let topAllowance: CGFloat = 800
+        let extended = CGRect(
+            x: rect.minX,
+            y: rect.minY - topAllowance,
+            width: rect.width,
+            height: rect.height + topAllowance
+        )
+        return UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: radius,
+            bottomTrailingRadius: radius,
+            topTrailingRadius: 0,
+            style: .continuous
+        ).path(in: extended)
+    }
+}
+
+/// High-resolution avatar artwork that stays crisp both as an 88 pt circle and
+/// when expanded edge-to-edge on pull-down.
+struct ModulaAvatarHeroImage: View {
+    let initials: String
+    let url: URL?
+    var accent: Color
+
+    var body: some View {
+        Group {
+            if let url {
+                ModulaRemoteImage(
+                    url: url,
+                    cacheKey: "avatar-hero:\(url.path)",
+                    maximumPixelSize: 1200
+                ) { phase in
+                    switch phase {
+                    case .success(let image):
+                        Image(uiImage: image).resizable().scaledToFill()
+                    default:
+                        initialsFill
+                    }
+                }
+            } else {
+                initialsFill
+            }
+        }
+    }
+
+    private var initialsFill: some View {
+        LinearGradient(
+            colors: [accent, accent.opacity(0.72)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        .overlay {
+            Text(initials)
+                .font(.system(size: 36, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+        }
+    }
+}
+
+/// Pull-down hero avatar expansion layer: smoothly un-rounds the circular avatar
+/// into a full-width edge-to-edge hero photo pinned to y = 0 with a bottom blend
+/// gradient into the surface color.
+struct ModulaPullDownHeroAvatar: View {
+    let state: ModulaIslandAvatarMorphMath.PullDownHeroState
+    let initials: String
+    let url: URL?
+    let accent: Color
+    let surfaceColor: Color
+    let safeAreaTop: CGFloat
+
+    var body: some View {
+        if state.isActive {
+            let shape = RoundedRectangle(cornerRadius: state.cornerRadius, style: .continuous)
+            ModulaAvatarHeroImage(initials: initials, url: url, accent: accent)
+                .frame(width: state.width, height: state.height)
+                .overlay(alignment: .top) {
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.24 * state.blendGradientOpacity), .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: safeAreaTop + 60)
+                    .allowsHitTesting(false)
+                }
+                .overlay(alignment: .bottom) {
+                    LinearGradient(
+                        colors: [.clear, surfaceColor.opacity(0.68), surfaceColor],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 112)
+                    .opacity(state.blendGradientOpacity)
+                    .allowsHitTesting(false)
+                }
+                .clipShape(shape)
+                .overlay {
+                    if state.ringOpacity > 0.01 {
+                        shape.strokeBorder(.white.opacity(0.92 * state.ringOpacity), lineWidth: 3)
+                    }
+                }
+                .shadow(color: .black.opacity(0.25 * (1 - Double(state.progress))), radius: 10, y: 4)
+                .frame(maxWidth: .infinity, alignment: .top)
+                .offset(y: state.localTopY)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Screen-top overlay that renders the Telegram-style Dynamic Island gooey/metaball
+/// liquid bridge and rising avatar as the user scrolls up.
+struct ModulaIslandAvatarMorphOverlay: View {
+    let state: ModulaIslandAvatarMorphMath.IslandMorphState
+    let initials: String
+    let url: URL?
+    let accent: Color
+
+    var body: some View {
+        if state.isActive {
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                ZStack(alignment: .top) {
+                    if state.hasIsland && state.metaballOpacity > 0.005 {
+                        Canvas { context, size in
+                            context.addFilter(.alphaThreshold(min: 0.5, color: .black))
+                            context.addFilter(.blur(radius: 10))
+                            context.drawLayer { ctx in
+                                let islandRect = CGRect(
+                                    x: (size.width - state.islandWidth) / 2,
+                                    y: state.islandTopY,
+                                    width: state.islandWidth,
+                                    height: state.islandHeight
+                                )
+                                ctx.fill(
+                                    Path(roundedRect: islandRect, cornerRadius: state.islandHeight / 2),
+                                    with: .color(.black)
+                                )
+                                let circleRect = CGRect(
+                                    x: (size.width - state.diameter) / 2,
+                                    y: state.centerY - state.diameter / 2,
+                                    width: state.diameter,
+                                    height: state.diameter
+                                )
+                                ctx.fill(Path(ellipseIn: circleRect), with: .color(.black))
+                            }
+                        }
+                        .opacity(state.metaballOpacity)
+                    }
+
+                    if state.photoOpacity > 0.005 {
+                        ModulaAvatarHeroImage(initials: initials, url: url, accent: accent)
+                            .frame(width: state.diameter, height: state.diameter)
+                            .overlay(Color.black.opacity(state.photoDarken))
+                            .clipShape(Circle())
+                            .overlay {
+                                Circle().strokeBorder(
+                                    .white.opacity(0.92 * max(0, 1 - Double(state.progress) * 2.2)),
+                                    lineWidth: max(1, 3 * (1 - state.progress))
+                                )
+                            }
+                            .shadow(
+                                color: .black.opacity(0.22 * max(0, 1 - Double(state.progress) * 1.6)),
+                                radius: 8 * (1 - state.progress),
+                                y: 3 * (1 - state.progress)
+                            )
+                            .opacity(state.photoOpacity)
+                            .position(x: width / 2, y: state.centerY)
+                    }
+                }
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}

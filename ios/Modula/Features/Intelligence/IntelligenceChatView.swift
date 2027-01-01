@@ -184,7 +184,7 @@ struct IntelligenceChatView: View {
         // Shared Liquid Glass composer (design system); dictation stays on device.
         ModulaComposer(
             text: $draft,
-            prompt: "Ask Modula…",
+            prompt: "Ask modula…",
             enabled: canSend && !isSending,
             sending: isSending,
             showsAttachmentButton: false,
@@ -261,7 +261,7 @@ struct IntelligenceChatView: View {
 
     private func conversationPrompt(adding latest: String) -> String {
         var lines: [String] = [
-            "You are Modula’s on-device assistant. Answer helpfully and concisely. Do not invent account data, ratings, or permissions."
+            "You are modula’s on-device assistant. Answer helpfully and concisely. Do not invent account data, ratings, or permissions."
         ]
         for message in messages.suffix(9) {
             switch message.role {

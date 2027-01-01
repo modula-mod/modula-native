@@ -606,7 +606,8 @@ struct ImmersivePostCard: View {
         PostMediaAspectContainer(
             items: pages.map(PostMediaAspectItem.init),
             context: isDetail ? .detail : .feed,
-            clearance: mediaClearance(canonical, pages: pages)
+            clearance: mediaClearance(canonical, pages: pages),
+            heightScale: isDetail ? 1.0 : PostPresentationPreferences.shared.feedCardDensity.mediaHeightScale
         ) { plan in
             // Detail's hero is a dark stage; the frameless feed is the
             // canvas itself -- a preserved picture gets no black bands.
@@ -717,15 +718,18 @@ struct ImmersivePostCard: View {
                     coordinator: videoCoordinator,
                     onExpand: { viewer = ImmersiveViewerItem(attachment: attachment, gallery: gallery) },
                     height: nil,
-                    cornerRadius: isDetail && fillsFrame ? 0 : 16,
+                    cornerRadius: isDetail ? (fillsFrame ? 0 : 16) : PostPresentationPreferences.shared.mediaFraming.videoCornerRadius,
                     immersive: true,
                     preservesAspect: true,
                     disclosures: post.disclosures
                 )
+                .environment(\.adaptiveVideoPost, AdaptiveVideoPostContext(
+                    postID: post.id, body: post.text,
+                    authorName: post.author?.displayName, authorHandle: post.author?.handle))
                 .frame(width: size.width, height: size.height)
             } else {
                 PostMediaAspectImage(attachment: attachment, displaySize: size,
-                                     fillsFrame: fillsFrame, cornerRadius: isDetail && fillsFrame ? 0 : ModulaRadius.postMedia)
+                                     fillsFrame: fillsFrame, cornerRadius: isDetail ? (fillsFrame ? 0 : ModulaRadius.postMedia) : PostPresentationPreferences.shared.mediaFraming.imageCornerRadius)
                     .scaleEffect(pinchScale)
                     .animation(calm ? nil : .interactiveSpring(response: 0.28, dampingFraction: 0.82), value: pinchScale)
                     .contentShape(Rectangle())
@@ -903,7 +907,7 @@ struct ImmersivePostCard: View {
         // Detail: the summary chip carries the total when it's visible, so the
         // number never shows twice. Feed: there is no chip, so the one
         // reaction control always carries the real total.
-        if (!isDetail || !(reactionCount > 0 && !topReactionEmojis.isEmpty)), let text = ModulaCountFormat.compact(reactionCount) {
+        if EngagementPreferences.shared.showCounts, (!isDetail || !(reactionCount > 0 && !topReactionEmojis.isEmpty)), let text = ModulaCountFormat.compact(reactionCount) {
             Text(text)
                 .font(.system(size: onMedia ? 10 : 12, weight: .semibold, design: font).monospacedDigit())
                 .foregroundStyle(onMedia ? .white.opacity(0.9) : .secondary)
@@ -1595,25 +1599,17 @@ struct ImmersivePostCard: View {
     /// the symbol has a fill, heavier, and carries the selected trait,
     /// never colour alone.
     private var detailActionDock: some View {
-        Group {
-            if postTypeSize.isAccessibilitySize {
+        let prefs = EngagementPreferences.shared
+        let actions = detailMetricActions
+        return Group {
+            if !prefs.showBar || actions.isEmpty {
+                EmptyView()
+            } else if postTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 4) {
-                        heartControl(vertical: false)
-                        reactionSummaryChip(onMedia: false)
-                        Spacer(minLength: 0)
-                    }
-                    HStack(spacing: 4) {
-                        detailDockButtons
-                    }
+                    metricRow(actions, layout: .compact, detail: true)
                 }
             } else {
-                HStack(spacing: 2) {
-                    heartControl(vertical: false)
-                    reactionSummaryChip(onMedia: false)
-                    Spacer(minLength: 4)
-                    detailDockButtons
-                }
+                metricRow(actions, layout: prefs.layout, detail: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1623,27 +1619,83 @@ struct ImmersivePostCard: View {
         .accessibilityIdentifier("post.detail.actions")
     }
 
+    /// The detail dock keeps its comment button (it moves to the inline
+    /// composer); the feed flag only governs the feed row.
+    private var detailMetricActions: [PostMetricAction] {
+        EngagementPreferences.shared.visibleActions
+    }
+
+    /// One action of the row, drawn exactly as the feed or detail drew it before.
     @ViewBuilder
-    private var detailDockButtons: some View {
-        detailActionButton("Comment", symbol: "bubble.right", count: post.replyCount, active: false) {
-            onComment()
-        }
-        .accessibilityIdentifier("home.action.comment.\(post.id)")
-        .accessibilityHint("Moves to the comments and opens the composer")
-        detailActionButton("Repost", symbol: "arrow.2.squarepath", count: post.repostCount, active: post.reposted) {
-            onRepost()
-        }
-        .accessibilityIdentifier("home.action.repost.\(post.id)")
+    private func metricItem(_ action: PostMetricAction, detail: Bool) -> some View {
+        switch action {
+        case .react:
+            heartControl(vertical: false)
+            if detail { reactionSummaryChip(onMedia: false) } else { feedReactionCluster }
+        case .comment:
+            if detail {
+                detailActionButton("Comment", symbol: "bubble.right", count: post.replyCount, active: false) {
+                    onComment()
+                }
+                .accessibilityIdentifier("home.action.comment.\(post.id)")
+                .accessibilityHint("Moves to the comments and opens the composer")
+            } else {
+                feedActionButton("Comment", symbol: "bubble.right", count: post.replyCount, active: false, action: onComment)
+                    .accessibilityIdentifier("home.action.comment.\(post.id)")
+            }
+        case .repost:
+            metricButton("Repost", symbol: "arrow.2.squarepath", count: post.repostCount, active: post.reposted, detail: detail, action: onRepost)
+                .accessibilityIdentifier("home.action.repost.\(post.id)")
                 .accessibilityHint(app.actingActor.engagementPauseHint(.repost) ?? "")
-        detailActionButton(post.saved ? "Unsave" : "Save", symbol: post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved) {
-            saveBounce += 1
-            onSave()
+        case .save:
+            metricButton(post.saved ? "Unsave" : "Save", symbol: post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved, detail: detail) {
+                if detail { saveBounce += 1 }
+                onSave()
+            }
+            .accessibilityIdentifier("home.action.save.\(post.id)")
+        case .share:
+            metricButton("Share", symbol: "paperplane", count: 0, active: false, detail: detail, action: share)
+                .accessibilityIdentifier("home.action.share.\(post.id)")
+        case .copyLink:
+            metricButton("Copy link", symbol: "link", count: 0, active: false, detail: detail) {
+                PostSharing.copyLink(post, app: app)
+            }
+            .accessibilityIdentifier("home.action.copyLink.\(post.id)")
         }
-        .accessibilityIdentifier("home.action.save.\(post.id)")
-        detailActionButton("Share", symbol: "paperplane", count: 0, active: false) {
-            share()
+    }
+
+    @ViewBuilder
+    private func metricButton(_ title: String, symbol: String, count: Int, active: Bool, detail: Bool, action: @escaping () -> Void) -> some View {
+        if detail {
+            detailActionButton(title, symbol: symbol, count: count, active: active, action: action)
+        } else {
+            feedActionButton(title, symbol: symbol, count: count, active: active, action: action)
         }
-        .accessibilityIdentifier("home.action.share.\(post.id)")
+    }
+
+    /// The visible actions in the user's order and spacing
+    /// (Settings › Appearance › Engagement & Swipes).
+    @ViewBuilder
+    private func metricRow(_ actions: [PostMetricAction], layout: PostMetricLayout, detail: Bool) -> some View {
+        HStack(spacing: detail ? 2 : 0) {
+            switch layout {
+            case .compact:
+                ForEach(actions) { metricItem($0, detail: detail) }
+                Spacer(minLength: 0)
+            case .even:
+                ForEach(Array(actions.enumerated()), id: \.element) { index, action in
+                    if index > 0 { Spacer(minLength: 0) }
+                    metricItem(action, detail: detail)
+                }
+            case .split:
+                // Feed: the last two sit on the right. Detail: the reaction
+                // sits on the left and the rest on the right, as before.
+                let split = detail && actions.first == .react ? 1 : EngagementRowSplit.index(count: actions.count)
+                ForEach(Array(actions.prefix(split))) { metricItem($0, detail: detail) }
+                Spacer(minLength: detail ? 4 : 0)
+                ForEach(Array(actions.suffix(actions.count - split))) { metricItem($0, detail: detail) }
+            }
+        }
     }
 
     private func detailActionButton(_ title: String, symbol: String, count: Int, active: Bool, action: @escaping () -> Void) -> some View {
@@ -1656,7 +1708,7 @@ struct ImmersivePostCard: View {
                     .font(.system(size: 17, weight: active ? .bold : .semibold))
                     .contentTransition(calm ? .identity : .symbolEffect(.replace))
                     .symbolEffect(.bounce, value: calm ? 0 : (symbol.contains("bookmark") ? saveBounce : active ? 1 : 0))
-                if let text = ModulaCountFormat.compact(count) {
+                if EngagementPreferences.shared.showCounts, let text = ModulaCountFormat.compact(count) {
                     Text(text)
                         .font(.system(.footnote, design: font, weight: .semibold).monospacedDigit())
                         .contentTransition(.numericText())
@@ -1684,10 +1736,12 @@ struct ImmersivePostCard: View {
     /// renderers, gestures and action closures, so scroll, swipe, paging,
     /// pinch, double-tap and the reaction picker behave as they did.
     private func framelessFeed(_ canonical: ModulaPost, pages: [ModulaAttachment]) -> some View {
-        VStack(spacing: 0) {
+        let presentation = PostPresentationPreferences.shared
+        let density = presentation.feedCardDensity
+        return VStack(spacing: 0) {
             HStack(alignment: .top, spacing: FramelessFeedPostPolicy.columnSpacing) {
                 feedAvatar
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: density.contentSpacing) {
                     feedByline
                     feedContextLine(canonical)
                     feedContent(canonical, pages: pages)
@@ -1696,9 +1750,9 @@ struct ImmersivePostCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, FramelessFeedPostPolicy.horizontalInset)
-            .padding(.top, FramelessFeedPostPolicy.topInset)
-            .padding(.bottom, 4)
+            .padding(.horizontal, presentation.mediaFraming == .edgeToEdge ? 4 : FramelessFeedPostPolicy.horizontalInset)
+            .padding(.top, density.topInset)
+            .padding(.bottom, density.bottomInset)
             Divider()
         }
         .environment(\.modulaFramelessFeedPost, true)
@@ -1709,7 +1763,7 @@ struct ImmersivePostCard: View {
             ModulaAvatar(
                 initials: post.author?.initials ?? "M",
                 url: post.author?.avatarURL,
-                size: FramelessFeedPostPolicy.avatarSize,
+                size: PostPresentationPreferences.shared.feedCardDensity.avatarSize,
                 name: post.author?.displayName
             )
             .frame(width: 44, height: 44)
@@ -1859,7 +1913,7 @@ struct ImmersivePostCard: View {
     @ViewBuilder
     private func feedContent(_ canonical: ModulaPost, pages: [ModulaAttachment]) -> some View {
         let hasText = post.text?.isEmpty == false
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: PostPresentationPreferences.shared.feedCardDensity.mediaStackSpacing) {
             if post.article != nil {
                 ArticleCard(post: post) { articleReader = post }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -2025,22 +2079,14 @@ struct ImmersivePostCard: View {
     /// "Add a comment…" pill under every post repeating it. No view count:
     /// the post model carries none, so none is invented.
     private var feedActions: some View {
-        HStack(spacing: 0) {
-            heartControl(vertical: false)
-            feedReactionCluster
-            if showsCommentAffordances {
-                feedActionButton("Comment", symbol: "bubble.right", count: post.replyCount, active: false, action: onComment)
-                    .accessibilityIdentifier("home.action.comment.\(post.id)")
+        let prefs = EngagementPreferences.shared
+        let actions = prefs.visibleActions.filter { showsCommentAffordances || $0 != .comment }
+        return Group {
+            if prefs.showBar, !actions.isEmpty {
+                metricRow(actions, layout: prefs.layout, detail: false)
             }
-            feedActionButton("Repost", symbol: "arrow.2.squarepath", count: post.repostCount, active: post.reposted, action: onRepost)
-                .accessibilityIdentifier("home.action.repost.\(post.id)")
-                .accessibilityHint(app.actingActor.engagementPauseHint(.repost) ?? "")
-            Spacer(minLength: 0)
-            feedActionButton(post.saved ? "Unsave" : "Save", symbol: post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved, action: onSave)
-                .accessibilityIdentifier("home.action.save.\(post.id)")
-            feedActionButton("Share", symbol: "paperplane", count: 0, active: false, action: share)
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: prefs.showBar ? 44 : 0)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Post actions")
     }
@@ -2081,7 +2127,7 @@ struct ImmersivePostCard: View {
                     .font(.system(size: 17, weight: .medium))
                     .contentTransition(.symbolEffect(.replace))
                     .symbolEffect(.bounce, value: calm ? false : active)
-                if let text = ModulaCountFormat.compact(count) {
+                if EngagementPreferences.shared.showCounts, let text = ModulaCountFormat.compact(count) {
                     Text(text).font(.system(size: 12, weight: .semibold, design: font).monospacedDigit())
                         .contentTransition(.numericText())
                 }

@@ -60,7 +60,7 @@ enum VerificationType: String, CaseIterable, Hashable, Sendable {
         case .person:
             "For an individual identity. We check that you are who you say you are."
         case .notablePerson:
-            "For a public figure — someone widely known outside Modula."
+            "For a public figure — someone widely known outside modula."
         case .organization:
             "For a company or organisation. We check the organisation exists and you speak for it."
         case .publicBody:

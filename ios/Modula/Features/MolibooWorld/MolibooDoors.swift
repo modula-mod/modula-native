@@ -625,13 +625,27 @@ struct MolibooDoorsSettingsSection: View {
     }
 
     private func message(_ text: String) -> some View {
-        HStack(spacing: 12) {
-            Text(text).font(.subheadline).foregroundStyle(.secondary)
-            Spacer()
-            Button("Retry") { Task { await load() } }
-                .font(.subheadline.weight(.semibold))
+        VStack(alignment: .leading, spacing: 10) {
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                HapticEngine.shared.play(.selection)
+                Task { await load() }
+            } label: {
+                Label("Retry", systemImage: "arrow.clockwise")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.primary.opacity(0.08), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .frame(minHeight: 44)
         }
-        .frame(minHeight: 52)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 6)
     }
 
     private func row(_ domain: MolibooDoorDomain, state: MolibooDoorState) -> some View {

@@ -226,6 +226,8 @@ struct RootView: View {
         .onChange(of: app.auth.account?.accountId) { _, _ in
             // One identity per device: no panel survives an account change.
             app.navigation.downloadedPanelID = nil
+            // Nor the previous account's mini video in the adaptive tab.
+            AdaptiveTabVideoStore.shared.reset()
             Task {
                 guard app.auth.isSignedIn else { return }
                 await app.profile.loadIfNeeded(
@@ -289,11 +291,9 @@ struct RootView: View {
         // never with the acting-as pill or its fallback notice up --
         // the anti-wrong-identity invariant outranks the melt.
         // VoiceOver and Switch Control never hide it at all.
-        let isHomeFeed: Bool = { if case .home = navigation.currentRoute { return true }; return false }()
-        let feedChromeHidden = chromeVisible && isHomeFeed && FeedChromeScrollState.shared.hidden
-            && expandableBar.state == .resting
-            && app.actingActor.actingIdentityName == nil
-            && app.actingActor.fallbackNotice == nil
+        // Replaced by X-matched scroll collapse (navigation.isTabBarCollapsed) so the
+        // collapsed tab button, detached identity button, and floating + stay visible on scroll.
+        let feedChromeHidden = false
         ZStack(alignment: .bottom) {
             // The tabs run FULL HEIGHT under the floating chrome
             // (Andrei, 2026-12-13, UI fix no.1: the tab bar "has a
@@ -344,6 +344,10 @@ struct RootView: View {
                                      showsAccessory: accessoryVisible(policy: policy),
                                      store: expandableBar)
                 ExpandableBottomChrome(route: navigation.currentRoute, showsAccessory: accessoryVisible(policy: policy), store: expandableBar)
+                    // Adaptive tab: the strip above the bar is the zoom
+                    // source for the post it morphs into, so it needs the
+                    // stacks' shared transition namespace.
+                    .environment(\.routeTransitionNamespace, routeTransitions)
                     // Translation and opacity only (Andrei, 2026-12-16:
                     // "the tab bar keeps shrinking and expanding
                     // slightly, and it's not nice"). This used to scale
@@ -361,6 +365,9 @@ struct RootView: View {
                     .animation(reduceMotion ? .easeInOut(duration: 0.15) : .snappy(duration: 0.34),
                                value: feedChromeHidden)
             }
+            // Adaptive tab: the strip expands from its own frame into the
+            // post it came from, above the chrome and the pushed screen.
+            AdaptiveTabMorphOverlay()
         }
     }
 
@@ -431,6 +438,7 @@ struct RootView: View {
                         .background(EdgeSwipeBackConfigurator().frame(width: 0, height: 0).accessibilityHidden(true))
                         .modifier(SystemTabBarHidden(hidden: hidesSystemTabBar))
                 }
+                .modifier(TabBarScrollCollapseModifier(tab: tab))
                 // Empty scroll space, never a visual overlay: the last
                 // content rests clear of the floating chrome while the
                 // scroll itself runs full-bleed underneath it. A screen
@@ -784,11 +792,7 @@ private struct SystemTabBarHidden: ViewModifier {
     let hidden: Bool
 
     func body(content: Content) -> some View {
-        if hidden {
-            content.toolbar(.hidden, for: .tabBar)
-        } else {
-            content
-        }
+        content.toolbar(hidden ? .hidden : .automatic, for: .tabBar)
     }
 }
 
@@ -934,5 +938,76 @@ struct DownloadedPanelSurface: View {
         .onDisappear {
             if let session { app.runtime.suspend(session) }
         }
+    }
+}
+
+
+// MARK: - X-matched scroll-driven tab bar collapse (all scrolling tabs)
+
+private struct TabBarScrollSample: Equatable {
+    let bucketY: Int
+    let atTop: Bool
+    let atBottom: Bool
+    let scrollable: Bool
+}
+
+private struct TabBarScrollCollapseModifier: ViewModifier {
+    let tab: AppTab
+    @Environment(AppEnvironment.self) private var app
+    @State private var lastY: Int = 0
+    @State private var anchorY: Int = 0
+    @State private var lastDirection: Int = 0 // 1 = down, -1 = up, 0 = none
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: TabBarScrollSample.self) { geo in
+                let scrollable = geo.contentSize.height > geo.containerSize.height + 40
+                let offsetY = geo.contentOffset.y + geo.contentInsets.top
+                let maxY = max(0, geo.contentSize.height - geo.containerSize.height)
+                return TabBarScrollSample(
+                    bucketY: Int((offsetY / 4).rounded()) * 4,
+                    atTop: offsetY <= 12,
+                    atBottom: scrollable && offsetY >= maxY - 12,
+                    scrollable: scrollable
+                )
+            } action: { _, sample in
+                guard sample.scrollable, app.navigation.selectedTab == tab else { return }
+                guard !UIAccessibility.isVoiceOverRunning else {
+                    if app.navigation.isTabBarCollapsed { app.navigation.isTabBarCollapsed = false }
+                    return
+                }
+                if sample.atTop {
+                    lastY = 0
+                    anchorY = 0
+                    lastDirection = 0
+                    if app.navigation.isTabBarCollapsed {
+                        app.navigation.isTabBarCollapsed = false
+                    }
+                    return
+                }
+                if sample.atBottom {
+                    lastY = sample.bucketY
+                    return
+                }
+                let dy = sample.bucketY - lastY
+                guard abs(dy) >= 4 else { return }
+                let dir = dy > 0 ? 1 : -1
+                if dir != lastDirection {
+                    anchorY = lastY
+                    lastDirection = dir
+                }
+                lastY = sample.bucketY
+                if dir > 0 {
+                    // Scrolling down: collapse once past threshold (28pt) and clear of top bounce
+                    if sample.bucketY > 40, (sample.bucketY - anchorY) >= 28, !app.navigation.isTabBarCollapsed {
+                        app.navigation.isTabBarCollapsed = true
+                    }
+                } else {
+                    // Scrolling up anywhere in the feed: expand once past threshold (20pt)
+                    if (anchorY - sample.bucketY) >= 20, app.navigation.isTabBarCollapsed {
+                        app.navigation.isTabBarCollapsed = false
+                    }
+                }
+            }
     }
 }

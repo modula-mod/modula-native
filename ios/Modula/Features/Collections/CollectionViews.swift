@@ -159,7 +159,7 @@ struct CollectionsView: View {
             if let error = app.collections.error { Text(error).foregroundStyle(.red) }
             Section {
                 Text(app.collections.capabilities.serverCollections
-                     ? "Named collections sync with your Modula account. A private on-device cache keeps them responsive when you’re offline."
+                     ? "Named collections sync with your modula account. A private on-device cache keeps them responsive when you’re offline."
                      : "Save posts on this iPhone. Collections aren’t synced — there isn’t a collections API.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -501,7 +501,7 @@ struct CollectionDetailView: View {
                         .disabled(renameName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } message: {
                     Text(app.collections.capabilities.serverCollections
-                         ? "The new name syncs to your Modula account."
+                         ? "The new name syncs to your modula account."
                          : "The name is saved on this iPhone.")
                 }
                 .confirmationDialog(
@@ -688,7 +688,7 @@ struct CollectionDetailView: View {
 
     private func syncDescription(_ state: CollectionSyncState) -> String {
         switch state {
-        case .synced: "Synced with your Modula account."
+        case .synced: "Synced with your modula account."
         case .pending: "Saved locally · waiting to sync."
         case .conflict: "A newer server version needs your review."
         case .failed: "The last sync failed. Pull to retry."

@@ -118,8 +118,8 @@ struct DeveloperStudioView: View {
                     }
                     if draft.homeTitle == old { draft.homeTitle = name }
                     if draft.intro == "Welcome to \(old)" { draft.intro = "Welcome to \(name)" }
-                    if draft.summary == "\(old) created in Modula Developer Studio." {
-                        draft.summary = name.isEmpty ? "" : "\(name) created in Modula Developer Studio."
+                    if draft.summary == "\(old) created in modula Developer Studio." {
+                        draft.summary = name.isEmpty ? "" : "\(name) created in modula Developer Studio."
                     }
                 }
             Picker("Starts as", selection: $draft.template) {

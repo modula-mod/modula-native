@@ -421,6 +421,10 @@ struct SocialArticle: Hashable, Sendable {
     let summaryExcerpt: String?
     let summaryReadingMinutes: Int?
     let summaryWordCount: Int?
+    /// A-N6: accepted co-authors carried on the article DTO and the
+    /// summary DTO (`coAuthors`), for the byline. Empty on older
+    /// payloads and on single-author articles.
+    let coAuthors: [ArticleCoAuthor]
     /// Full-article DTO only (GET /v1/posts/:postId/article): the article
     /// row's optimistic-locking version, sent back as `expectedVersion`
     /// on PATCH /v1/posts/:postId/article. Nil on feed summaries, which
@@ -488,7 +492,7 @@ struct SocialArticle: Hashable, Sendable {
         self.init(title: title, subtitle: subtitle, headerImage: headerImage, blocks: blocks, summaryExcerpt: nil, summaryReadingMinutes: nil, summaryWordCount: nil)
     }
 
-    init(title: String, subtitle: String?, headerImage: SocialPostMedia?, blocks: [SocialArticleBlock], summaryExcerpt: String?, summaryReadingMinutes: Int?, summaryWordCount: Int?, version: Int? = nil, headerImageAttachmentId: String? = nil) {
+    init(title: String, subtitle: String?, headerImage: SocialPostMedia?, blocks: [SocialArticleBlock], summaryExcerpt: String?, summaryReadingMinutes: Int?, summaryWordCount: Int?, coAuthors: [ArticleCoAuthor] = [], version: Int? = nil, headerImageAttachmentId: String? = nil) {
         self.title = title
         self.subtitle = subtitle
         self.headerImage = headerImage
@@ -496,6 +500,7 @@ struct SocialArticle: Hashable, Sendable {
         self.summaryExcerpt = summaryExcerpt
         self.summaryReadingMinutes = summaryReadingMinutes
         self.summaryWordCount = summaryWordCount
+        self.coAuthors = coAuthors
         self.version = version
         self.headerImageAttachmentId = headerImageAttachmentId
     }
@@ -592,6 +597,7 @@ struct SocialArticle: Hashable, Sendable {
             summaryExcerpt: summaryExcerpt,
             summaryReadingMinutes: value["readingTimeMinutes"]?.int,
             summaryWordCount: value["wordCount"]?.int,
+            coAuthors: ArticleCoAuthoring.coAuthors(value["coAuthors"], fallbackStatus: .accepted),
             version: value["version"]?.int,
             headerImageAttachmentId: headerAttachmentID
         )

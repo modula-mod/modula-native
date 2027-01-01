@@ -35,7 +35,7 @@ final class AppearanceStore {
     enum Accent: String, CaseIterable, Codable, Identifiable {
         case modulaTeal, ocean, violet, coral, moss, graphite
         var id: Self { self }
-        var title: String { switch self { case .modulaTeal: "Modula Teal"; default: rawValue.capitalized } }
+        var title: String { switch self { case .modulaTeal: "modula Teal"; default: rawValue.capitalized } }
         var hex: String { switch self { case .modulaTeal: "#369CAA"; case .ocean: "#3478F6"; case .violet: "#7656D6"; case .coral: "#D66056"; case .moss: "#4E8B67"; case .graphite: "#667085" } }
         var color: Color { Color(hex: hex) }
     }
@@ -1461,10 +1461,10 @@ enum TabBarPreset: String, CaseIterable, Identifiable {
         // capsule swipe-up plus the accessory bar's Modules context
         // remain doors either way; a preset just never strands the Dock.
         switch self {
-        case .social: [.home, .discover, .messages, .accessories, .activity]
-        case .creator: [.home, .reels, .drafts, .accessories, .activity]
-        case .messenger: [.home, .messages, .phone, .accessories, .activity]
-        case .minimal: [.home, .accessories, .activity]
+        case .social: [.home, .discover, .messages, .activity]
+        case .creator: [.home, .reels, .drafts, .activity]
+        case .messenger: [.home, .messages, .phone, .activity]
+        case .minimal: [.home, .activity]
         }
     }
 }
@@ -1478,7 +1478,7 @@ final class TabBarCustomization {
     private struct Snapshot: Codable {
         var tints: [String: String] = [:]
         var icons: [String: Int] = [:]
-        var showLabels = true
+        var showLabels = false
         var iconStyle: TabIconStyle = .automatic
         var size: TabBarSize = .automatic
         /// The pre-find-1000 one-style-for-every-tab choice. Kept as the
@@ -1586,5 +1586,313 @@ enum TabIconRenderer {
         let out = base.withTintColor(color, renderingMode: .alwaysOriginal)
         cache[key] = out
         return out
+    }
+}
+
+// MARK: - Post & Media presentation preferences
+
+/// Feed card vertical density (Settings › Appearance › Post & Media).
+enum FeedCardDensity: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
+    case cozy
+    case balanced
+    case compact
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .cozy: "Cozy"
+        case .balanced: "Balanced"
+        case .compact: "Compact"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .cozy: "Generous spacing and full-height media previews."
+        case .balanced: "Standard feed rhythm with moderate media height."
+        case .compact: "Tighter vertical padding so more posts fit on screen."
+        }
+    }
+
+    var topInset: CGFloat {
+        switch self {
+        case .cozy: 10
+        case .balanced: 8
+        case .compact: 5
+        }
+    }
+
+    var bottomInset: CGFloat {
+        switch self {
+        case .cozy: 6
+        case .balanced: 4
+        case .compact: 2
+        }
+    }
+
+    var contentSpacing: CGFloat {
+        switch self {
+        case .cozy: 10
+        case .balanced: 8
+        case .compact: 5
+        }
+    }
+
+    var mediaStackSpacing: CGFloat {
+        switch self {
+        case .cozy: 10
+        case .balanced: 8
+        case .compact: 6
+        }
+    }
+
+    var avatarSize: CGFloat {
+        switch self {
+        case .cozy: 40
+        case .balanced: 38
+        case .compact: 34
+        }
+    }
+
+    var mediaHeightScale: CGFloat {
+        switch self {
+        case .cozy: 1.0
+        case .balanced: 0.92
+        case .compact: 0.78
+        }
+    }
+
+    var standardSpacingMultiplier: Double {
+        switch self {
+        case .cozy: 1.05
+        case .balanced: 0.92
+        case .compact: 0.78
+        }
+    }
+}
+
+/// How photos and videos are framed in feed cards (Settings › Appearance › Post & Media).
+enum PostMediaFraming: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
+    case rounded
+    case edgeToEdge = "edge-to-edge"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .rounded: "Rounded"
+        case .edgeToEdge: "Edge-to-edge"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .rounded: "Soft rounded corners that match modula cards."
+        case .edgeToEdge: "Full-bleed square corners for unobstructed photos and video."
+        }
+    }
+
+    var imageCornerRadius: CGFloat {
+        switch self {
+        case .rounded: ModulaRadius.postMedia
+        case .edgeToEdge: 0
+        }
+    }
+
+    var videoCornerRadius: CGFloat {
+        switch self {
+        case .rounded: FramelessFeedPostPolicy.mediaCornerRadius
+        case .edgeToEdge: 0
+        }
+    }
+}
+
+/// Real quick-action tools in the post composer bar (matches `CreationStudioView.dockTool`).
+enum ComposerQuickAction: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
+    case photo
+    case camera
+    case video
+    case file
+    case poll
+    case media
+    case voice
+    case mention
+    case schedule
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .photo: "Photo"
+        case .camera: "Camera"
+        case .video: "Video"
+        case .file: "Files & audio"
+        case .poll: "Poll"
+        case .media: "Emoji & GIFs"
+        case .voice: "Voice note"
+        case .mention: "Mention"
+        case .schedule: "Schedule"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .photo: "photo.on.rectangle.angled"
+        case .camera: "camera"
+        case .video: "video"
+        case .file: "doc.richtext"
+        case .poll: "chart.bar.xaxis"
+        case .media: "face.smiling"
+        case .voice: "mic"
+        case .mention: "at"
+        case .schedule: "calendar.badge.clock"
+        }
+    }
+
+    static let defaultOrder: [ComposerQuickAction] = [
+        .photo, .camera, .video, .file, .poll, .media, .voice, .mention, .schedule
+    ]
+}
+
+/// Persisted local preferences for feed post density, media framing, and composer quick-actions.
+@MainActor @Observable
+final class PostPresentationPreferences {
+    static let shared = PostPresentationPreferences()
+    static let storageKey = "modula.postPresentation.v1"
+
+    private struct Snapshot: Codable, Equatable {
+        var feedCardDensity: FeedCardDensity = .cozy
+        var mediaFraming: PostMediaFraming = .rounded
+        var composerActionOrder: [ComposerQuickAction] = ComposerQuickAction.defaultOrder
+        var disabledComposerActions: [ComposerQuickAction] = []
+    }
+
+    private var state: Snapshot { didSet { save() } }
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.storageKey),
+           let saved = try? JSONDecoder().decode(Snapshot.self, from: data) {
+            state = Self.sanitized(saved)
+        } else {
+            state = Snapshot()
+        }
+    }
+
+    private static func sanitized(_ snapshot: Snapshot) -> Snapshot {
+        var next = snapshot
+        var seen = Set<ComposerQuickAction>()
+        var ordered: [ComposerQuickAction] = []
+        for action in snapshot.composerActionOrder where seen.insert(action).inserted {
+            ordered.append(action)
+        }
+        for action in ComposerQuickAction.defaultOrder where seen.insert(action).inserted {
+            ordered.append(action)
+        }
+        next.composerActionOrder = ordered
+
+        let uniqueDisabled = Array(Set(snapshot.disabledComposerActions))
+        if uniqueDisabled.count >= ComposerQuickAction.defaultOrder.count {
+            next.disabledComposerActions = []
+        } else {
+            next.disabledComposerActions = uniqueDisabled
+        }
+        return next
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(state) {
+            defaults.set(data, forKey: Self.storageKey)
+        }
+    }
+
+    var feedCardDensity: FeedCardDensity {
+        get { state.feedCardDensity }
+        set { state.feedCardDensity = newValue }
+    }
+
+    var mediaFraming: PostMediaFraming {
+        get { state.mediaFraming }
+        set { state.mediaFraming = newValue }
+    }
+
+    var composerActionOrder: [ComposerQuickAction] {
+        get { state.composerActionOrder }
+        set {
+            var next = state
+            next.composerActionOrder = newValue
+            state = Self.sanitized(next)
+        }
+    }
+
+    var enabledComposerActions: [ComposerQuickAction] {
+        state.composerActionOrder.filter { !state.disabledComposerActions.contains($0) }
+    }
+
+    func isComposerActionEnabled(_ action: ComposerQuickAction) -> Bool {
+        !state.disabledComposerActions.contains(action)
+    }
+
+    /// Returns false if disabling `action` would leave zero enabled quick-actions.
+    @discardableResult
+    func setComposerAction(_ action: ComposerQuickAction, enabled: Bool) -> Bool {
+        if enabled {
+            state.disabledComposerActions.removeAll { $0 == action }
+            return true
+        }
+        guard isComposerActionEnabled(action) else { return true }
+        guard enabledComposerActions.count > 1 else { return false }
+        state.disabledComposerActions.append(action)
+        return true
+    }
+
+    func moveComposerAction(from sourceIndex: Int, to destinationIndex: Int) {
+        var order = state.composerActionOrder
+        guard order.indices.contains(sourceIndex),
+              order.indices.contains(destinationIndex),
+              sourceIndex != destinationIndex else { return }
+        let moved = order.remove(at: sourceIndex)
+        order.insert(moved, at: destinationIndex)
+        state.composerActionOrder = order
+    }
+
+    func moveComposerAction(_ action: ComposerQuickAction, direction: Int) {
+        guard let index = state.composerActionOrder.firstIndex(of: action) else { return }
+        let target = index + direction
+        moveComposerAction(from: index, to: target)
+    }
+
+    /// Orders and filters live composer tool IDs from `CreationStudioView.availableToolIDs`.
+    /// Unknown or extension tool IDs (e.g. `captionHelp`, `forge.*`) are preserved at the end.
+    func orderedEnabledComposerToolIDs(from availableIDs: [String]) -> [String] {
+        let availableSet = Set(availableIDs)
+        var result: [String] = []
+        var handled = Set<String>()
+
+        for action in state.composerActionOrder {
+            let id = action.rawValue
+            handled.insert(id)
+            if availableSet.contains(id) && isComposerActionEnabled(action) {
+                result.append(id)
+            }
+        }
+        for id in availableIDs where !handled.contains(id) {
+            result.append(id)
+        }
+        return result
+    }
+
+    var isDefault: Bool {
+        state == Snapshot()
+    }
+
+    var summary: String {
+        "\(feedCardDensity.title) · \(mediaFraming.title) · \(enabledComposerActions.count) tools"
+    }
+
+    func reset() {
+        state = Snapshot()
     }
 }

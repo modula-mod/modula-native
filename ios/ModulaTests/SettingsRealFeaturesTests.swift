@@ -1462,21 +1462,71 @@ final class Find134136Tests: XCTestCase {
 /// pinned search capsule again (the hand-picked 0.45 held full
 /// strength for barely half the chrome).
 final class SettingsFlowFoundationTests: XCTestCase {
-    func testBlurStaysSolidBehindTheWholeChrome() {
+    func testBlurStaysSolidBehindStatusAndNavigationBar() {
         for safeTop: CGFloat in [0, 20, 47, 59, 62] {
             let solid = SettingsTopBlur.solidFraction(safeTop: safeTop)
                 * SettingsTopBlur.totalHeight(safeTop: safeTop)
             XCTAssertEqual(solid, SettingsTopBlur.chromeHeight(safeTop: safeTop), accuracy: 0.001,
-                           "safeTop \(safeTop): the ramp starts where the chrome ends")
-            XCTAssertGreaterThan(SettingsTopBlur.solidFraction(safeTop: safeTop), 0.7)
+                           "safeTop \(safeTop): the ramp starts where the navigation bar ends")
+            XCTAssertGreaterThan(SettingsTopBlur.solidFraction(safeTop: safeTop), 0.5)
             XCTAssertLessThan(SettingsTopBlur.solidFraction(safeTop: safeTop), 1)
         }
     }
 
-    func testChromeIsStatusBarPlusNavigationPlusSearch() {
-        XCTAssertEqual(SettingsTopBlur.chromeHeight(safeTop: 59), 59 + 44 + 56)
+    func testChromeIsStatusBarPlusNavigationBar() {
+        XCTAssertEqual(SettingsTopBlur.chromeHeight(safeTop: 59), 59 + 44)
         XCTAssertEqual(SettingsTopBlur.totalHeight(safeTop: 59),
                        SettingsTopBlur.chromeHeight(safeTop: 59) + SettingsTopBlur.fade)
+    }
+
+    func testPullDownHeroExpandsAvatarFromCircleToFullBleedZeroCornerRadius() {
+        let rest = ModulaIslandAvatarMorphMath.pullDownHero(
+            pull: 0, restCoverHeight: 294, avatarSize: 88, containerWidth: 430, reduceMotion: false
+        )
+        XCTAssertFalse(rest.isActive)
+        XCTAssertEqual(rest.cornerRadius, 44, accuracy: 0.001)
+
+        let mid = ModulaIslandAvatarMorphMath.pullDownHero(
+            pull: 55, restCoverHeight: 294, avatarSize: 88, containerWidth: 430, reduceMotion: false
+        )
+        XCTAssertTrue(mid.isActive)
+        XCTAssertGreaterThan(mid.width, 88)
+        XCTAssertLessThan(mid.width, 430)
+        XCTAssertLessThan(mid.cornerRadius, 44)
+
+        let full = ModulaIslandAvatarMorphMath.pullDownHero(
+            pull: 120, restCoverHeight: 294, avatarSize: 88, containerWidth: 430, reduceMotion: false
+        )
+        XCTAssertTrue(full.isActive)
+        XCTAssertEqual(full.width, 430, accuracy: 0.001)
+        XCTAssertEqual(full.cornerRadius, 0, accuracy: 0.001)
+        XCTAssertEqual(full.localTopY, -120, accuracy: 0.001, "Pinned to physical y = 0")
+        XCTAssertEqual(full.blendGradientOpacity, 1, accuracy: 0.001)
+    }
+
+    func testDynamicIslandMetaballMorphAbsorbsAvatarAndSwapsTitle() {
+        let rest = ModulaIslandAvatarMorphMath.islandMorph(
+            scrollUp: 0, restAvatarCenterY: 294, avatarSize: 88, safeAreaTop: 62, containerWidth: 430, reduceMotion: false
+        )
+        XCTAssertTrue(rest.hasIsland)
+        XCTAssertFalse(rest.isActive)
+        XCTAssertEqual(rest.titleSwapProgress, 0, accuracy: 0.001)
+
+        let bridging = ModulaIslandAvatarMorphMath.islandMorph(
+            scrollUp: 225, restAvatarCenterY: 294, avatarSize: 88, safeAreaTop: 62, containerWidth: 430, reduceMotion: false
+        )
+        XCTAssertTrue(bridging.isActive)
+        XCTAssertGreaterThan(bridging.metaballOpacity, 0.5)
+        XCTAssertLessThan(bridging.diameter, 88)
+        XCTAssertEqual(bridging.settingsTitleOpacity, 0, accuracy: 0.001, "Settings title clears before avatar passes through nav bar")
+
+        let absorbed = ModulaIslandAvatarMorphMath.islandMorph(
+            scrollUp: 300, restAvatarCenterY: 294, avatarSize: 88, safeAreaTop: 62, containerWidth: 430, reduceMotion: false
+        )
+        XCTAssertFalse(absorbed.isActive)
+        XCTAssertTrue(absorbed.hidesInFlowAvatar)
+        XCTAssertEqual(absorbed.titleSwapProgress, 1, accuracy: 0.001)
+        XCTAssertEqual(absorbed.handleOpacity, 0, accuracy: 0.001)
     }
 }
 
@@ -1542,5 +1592,92 @@ final class LegalReadingPlaceTests: XCTestCase {
 
     func testPurgeFamilyCoversTheKey() {
         XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes.contains(LegalReadingPlaceStore.keyPrefix))
+    }
+}
+
+
+// MARK: - PostPresentationPreferences
+
+@MainActor
+final class PostPresentationPreferencesTests: XCTestCase {
+    private func makeDefaults() -> UserDefaults {
+        let suite = "PostPresentationPreferencesTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return defaults
+    }
+
+    func testDefaultsAndPersistenceRoundTrip() {
+        let defaults = makeDefaults()
+        let store = PostPresentationPreferences(defaults: defaults)
+
+        XCTAssertEqual(store.feedCardDensity, .cozy)
+        XCTAssertEqual(store.mediaFraming, .rounded)
+        XCTAssertEqual(store.composerActionOrder, ComposerQuickAction.defaultOrder)
+        XCTAssertEqual(store.enabledComposerActions, ComposerQuickAction.defaultOrder)
+        XCTAssertTrue(store.isDefault)
+
+        store.feedCardDensity = .compact
+        store.mediaFraming = .edgeToEdge
+        XCTAssertTrue(store.setComposerAction(.schedule, enabled: false))
+        store.moveComposerAction(.poll, direction: -2)
+        XCTAssertFalse(store.isDefault)
+
+        let reloaded = PostPresentationPreferences(defaults: defaults)
+        XCTAssertEqual(reloaded.feedCardDensity, .compact)
+        XCTAssertEqual(reloaded.mediaFraming, .edgeToEdge)
+        XCTAssertFalse(reloaded.isComposerActionEnabled(.schedule))
+        XCTAssertEqual(reloaded.composerActionOrder, store.composerActionOrder)
+        XCTAssertEqual(reloaded.composerActionOrder.firstIndex(of: .poll), 2)
+    }
+
+    func testCannotDisableLastComposerQuickAction() {
+        let store = PostPresentationPreferences(defaults: makeDefaults())
+        for action in ComposerQuickAction.defaultOrder.dropFirst() {
+            XCTAssertTrue(store.setComposerAction(action, enabled: false))
+        }
+        XCTAssertEqual(store.enabledComposerActions, [.photo])
+        XCTAssertFalse(store.setComposerAction(.photo, enabled: false))
+        XCTAssertEqual(store.enabledComposerActions, [.photo])
+    }
+
+    func testOrderedEnabledComposerToolIDsFiltersAndPreservesExtensions() {
+        let store = PostPresentationPreferences(defaults: makeDefaults())
+        store.moveComposerAction(.poll, direction: -4) // move poll to front
+        store.setComposerAction(.video, enabled: false)
+
+        let available = ["photo", "video", "file", "poll", "media", "captionHelp", "forge.stickers"]
+        let result = store.orderedEnabledComposerToolIDs(from: available)
+
+        XCTAssertEqual(result.first, "poll")
+        XCTAssertFalse(result.contains("video"))
+        XCTAssertTrue(result.contains("photo"))
+        XCTAssertEqual(Array(result.suffix(2)), ["captionHelp", "forge.stickers"])
+    }
+
+    func testResetRestoresDefaultsAndPersists() {
+        let defaults = makeDefaults()
+        let store = PostPresentationPreferences(defaults: defaults)
+        store.feedCardDensity = .balanced
+        store.mediaFraming = .edgeToEdge
+        store.setComposerAction(.mention, enabled: false)
+        store.moveComposerAction(from: 0, to: 3)
+        XCTAssertFalse(store.isDefault)
+
+        store.reset()
+        XCTAssertTrue(store.isDefault)
+        XCTAssertEqual(store.feedCardDensity, .cozy)
+        XCTAssertEqual(store.mediaFraming, .rounded)
+        XCTAssertEqual(store.composerActionOrder, ComposerQuickAction.defaultOrder)
+        XCTAssertEqual(store.enabledComposerActions, ComposerQuickAction.defaultOrder)
+
+        let reloaded = PostPresentationPreferences(defaults: defaults)
+        XCTAssertTrue(reloaded.isDefault)
+    }
+
+    func testPostPresentationRouteIsRegisteredAndAvailable() {
+        XCTAssertEqual(SettingsEligibility.decision(forRoute: .appearance(.postPresentation), developerMode: false), .available)
+        XCTAssertEqual(SettingsRegistry.destination(for: .appearance(.postPresentation))?.title, "Post & Media")
+        XCTAssertNil(AppearanceSettingsView.anchor(for: .postPresentation))
     }
 }

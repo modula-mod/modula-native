@@ -60,7 +60,7 @@ struct GubicCreatorView: View {
                   systemImage: allowed ? "checkmark.seal" : "lock").font(.headline)
             if !allowed {
                 GubicPremiumNote(text: store.capabilities.loaded
-                    ? "Paid games need Modula Horizon Plus, and no purchase path for games is live yet."
+                    ? "Paid games need modula Horizon Plus, and no purchase path for games is live yet."
                     : "Plan details couldn't be loaded, so nothing about paid games is promised here.")
             }
         }
