@@ -1744,6 +1744,9 @@ struct DeveloperSettingsHost: View {
                             .accessibilityIdentifier("developer.settings.studio")
                         SettingsDivider()
                         ModulaListRow(title: "Board", subtitle: "The real Board", symbol: "square.grid.2x2", action: { app.navigation.open(.board) }, style: .settingsTile)
+                        SettingsDivider()
+                        ModulaListRow(title: "DIMON · Devnet", subtitle: "Devnet chain status — valueless test asset", symbol: "link", action: { app.navigation.open(.settings(.developer(.dimon))) }, style: .settingsTile)
+                            .accessibilityIdentifier("developer.settings.dimon")
                     }
                 }
                 SettingsGroup(title: "Diagnostics") {
@@ -1771,6 +1774,8 @@ struct DeveloperSettingsHost: View {
             RuntimeDiagnosticsView()
         case .intelligence:
             IntelligenceDiagnosticsView()
+        case .dimon:
+            DimonDevnetPanelView()
         case .nodus:
             NodusWorkspaceView()
         case .nodusChat:
