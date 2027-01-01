@@ -967,9 +967,11 @@ enum ShellTabBarMetrics {
         let count = max(tabCount, 1)
         let identity = identityDiameter(for: dynamicTypeSize)
         let fixed = capsuleInternalPadding * 2 + (showsSpaces ? spacesWidth : 0)
-        let wanted = fixed + maximumCellWidth * CGFloat(count)
+        // Wider bar (Andrei, 2026-12-22): the capsule takes the available
+        // width up to the clear gap before the identity circle, so four
+        // tabs sit with wide even gaps like X instead of a short capsule.
         let allowed = max(availableWidth - capsuleGap - identity, fixed)
-        let capsule = min(wanted, allowed)
+        let capsule = allowed
         return Layout(capsuleWidth: capsule,
                       cellWidth: (capsule - fixed) / CGFloat(count),
                       identityDiameter: identity)

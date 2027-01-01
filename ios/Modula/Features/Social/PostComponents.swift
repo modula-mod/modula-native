@@ -1112,7 +1112,27 @@ struct SharedFeedPostCard: View {
                 app.navigation.flash(resolved.saved ? "Removed from Bookmarks" : "Saved to Bookmarks", symbol: resolved.saved ? "bookmark.slash" : "bookmark.fill")
             },
             onShare: { PostSharing.share(resolved, app: app) }
+,
+            onReact: {
+                if !resolved.liked { app.actingActor.celebrateEngagement(.like) }
+                Task {
+                    app.postActions.ingest(resolved)
+                    await app.postActions.toggleLike(resolved)
+                    app.home.syncVisibleEngagement()
+                }
+            },
+            onComment: { open(resolved, .comments) },
+            onRepost: {
+                app.actingActor.celebrateEngagement(.repost)
+                Task {
+                    app.postActions.ingest(resolved)
+                    await app.postActions.toggleRepost(resolved)
+                    app.home.syncVisibleEngagement()
+                }
+            },
+            onCopyLink: { PostSharing.copyLink(resolved, app: app) }
         ))
+
         .accessibilityIdentifier("\(identifierPrefix).post.\(resolved.id)")
         .onAppear {
             CreatorImpressionTracker.shared.recordPost(

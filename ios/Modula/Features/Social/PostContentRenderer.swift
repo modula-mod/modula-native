@@ -230,6 +230,9 @@ struct ModulaPostContentRenderer: View {
                                        onExpand: { onOpenAttachment(value.attachment) },
                                        height: nil, preservesAspect: true,
                                        disclosures: post.disclosures)
+                        .environment(\.adaptiveVideoPost, AdaptiveVideoPostContext(
+                            postID: post.id, body: post.body,
+                            authorName: post.author?.displayName, authorHandle: post.author?.handle))
                         .frame(width: plan.itemSizes.first?.width ?? plan.containerWidth,
                                height: plan.itemSizes.first?.height ?? plan.mediaHeight)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -626,6 +629,9 @@ struct ModulaVideoSurface: View {
     /// aspect the player keeps, from the 1,280 px preview rather than
     /// the 480 px thumbnail. Stories/Reels keep their fill.
     var preservesAspect = false
+    /// Adaptive tab: Stories (and other full-screen viewers that are not
+    /// the feed or a post) never hand their video to the mini strip.
+    var allowsAdaptiveHandoff = true
     /// Find 418: the post's author declarations. Drawn over the video
     /// permanently -- not part of the chrome that fades, not gated on
     /// playback, captions or the data-saver tap -- so the AI label stays
@@ -633,7 +639,21 @@ struct ModulaVideoSurface: View {
     /// payloads that do not say) draws nothing: no label is invented.
     var disclosures: PostDisclosures? = nil
     @State private var ownController = ModulaVideoPlaybackController()
-    private var controller: ModulaVideoPlaybackController { externalController ?? ownController }
+    /// Adaptive tab: a surface that comes back for a video the mini strip
+    /// holds adopts that same controller, so it shows the same player.
+    @State private var adoptedController: ModulaVideoPlaybackController?
+    @Environment(\.adaptiveVideoPost) private var adaptivePost
+    /// Last visible bucket, to tell leaving the screen from arriving.
+    @State private var adaptiveLastBucket = 0
+    private var controller: ModulaVideoPlaybackController { adoptedController ?? externalController ?? ownController }
+    private var adaptiveEligibleSurface: Bool { allowsAdaptiveHandoff && externalController == nil && !hostManagedPlayback }
+
+    private func adaptiveHandOff() {
+        guard adaptiveEligibleSurface else { return }
+        AdaptiveTabVideoStore.shared.handOffIfEligible(
+            controller: controller, attachmentID: attachment.id, post: adaptivePost,
+            aspect: 16.0 / 9.0)
+    }
     @State private var download = AttachmentDownloadModel()
     @State private var decodedPoster: UIImage?
     /// Data-saver / expensive-network gate: when prefetch is off, nothing is fetched
@@ -693,6 +713,7 @@ struct ModulaVideoSurface: View {
                 // autoplays only if the autoplay policy allows it.
                 Button {
                     waitingForTap = false
+                    controller.adaptiveEngaged = true
                 } label: {
                     Label(loadLabel, systemImage: "play.circle.fill")
                         .font(.subheadline.weight(.semibold))
@@ -778,10 +799,37 @@ struct ModulaVideoSurface: View {
             if !hostManagedPlayback {
                 coordinator?.updateVisibility(id: attachment.id, fraction: Double(bucket) / 20)
             }
+            if adaptiveEligibleSurface {
+                let store = AdaptiveTabVideoStore.shared
+                if bucket == 0, adaptiveLastBucket > 0 {
+                    // Scrolled off screen.
+                    adaptiveHandOff()
+                } else if bucket > 0, store.session?.attachmentID == attachment.id {
+                    // Back on screen: take the player back and dismiss the strip.
+                    if let held = store.heldController(for: attachment.id), held !== ownController {
+                        adoptedController = held
+                    }
+                    store.sourceReturned(attachment.id)
+                }
+                adaptiveLastBucket = bucket
+            }
+        }
+        .onAppear {
+            if adaptiveEligibleSurface {
+                controller.adaptiveAttachmentID = attachment.id
+                controller.adaptivePost = adaptivePost
+                AdaptiveTabVideoStore.shared.surfaceMounted(attachment.id)
+                if let held = AdaptiveTabVideoStore.shared.heldController(for: attachment.id), held !== ownController {
+                    adoptedController = held
+                }
+            }
         }
         .onDisappear {
             coordinator?.remove(id: attachment.id)
+            // Left the post (or the cell was recycled) — hand an engaged video over first.
+            adaptiveHandOff()
             controller.release()
+            if adaptiveEligibleSurface { AdaptiveTabVideoStore.shared.surfaceUnmounted(attachment.id) }
         }
         .onChange(of: isVideoActive) { _, active in
             // Speed (#3): a cell/page that stops being the active video gives its
@@ -792,7 +840,10 @@ struct ModulaVideoSurface: View {
             // host-managed page (Reels) keeps its suspended player: paging
             // back must land on the poster and position it left, never on
             // a released black page.
-            if !active, !hostManagedPlayback { controller.release() }
+            if !active, !hostManagedPlayback {
+                if adaptiveLastBucket == 0 { adaptiveHandOff() }
+                controller.release()
+            }
         }
         .task(id: attachment.id) {
             // Settings → Media → Video quality / Battery & Data → Data saver.

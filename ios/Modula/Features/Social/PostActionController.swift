@@ -344,6 +344,7 @@ final class PostActionController {
         do {
             try await repository.deletePost(postID: post.id)
             state.markDeleted(post.id)
+            AdaptiveTabVideoStore.shared.postDeleted(post.id)
             HapticEngine.shared.play(.success)
             lastError = nil
             return true

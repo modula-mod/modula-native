@@ -39,6 +39,14 @@ final class ModulaVideoPlaybackController {
     /// does not, and only the first resumes when the sheet closes.
     private(set) var wantsPlayback = false
     private(set) var hasPlaybackIntent = false
+    /// Adaptive tab: the person started this video themselves (tap to
+    /// play) or unmuted it. Muted autoplay never sets it, so only a video
+    /// they chose moves into the mini strip when it leaves the screen.
+    var adaptiveEngaged = false
+    /// Adaptive tab: which feed/post video this controller plays, set by
+    /// its surface, so a release from anywhere can hand it to the strip.
+    var adaptiveAttachmentID: AttachmentID?
+    var adaptivePost: AdaptiveVideoPostContext?
     private var isSuspended = false
     private var timeObserver: Any?
     private var observations: [NSKeyValueObservation] = []
@@ -359,7 +367,7 @@ final class ModulaVideoPlaybackController {
     }
 
     func toggle() {
-        if wantsPlayback { pause() } else { play() }
+        if wantsPlayback { pause() } else { play(); adaptiveEngaged = true }
     }
 
     /// Mute for a declared muted autoplay, without recording it as the
@@ -371,6 +379,7 @@ final class ModulaVideoPlaybackController {
 
     func toggleMute() {
         isMuted.toggle()
+        if !isMuted { adaptiveEngaged = true }
         player?.isMuted = isMuted
         if !isMuted, wantsPlayback { ModulaPiP.activatePlaybackSession(mixing: false) }
         UserDefaults.standard.set(isMuted, forKey: "modula.video.lastMuted")
@@ -500,6 +509,16 @@ final class ModulaVideoPlaybackController {
     }
 
     func release() {
+        // Adaptive tab: the mini strip is playing this very player, so a
+        // surface letting go (scrolled away, left the post) must not
+        // recycle it. Closing the strip releases it for real.
+        if AdaptiveTabVideoStore.shared.isHolding(self) { return }
+        if let adaptiveAttachmentID {
+            AdaptiveTabVideoStore.shared.handOffIfEligible(
+                controller: self, attachmentID: adaptiveAttachmentID, post: adaptivePost, aspect: 16.0 / 9.0)
+            if AdaptiveTabVideoStore.shared.isHolding(self) { return }
+        }
+        AdaptiveTabVideoStore.shared.forget(self)
         // URL-keyed local positions are for URL playback only; a governed
         // asset's custom-scheme identity is never written there.
         if resumesPosition, itemPlaybackIdentity == nil, let url = currentURL {

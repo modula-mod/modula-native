@@ -2363,7 +2363,7 @@ struct CustomNavigationSettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                Text("Identity sits at the end of the bar.")
+                Text("Up to four tabs. Identity is the circle beside the bar. Swipe up on the bar for the Modules Dock.")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.center)

@@ -173,7 +173,7 @@ struct AppearanceSettingsView: View {
     /// Where a focused route lands on the one page.
     static func anchor(for focus: AppearanceSettingsRoute) -> String? {
         switch focus {
-        case .root, .tabBar, .postPresentation, .appIcon, .preview: nil
+        case .root, .tabBar, .postPresentation, .appIcon, .preview, .engagement: nil
         case .theme, .darkStyle: "appearance.theme"
         case .accent: "appearance.accent"
         case .typography: "appearance.typography"
@@ -582,6 +582,7 @@ struct AppearanceSettingsView: View {
 
     /// Settings › Appearance › Custom navigation (tab bar destinations).
     private func navigationSection(_ store: AppearanceStore) -> some View {
+      VStack(alignment: .leading, spacing: 12) {
         Button {
             app.navigation.open(.settings(.appearance(.tabBar)))
         } label: {
@@ -608,6 +609,34 @@ struct AppearanceSettingsView: View {
         .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .accessibilityHint("Choose the tabs in your bottom bar")
         .accessibilityIdentifier("appearance.custom-navigation")
+
+        Button {
+            app.navigation.open(.settings(.appearance(.engagement)))
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "hand.thumbsup")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Engagement & Swipes").font(.headline)
+                    Text(EngagementPreferences.shared.summary)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(16)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .accessibilityHint("Choose the actions under posts and what swiping a post does")
+        .accessibilityIdentifier("appearance.engagement")
+      }
     }
 
     /// Settings › Appearance › Post & Media (feed card density, media framing, composer quick-actions).

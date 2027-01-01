@@ -68,6 +68,8 @@ struct SettingsDestinationHost: View {
             AppearancePreviewScreen()
         case .appearance(.tabBar):
             CustomNavigationSettingsView()
+        case .appearance(.engagement):
+            EngagementSettingsView()
         case .appearance(.postPresentation):
             PostPresentationSettingsView()
         case .appearance(let focus):

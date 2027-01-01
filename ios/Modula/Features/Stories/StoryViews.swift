@@ -2334,7 +2334,7 @@ struct StoryViewer: View {
                 if let media = item.media, media.canPlayVideo {
                     let attachment = ModulaAttachment(id: media.id, kind: .video, remoteURL: media.url, thumbnailURL: media.posterURL, duration: media.duration)
                     if expandedVideo == nil {
-                        ModulaVideoSurface(attachment: attachment, coordinator: videoCoordinator, onExpand: { expandedVideo = attachment })
+                        ModulaVideoSurface(attachment: attachment, coordinator: videoCoordinator, onExpand: { expandedVideo = attachment }, allowsAdaptiveHandoff: false)
                             .onAppear { didDisplay(item) }
                     }
                 } else {

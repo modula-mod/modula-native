@@ -2001,6 +2001,17 @@ struct HomeView: View {
                             ModulaMascotEvent.post(.share)
                             PostSharing.share(resolved, app: app)
                         }
+,
+                        onReact: {
+                            if !resolved.liked { app.actingActor.celebrateEngagement(.like) }
+                            Task { await app.home.toggleLike(resolved, mode: mode) }
+                        },
+                        onComment: { openComments(resolved) },
+                        onRepost: {
+                            app.actingActor.celebrateEngagement(.repost)
+                            Task { await app.home.toggleRepost(resolved, mode: mode) }
+                        },
+                        onCopyLink: { PostSharing.copyLink(resolved, app: app) }
                     ))
                     .padding(.horizontal, ModulaLayout.postBleedGutter)
                     // Frameless rows sit still: no scroll-reveal scale or fade
@@ -2441,7 +2452,41 @@ struct PostSwipeActions: ViewModifier {
     var accent: Color
     var onSave: () -> Void
     var onShare: () -> Void
+    /// The other real post actions a swipe can be set to
+    /// (Settings › Appearance › Engagement & Swipes). Nil where a call
+    /// site has no such action: that direction then falls back to Off.
+    var onReact: (() -> Void)? = nil
+    var onComment: (() -> Void)? = nil
+    var onRepost: (() -> Void)? = nil
+    var onCopyLink: (() -> Void)? = nil
     @AppStorage("gestures.postSwipeActions") private var allowed = true
+    private var engagement: EngagementPreferences { .shared }
+    private func supported(_ choice: PostSwipeChoice) -> PostSwipeChoice {
+        switch choice {
+        case .react: onReact == nil ? .off : choice
+        case .comment: onComment == nil ? .off : choice
+        case .repost: onRepost == nil ? .off : choice
+        case .copyLink: onCopyLink == nil ? .off : choice
+        case .off, .save, .share: choice
+        }
+    }
+    /// Swiping right (card moves right) reveals the leading cue.
+    private var rightChoice: PostSwipeChoice { supported(engagement.swipeRight) }
+    /// Swiping left reveals the trailing cue.
+    private var leftChoice: PostSwipeChoice { supported(engagement.swipeLeft) }
+    private var rightTint: Color { rightChoice.tint(accent: accent) }
+    private var leftTint: Color { leftChoice.tint(accent: accent) }
+    private func perform(_ choice: PostSwipeChoice) {
+        switch choice {
+        case .off: break
+        case .save: onSave()
+        case .share: onShare()
+        case .react: onReact?()
+        case .comment: onComment?()
+        case .repost: onRepost?()
+        case .copyLink: onCopyLink?()
+        }
+    }
     @AppStorage(ModulaEffectsIntensity.storageKey) private var intensityRaw = ModulaEffectsIntensity.fallback.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var offset: CGFloat = 0
@@ -2478,7 +2523,7 @@ struct PostSwipeActions: ViewModifier {
     /// latched picker also latched the swipe (2026-12-13 P0). The axis
     /// decision is the recognizer's, taken once from translation --
     /// no second dominance test here can dead-end a won swipe.
-    private var swipeArmed: Bool { enabled && allowed }
+    private var swipeArmed: Bool { enabled && allowed && (rightChoice != .off || leftChoice != .off) }
 
     /// Tell the card to close the reaction picker (H-S1). Posted at most once per
     /// pan: the card owns `showsReactions` and this modifier cannot close it
@@ -2554,7 +2599,7 @@ struct PostSwipeActions: ViewModifier {
                             .modifier(PostSwipeLiquidMetal(
                                 progress: swipeProgress,
                                 touchYFromCenter: touchYFromCenter,
-                                saveTint: .orange, shareTint: accent))
+                                saveTint: rightTint, shareTint: leftTint))
                     } else {
                         content
                     }
@@ -2578,7 +2623,7 @@ struct PostSwipeActions: ViewModifier {
                     // the slot the card is leaving.
                     .overlay {
                         if reduceMotion, !reactionPickerPresented, abs(offset) > 8 {
-                            (offset > 0 ? Color.orange : accent).opacity(0.16 * min(abs(offset) / threshold, 1))
+                            (offset > 0 ? rightTint : leftTint).opacity(0.16 * min(abs(offset) / threshold, 1))
                                 .allowsHitTesting(false)
                         } else if !warpMounted, warpPhase != .rest, warpAllowed,
                                   !reactionPickerPresented {
@@ -2589,7 +2634,7 @@ struct PostSwipeActions: ViewModifier {
                             // so a playing video or a PDF page is drawn
                             // by its own view throughout.
                             PostSwipeEdgeSheen(progress: swipeProgress,
-                                               saveTint: .orange, shareTint: accent)
+                                               saveTint: rightTint, shareTint: leftTint)
                                 .allowsHitTesting(false)
                         }
                     }
@@ -2614,12 +2659,12 @@ struct PostSwipeActions: ViewModifier {
                         // the numbers and the tests pin them.
                         GeometryReader { geo in
                             HStack {
-                                if !reactionPickerPresented, offset > 0 {
-                                    cue(saved ? "bookmark.slash.fill" : "bookmark.fill", saved ? "Unsave" : "Save", .orange, offset)
+                                if !reactionPickerPresented, offset > 0, rightChoice != .off {
+                                    cue(rightChoice.symbol(saved: saved), rightChoice.cueTitle(saved: saved), rightTint, offset)
                                 }
                                 Spacer(minLength: 0)
-                                if !reactionPickerPresented, offset < 0 {
-                                    cue("square.and.arrow.up", "Share", accent, -offset)
+                                if !reactionPickerPresented, offset < 0, leftChoice != .off {
+                                    cue(leftChoice.symbol(saved: saved), leftChoice.cueTitle(saved: saved), leftTint, -offset)
                                 }
                             }
                             .padding(.horizontal, PostSwipeCueMetrics.horizontalPadding)
@@ -2721,7 +2766,9 @@ struct PostSwipeActions: ViewModifier {
             warpPhase = .dragging
         }
         if touchY != touchYFromCenter { touchYFromCenter = touchY }
-        let dx = translation.x
+        var dx = translation.x
+        // A direction set to Off does not move the card.
+        if (dx > 0 && rightChoice == .off) || (dx < 0 && leftChoice == .off) { dx = 0 }
         offset = PostGestureThresholds.swipeRenderedOffset(translationX: dx, threshold: threshold)
         let now = abs(dx) > threshold
         if now != armed {
@@ -2749,7 +2796,7 @@ struct PostSwipeActions: ViewModifier {
         // reaches here; cancelled swipes arrive as zero and never commit.
         let commit = PostGestureArbitration.commits(translationX: dx, velocityX: velocity.x, threshold: threshold)
         if commit {
-            if dx < 0 { onShare() } else { onSave() }
+            perform(dx < 0 ? leftChoice : rightChoice)
         }
         armed = false
         // Find 43: the card leaves at the speed the finger left it. The
