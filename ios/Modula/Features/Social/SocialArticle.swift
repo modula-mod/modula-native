@@ -120,8 +120,9 @@ struct SocialArticleSpan: Hashable, Sendable {
         return .object(object)
     }
 
-    /// Parses the editor's light markup into spans: **bold** and _italic_
-    /// (or *italic*). Unmatched markers stay literal text. No nesting.
+    /// Parses the editor's light markup into spans: **bold**, ***bold
+    /// italic*** and _italic_ (or *italic*). Unmatched markers stay
+    /// literal text. No nesting beyond the combined *** form.
     static func parse(markup: String) -> [SocialArticleSpan] {
         var spans: [SocialArticleSpan] = []
         var rest = Substring(markup)
@@ -135,6 +136,14 @@ struct SocialArticleSpan: Hashable, Sendable {
             }
         }
         while !rest.isEmpty {
+            if rest.hasPrefix("***"), let close = rest.dropFirst(3).range(of: "***") {
+                let inner = rest.dropFirst(3)[..<close.lowerBound]
+                if !inner.isEmpty {
+                    spans.append(SocialArticleSpan(text: String(inner), bold: true, italic: true))
+                    rest = rest[close.upperBound...]
+                    continue
+                }
+            }
             if rest.hasPrefix("**"), let close = rest.dropFirst(2).range(of: "**") {
                 let inner = rest.dropFirst(2)[..<close.lowerBound]
                 if !inner.isEmpty {
@@ -184,24 +193,35 @@ extension [SocialArticleSpan] {
 }
 
 extension [SocialArticleSpan] {
-    /// The editor's light markup for these spans (**bold**, _italic_),
-    /// so a published article opened in the editor keeps the formatting
-    /// the editor can represent. Bold wins when a span is both bold and
-    /// italic (the markup parser has no nesting). Spans carrying a link,
-    /// underline or strikethrough are NOT representable — callers must
-    /// preserve those blocks verbatim rather than round-trip them
+    /// The editor's light markup for these spans (**bold**, _italic_,
+    /// ***bold italic***), so a published article opened in the editor
+    /// keeps the formatting the editor can represent. Spans carrying a
+    /// link, underline or strikethrough are NOT representable — callers
+    /// must preserve those blocks verbatim rather than round-trip them
     /// through the editor (see ArticleEditDraftBuilder).
     var editorMarkup: String {
         map { span in
-            if span.bold { return "**\(span.text)**" }
-            if span.italic { return "_\(span.text)_" }
-            return span.text
+            switch (span.bold, span.italic) {
+            case (true, true): return "***\(span.text)***"
+            case (true, false): return "**\(span.text)**"
+            case (false, true): return "_\(span.text)_"
+            case (false, false): return span.text
+            }
         }.joined()
     }
 
-    /// Whether every span survives the editor's markup round-trip.
+    /// Whether every span survives the editor's markup round-trip
+    /// unchanged. Formatting the markup cannot express (a link,
+    /// underline or strikethrough) is out — and so is any text the
+    /// markup parser would reinterpret on the way back: literal marker
+    /// characters that pair up (snake_case would come back italic),
+    /// or adjacent runs the parser would merge into one. The check IS
+    /// the round-trip, so it cannot drift from the parser: when parsing
+    /// the emitted markup does not reproduce these spans exactly, the
+    /// block is preserved verbatim instead of silently rewritten.
     var isEditorRepresentable: Bool {
-        allSatisfy { $0.link == nil && !$0.underline && !$0.strikethrough }
+        guard allSatisfy({ $0.link == nil && !$0.underline && !$0.strikethrough }) else { return false }
+        return SocialArticleSpan.parse(markup: editorMarkup) == self
     }
 }
 
@@ -291,14 +311,23 @@ enum SocialArticleBlock: Hashable, Sendable {
             self = .list(ordered: value["ordered"]?.bool ?? (rawType == "ordered-list"), items: items)
         case "image", "photo":
             let mediaValue = value["media"] ?? value["attachment"] ?? value
-            let attachmentID = value["attachmentId"]?.string ?? value["attachment_id"]?.string
-                ?? mediaValue["id"]?.string ?? UUID().uuidString
+            let explicitID = value["attachmentId"]?.string ?? value["attachment_id"]?.string
+                ?? mediaValue["id"]?.string
             // An explicit block URL (external image) always wins and is
             // never replaced from the map; only attachment blocks, which
             // carry no URL of their own, resolve through find 226's map.
-            let urlString = value["url"]?.string ?? mediaValue["url"]?.string
+            let directURL = value["url"]?.string ?? mediaValue["url"]?.string
                 ?? mediaValue["originalURL"]?.string ?? mediaValue["originalUrl"]?.string
-                ?? imageUrls[attachmentID]
+            // A URL-only block has no attachment identity: its media id
+            // stays empty, which is exactly what makes jsonValue send
+            // the URL back out. The old fallback invented a random UUID
+            // here, and the encoder then sent that UUID as the block's
+            // attachmentId — a bogus reference the server would reject
+            // or mis-file. The UUID placeholder remains only for a
+            // block carrying neither an id nor a URL, which has no wire
+            // identity to preserve.
+            let attachmentID = explicitID ?? (directURL == nil ? UUID().uuidString : "")
+            let urlString = directURL ?? explicitID.flatMap { imageUrls[$0] }
             let media = SocialPostMedia(
                 id: attachmentID,
                 url: urlString.flatMap(URL.init(string:)),
@@ -359,8 +388,10 @@ enum SocialArticleBlock: Hashable, Sendable {
             ])
         case .image(let media, let caption):
             var object: [String: JSONValue] = ["type": .string("image")]
-            if let url = media.url, media.id.isEmpty {
-                object["url"] = .string(url.absoluteString)
+            if media.id.isEmpty {
+                // URL-only image: the URL is the identity. An empty id
+                // must never be sent as an attachmentId.
+                if let url = media.url { object["url"] = .string(url.absoluteString) }
             } else {
                 object["attachmentId"] = .string(media.id)
             }

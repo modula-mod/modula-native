@@ -39,9 +39,9 @@ final class ArticleEditorStore {
         var version: Int
         /// Blocks the editor cannot represent (lists, code, images and
         /// text carrying links / underline / strikethrough), kept
-        /// verbatim at their original positions on save — never
-        /// silently rewritten or dropped.
-        var preservedBlocks: [(index: Int, block: SocialArticleBlock)]
+        /// verbatim and re-anchored to their original neighbours on
+        /// save — never silently rewritten, dropped or reordered.
+        var preservedBlocks: [ArticleEditDraftBuilder.PreservedBlock]
         let originalHeaderAttachmentID: String?
         let originalHadHeader: Bool
         var onUpdated: ((SocialArticle) -> Void)?
@@ -160,27 +160,36 @@ final class ArticleEditorStore {
         if mode == .longPost {
             return SocialArticle(longPostText: draft.longPostText)
         }
-        let blocks: [SocialArticleBlock] = draft.blocks.compactMap { block in
-            let spans = SocialArticleSpan.parse(markup: block.text)
-            switch block.kind {
-            case "paragraph": return block.text.isEmpty ? nil : .paragraph(spans: spans)
-            case "heading1": return block.text.isEmpty ? nil : .heading(level: 1, spans: spans)
-            case "heading2": return block.text.isEmpty ? nil : .heading(level: 2, spans: spans)
-            case "heading3": return block.text.isEmpty ? nil : .heading(level: 3, spans: spans)
-            case "quote": return block.text.isEmpty ? nil : .quote(spans: spans)
-            case "divider": return .divider
-            case "image":
-                guard let image = block.image else { return nil }
-                return .image(media: previewMedia(for: image), caption: nil)
-            default: return block.text.isEmpty ? nil : .paragraph(spans: spans)
-            }
-        }
+        let blocks = previewBlocksWithIDs.map { $0.block }
         return SocialArticle(
             title: draft.title,
             subtitle: draft.subtitle.isEmpty ? nil : draft.subtitle,
             headerImage: draft.headerImage.map { previewMedia(for: $0) },
             blocks: blocks.isEmpty ? [.paragraph(spans: [SocialArticleSpan(text: "")])] : blocks
         )
+    }
+
+    /// The draft's blocks as article blocks, each paired with the id
+    /// of the draft block it came from. previewArticle is this list
+    /// without the ids; the edit merge (mergedBodyJSON) needs them to
+    /// re-anchor preserved blocks to their original neighbours.
+    private var previewBlocksWithIDs: [(id: String, block: SocialArticleBlock)] {
+        draft.blocks.compactMap { block in
+            let spans = SocialArticleSpan.parse(markup: block.text)
+            let converted: SocialArticleBlock?
+            switch block.kind {
+            case "paragraph": converted = block.text.isEmpty ? nil : .paragraph(spans: spans)
+            case "heading1": converted = block.text.isEmpty ? nil : .heading(level: 1, spans: spans)
+            case "heading2": converted = block.text.isEmpty ? nil : .heading(level: 2, spans: spans)
+            case "heading3": converted = block.text.isEmpty ? nil : .heading(level: 3, spans: spans)
+            case "quote": converted = block.text.isEmpty ? nil : .quote(spans: spans)
+            case "divider": converted = .divider
+            case "image":
+                converted = block.image.map { .image(media: previewMedia(for: $0), caption: nil) }
+            default: converted = block.text.isEmpty ? nil : .paragraph(spans: spans)
+            }
+            return converted.map { (id: block.id, block: $0) }
+        }
     }
 
     /// Local images for the reader preview: header under "header", block
@@ -663,13 +672,13 @@ final class ArticleEditorStore {
     }
 
     /// The full body for a PATCH: the editor's blocks in order, with
-    /// preserved blocks re-inserted at their original positions.
+    /// preserved blocks re-inserted next to the editable neighbours
+    /// they originally followed (see ArticleBodyMerger).
     private func mergedBodyJSON() -> [JSONValue] {
-        var json = previewArticle.blocks.map { $0.jsonValue() }
-        for entry in (editing?.preservedBlocks ?? []).sorted(by: { $0.index < $1.index }) {
-            json.insert(entry.block.jsonValue(), at: min(entry.index, json.count))
-        }
-        return json
+        ArticleBodyMerger.mergedBodyJSON(
+            edited: previewBlocksWithIDs,
+            preserved: editing?.preservedBlocks ?? []
+        )
     }
 
     /// The wire body without the idempotency key: exactly what the
@@ -882,42 +891,104 @@ enum ArticlePublishIdentity {
     }
 }
 
+// MARK: - Preserved-block merge (A-N1)
+
+/// Reassembles the full article body for a PATCH: the editor's blocks
+/// in their edited order, with each preserved block placed immediately
+/// after the nearest editable block that preceded it in the original
+/// article and still exists. Pure and static so the rule is testable
+/// without a client (the same pattern as ArticlePublishIdentity).
+///
+/// The old merge re-inserted preserved blocks at their original
+/// ABSOLUTE index in the edited list, so deleting or adding a
+/// paragraph above a preserved block silently moved it — an untouched
+/// list, code or image block could end up after a paragraph it used
+/// to precede. Anchoring to neighbours instead: with no edits the
+/// merge reproduces the original order exactly, and deleting an
+/// anchor block drops the preserved block back to the nearest
+/// surviving predecessor (or the head of the article), never past a
+/// block it originally followed.
+enum ArticleBodyMerger {
+    static func mergedBodyJSON(
+        edited: [(id: String, block: SocialArticleBlock)],
+        preserved: [ArticleEditDraftBuilder.PreservedBlock]
+    ) -> [JSONValue] {
+        guard !preserved.isEmpty else { return edited.map { $0.block.jsonValue() } }
+        var indexByID: [String: Int] = [:]
+        for (index, entry) in edited.enumerated() { indexByID[entry.id] = index }
+        // Preserved blocks grouped by the edited index they follow
+        // (-1 = before the first edited block), original order kept
+        // within each group.
+        var groups: [Int: [SocialArticleBlock]] = [:]
+        for entry in preserved {
+            var anchor = -1
+            for id in entry.precedingEditableIDs.reversed() {
+                if let index = indexByID[id] { anchor = index; break }
+            }
+            groups[anchor, default: []].append(entry.block)
+        }
+        var result: [JSONValue] = []
+        for block in groups[-1] ?? [] { result.append(block.jsonValue()) }
+        for (index, entry) in edited.enumerated() {
+            result.append(entry.block.jsonValue())
+            for block in groups[index] ?? [] { result.append(block.jsonValue()) }
+        }
+        return result
+    }
+}
+
 // MARK: - Published article -> editor draft (A-N1)
 
 /// Converts a published article (from GET /v1/posts/:postId/article)
 /// into an editor draft plus the blocks the editor cannot represent.
-/// Representable blocks (paragraph / heading / quote with bold and
-/// italic only, dividers) become editable draft blocks. Everything
-/// else — lists, code, images, and text carrying a link, underline or
-/// strikethrough — is preserved verbatim and re-inserted at its
-/// original position on save, so opening an article in the editor can
-/// never silently rewrite or drop a part of it. The editor says so
-/// when an article has preserved parts.
+/// Representable blocks (paragraph / heading / quote whose spans all
+/// survive the editor's markup round-trip, dividers) become editable
+/// draft blocks. Everything else — lists, code, images, and text the
+/// markup would rewrite — is preserved verbatim and re-anchored to
+/// its original editable neighbours on save, so opening an article
+/// in the editor can never silently rewrite, drop or reorder a part
+/// of it. The editor says so when an article has preserved parts.
 enum ArticleEditDraftBuilder {
+    /// A block the editor cannot represent, kept verbatim. Its place
+    /// in the article is recorded as the editable blocks that preceded
+    /// it — NOT an absolute index — so an edit that adds or deletes a
+    /// paragraph above it cannot move it relative to its neighbours
+    /// (see ArticleBodyMerger).
+    struct PreservedBlock {
+        var block: SocialArticleBlock
+        /// Ids of the editable draft blocks that preceded this block
+        /// in the original article, in original order (nearest last).
+        /// Empty when the block preceded every editable block.
+        var precedingEditableIDs: [String]
+    }
+
     struct Conversion {
         var draft: SocialArticleDraft
-        var preservedBlocks: [(index: Int, block: SocialArticleBlock)]
+        var preservedBlocks: [PreservedBlock]
     }
 
     static func convert(article: SocialArticle, audience: String) -> Conversion {
         var draftBlocks: [SocialArticleDraft.ArticleDraftBlock] = []
-        var preserved: [(index: Int, block: SocialArticleBlock)] = []
-        for (index, block) in article.blocks.enumerated() {
+        var preserved: [PreservedBlock] = []
+        var editableIDs: [String] = []
+        func appendEditable(kind: String, text: String) {
+            let draftBlock = SocialArticleDraft.ArticleDraftBlock(
+                id: UUID().uuidString, kind: kind, text: text, image: nil)
+            draftBlocks.append(draftBlock)
+            editableIDs.append(draftBlock.id)
+        }
+        for block in article.blocks {
             switch block {
             case .paragraph(let spans) where spans.isEditorRepresentable:
-                draftBlocks.append(SocialArticleDraft.ArticleDraftBlock(
-                    id: UUID().uuidString, kind: "paragraph", text: spans.editorMarkup, image: nil))
+                appendEditable(kind: "paragraph", text: spans.editorMarkup)
             case .heading(let level, let spans) where spans.isEditorRepresentable:
-                draftBlocks.append(SocialArticleDraft.ArticleDraftBlock(
-                    id: UUID().uuidString, kind: "heading\(level)", text: spans.editorMarkup, image: nil))
+                appendEditable(kind: "heading\(level)", text: spans.editorMarkup)
             case .quote(let spans) where spans.isEditorRepresentable:
-                draftBlocks.append(SocialArticleDraft.ArticleDraftBlock(
-                    id: UUID().uuidString, kind: "quote", text: spans.editorMarkup, image: nil))
+                appendEditable(kind: "quote", text: spans.editorMarkup)
             case .divider:
-                draftBlocks.append(SocialArticleDraft.ArticleDraftBlock(
-                    id: UUID().uuidString, kind: "divider", text: "", image: nil))
+                appendEditable(kind: "divider", text: "")
             default:
-                preserved.append((index: index, block: block))
+                preserved.append(PreservedBlock(block: block, precedingEditableIDs: editableIDs))
             }
         }
         if draftBlocks.isEmpty && preserved.isEmpty {
