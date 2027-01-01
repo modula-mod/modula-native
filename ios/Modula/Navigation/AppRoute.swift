@@ -223,6 +223,8 @@ enum AppearanceSettingsRoute: String, CaseIterable, Codable, Hashable {
     case root, theme, darkStyle = "dark-style", accent, typography, fontFamily = "font-family", textSize = "text-size"
     /// Custom navigation: which destinations sit in the bottom tab bar.
     case tabBar = "tab-bar"
+    /// Post & Media presentation: feed card density, media framing, and composer quick-actions.
+    case postPresentation = "post-presentation"
     case appIcon = "app-icon", density, motion, haptics, contrastTransparency = "contrast-transparency"
     case iconStyle = "icon-style", interfaceShape = "interface-shape", moduleBranding = "module-branding"
     case preview
