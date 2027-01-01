@@ -31,6 +31,9 @@ struct ArticleEditorView: View {
 
     @State private var showsPreview = false
     @State private var showsDrafts = false
+    /// A-N6: articles shared with the signed-in person (invitations
+    /// and co-authored articles), from the editor's footer.
+    @State private var showsShared = false
     /// Slice B: Moliboo desk, contents and chapters.
     @State private var showsWritingDesk = false
     @State private var scrollTargetID: String?
@@ -38,16 +41,22 @@ struct ArticleEditorView: View {
     @State private var blockImagePickerItem: PhotosPickerItem?
     @State private var blockImageTargetID: String?
     @State private var draftSavedAt: Date?
+    /// A-N6: false when an accepted co-author (not the owner) is the
+    /// one editing a published article; drives the role banner. The
+    /// server enforces the same owner/co-author split.
+    let isOwner: Bool
 
     init(
         client: GreenfieldClient,
         capabilities: PostBackendCapabilities,
         draft: SocialArticleDraft? = nil,
         onPublished: ((SocialPost) -> Void)? = nil,
-        editing: ArticleEditorStore.EditingContext? = nil
+        editing: ArticleEditorStore.EditingContext? = nil,
+        isOwner: Bool = true
     ) {
         self.client = client
         self.capabilities = capabilities
+        self.isOwner = isOwner
         _store = State(initialValue: ArticleEditorStore(
             draft: draft, client: client, capabilities: capabilities, onPublished: onPublished,
             editing: editing
@@ -65,6 +74,9 @@ struct ArticleEditorView: View {
             }
             if store.hasPreservedBlocks {
                 gateBanner("Some parts of this article — lists, code, images or linked text — can't be changed in this editor yet. They are kept exactly as they are when you save.")
+            }
+            if store.isEditing && !isOwner {
+                gateBanner("You're a co-author of this article. You can edit its title, text and images — only the owner can publish it, change who can see it, or delete it.")
             }
             if store.updateConflict {
                 conflictBanner
@@ -149,6 +161,14 @@ struct ArticleEditorView: View {
             }
             .modulaSheetStyle()
         }
+        .sheet(isPresented: $showsShared) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ArticleSharedWithYouSheet(capabilities: capabilities)
+                }
+            }
+            .modulaSheetStyle()
+        }
         .accessibilityIdentifier("article.editor")
     }
 
@@ -157,7 +177,7 @@ struct ArticleEditorView: View {
     private var topBar: some View {
         HStack(spacing: ModulaSpacing.sm) {
             Button("Close") {
-                if store.draft.hasContent { store.saveDraft() }
+                if !store.isEditing, store.draft.hasContent { store.saveDraft() }
                 dismiss()
             }
             .accessibilityIdentifier("article.editor.close")
@@ -386,6 +406,11 @@ struct ArticleEditorView: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("article.editor.drafts")
                 }
+                Button { showsShared = true } label: {
+                    footerToolLabel("Shared", systemImage: "person.2")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("article.editor.shared")
                 Button {
                     // Only a real write earns the Saved time: on an
                     // editor locked by an account change the save
@@ -517,7 +542,47 @@ struct ArticleEditorView: View {
 
     private var headerImageEditor: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            if let header = store.draft.headerImage, let image = store.images[header.id] {
+            if let header = store.draft.headerImage, store.images[header.id] == nil,
+               let remoteURL = header.remoteURLString.flatMap(URL.init(string:)) {
+                // A-N6: a published article's header, resolved by the
+                // server to a URL — shown as-is until it is replaced
+                // or removed here.
+                ModulaRemoteImage(url: remoteURL, cacheKey: "article-editor-header:\(header.id)", maximumPixelSize: 1_200) { phase in
+                    switch phase {
+                    case .success(let image):
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 180)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                    case .loading:
+                        RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                            .fill(Color.primary.opacity(0.06))
+                            .frame(height: 180)
+                    case .failure:
+                        EmptyView()
+                    }
+                }
+                TextField("Header image description (alt text)", text: Binding(
+                    get: { store.draft.headerImage?.altText ?? "" },
+                    set: { store.setAltText(imageID: header.id, text: $0) }
+                ))
+                .font(.caption)
+                .modulaWritingTools(.disabled)
+                .padding(.horizontal, ModulaSpacing.sm)
+                .padding(.vertical, ModulaSpacing.xs)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                HStack {
+                    Spacer()
+                    Button(role: .destructive) { store.clearHeaderImage() } label: {
+                        Label("Remove header image", systemImage: "trash")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .accessibilityLabel("Remove header image")
+                }
+            } else if let header = store.draft.headerImage, let image = store.images[header.id] {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -628,7 +693,44 @@ struct ArticleEditorView: View {
             case "divider":
                 Divider()
             case "image":
-                if let image = block.image, let uiImage = store.images[image.id] {
+                if let image = block.image, store.images[image.id] == nil,
+                   let remoteURL = image.remoteURLString.flatMap(URL.init(string:)) {
+                    // A-N6: a published article's image block, shown
+                    // from its resolved URL until replaced or removed.
+                    ModulaRemoteImage(url: remoteURL, cacheKey: "article-editor-block:\(image.id)", maximumPixelSize: 1_200) { phase in
+                        switch phase {
+                        case .success(let loaded):
+                            Image(uiImage: loaded)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: .infinity)
+                                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                        case .loading:
+                            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                                .fill(Color.primary.opacity(0.06))
+                                .frame(height: 160)
+                        case .failure:
+                            EmptyView()
+                        }
+                    }
+                    TextField("Image description (alt text)", text: Binding(
+                        get: { block.image?.altText ?? "" },
+                        set: { store.setAltText(imageID: image.id, text: $0) }
+                    ))
+                    .font(.caption)
+                    .modulaWritingTools(.disabled)
+                    .padding(.horizontal, ModulaSpacing.sm)
+                    .padding(.vertical, ModulaSpacing.xs)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                    HStack {
+                        Spacer()
+                        Button(role: .destructive) { store.clearBlockImage(blockID: block.id) } label: {
+                            Label("Remove image", systemImage: "trash")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .accessibilityLabel("Remove image")
+                    }
+                } else if let image = block.image, let uiImage = store.images[image.id] {
                     Image(uiImage: uiImage)
                         .resizable()
                         .scaledToFit()
