@@ -237,6 +237,7 @@ enum FeatureSettingsRoute: String, CaseIterable, Codable, Hashable { case root, 
 enum UpdateSettingsRoute: String, CaseIterable, Codable, Hashable { case root, channel, stable, unstable, versionLock = "version-lock" }
 enum DeveloperSettingsRoute: String, CaseIterable, Codable, Hashable {
     case root, runtime, modules, network, featureFlags = "feature-flags", environment, components, diagnostics, intelligence
+    case dimon
     case nodus, nodusChat = "nodus-chat", nodusKnowledge = "nodus-knowledge"
     case nodusMemory = "nodus-memory", nodusLearning = "nodus-learning"
     case nodusModel = "nodus-model", nodusSearch = "nodus-search"

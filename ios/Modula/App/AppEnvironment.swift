@@ -189,6 +189,11 @@ final class AppEnvironment {
     let molibooOwnership: MolibooOwnershipStore
     var creationCapabilities: CreationCapabilities { .production }
     let gate = AppGate()
+    /// The launch intro's landing target: the Home header wordmark
+    /// reports its own frame here while the intro is armed, so the
+    /// boot splash can fly its wordmark onto exactly that frame
+    /// instead of being swapped for it (Andrei, 2026-12-25).
+    let launchWordmark = LaunchWordmarkLanding()
     let appLock = AppLockStore()
     /// Native intelligence façade. Nodus and Apple adapters are lazy local providers;
     /// deterministic fixtures remain DEBUG-only.

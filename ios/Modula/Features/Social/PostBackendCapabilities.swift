@@ -104,13 +104,22 @@ struct PostBackendCapabilities: Sendable, Equatable {
     /// always render; only the composer entry point waits on this.
     var quotePostCreate = false
     /// P12: POST /v1/posts with an article payload (kind is derived
-    /// server-side). The backend shipped in server PR 363 (migration 156);
-    /// the flag stays off until the production deploy carrying it lands —
-    /// the editor stays usable and saves drafts locally meanwhile.
-    var articlePublish = false
-    /// P12: POST /v1/posts with kind "long" (10,000 chars). Same deploy
-    /// gate as articlePublish.
-    var longPostPublish = false
+    /// server-side). The backend shipped in server PR 363 (migration 156).
+    /// Step 0 verification (2026-12-25): the P12 merge baa807303 (PR 363)
+    /// is an ancestor of the production deploy commit fd79f336
+    /// (2026-12-15), and a live probe of GET /v1/posts/<unknown>/article
+    /// returned the P12 route's own structured "Post article not found"
+    /// error, distinct from the framework's generic route-404 — the
+    /// routes are live in production, so publishing is on.
+    var articlePublish = true
+    /// P12: POST /v1/posts with kind "long" (10,000 chars). Same Step 0
+    /// verification as articlePublish.
+    var longPostPublish = true
+    /// P12: PATCH /v1/posts/:postId/article — author-only, with
+    /// expectedVersion optimistic locking. Part of the same P12 service
+    /// (server PR 363) whose read route the Step 0 probe confirmed live
+    /// in production.
+    var articleEdit = true
     /// P15: Community Notes. Display decodes tolerantly and lights up the moment Greenfield
     /// sends a shown note; rating + creation wait on the server
     /// (docs/server-needs/p15-community-notes.md, migration 152).

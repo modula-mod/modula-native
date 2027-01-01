@@ -10,9 +10,11 @@ import Foundation
 // that before any request leaves the device — the UI explains it first,
 // this is the backstop that also covers an identity switch mid-sheet.
 //
-// No upload path lives here any more. Uploaded channel media is not
-// production-real (arbitrary stored URL; the attachment checker does not
-// know channel messages), so v1 posts text and polls only.
+// Media announcements upload through the shared attachments pipeline
+// (GreenfieldMediaUploader — the same machinery the posts composer uses),
+// never a channel-specific uploader. The uploaded attachment's HTTPS
+// originalURL is what the message stores, exactly as web posts channel
+// media live.
 
 protocol ChannelsRepository: Sendable {
     func listChannels(filter: ChannelListFilter, cursor: String?) async throws -> ChannelPage
@@ -22,8 +24,23 @@ protocol ChannelsRepository: Sendable {
     func deleteChannel(id: String) async throws
     func follow(channelID: String) async throws -> ChannelFollowState
     func unfollow(channelID: String) async throws -> ChannelFollowState
+    /// The viewer's notification preference for a channel they follow.
+    /// The server answers 403 for owners and non-followers, 404 when the
+    /// channel is not visible to the viewer.
+    func notificationPreference(channelID: String) async throws -> ChannelNotificationPreference
+    /// Partial update: only the fields passed are sent, and the server
+    /// answers the full preference after the write.
+    func updateNotificationPreference(channelID: String, level: ChannelNotificationLevel?, muted: Bool?) async throws -> ChannelNotificationPreference
     func posts(channelID: String, cursor: String?) async throws -> ChannelPostsPage
     func postText(channelID: String, text: String) async throws -> ChannelPost
+    /// Posts one already-uploaded media item as an announcement; the
+    /// caption is optional and empty means no caption.
+    func postMedia(channelID: String, caption: String, media: ChannelMediaAttachment) async throws -> ChannelPost
+    /// Uploads one picked/recorded item through the shared attachments
+    /// pipeline and returns what `postMedia` needs. Throws on failure —
+    /// the caller keeps the local item and the caption, so a retry is
+    /// always possible.
+    func uploadMedia(_ prepared: PreparedMedia, kind: ChannelMediaKind) async throws -> ChannelMediaAttachment
     /// Attaches a poll to an already-posted message. A 409 ("already has a
     /// poll") means an earlier attempt actually landed and only its answer
     /// was lost, so the existing poll is fetched and returned — retrying
@@ -128,8 +145,45 @@ actor GreenfieldChannelsRepository: ChannelsRepository {
         return ChannelFollowState(
             channelId: value["channelId"]?.string ?? channelID,
             followed: followed,
-            followerCount: max(0, count)
+            followerCount: max(0, count),
+            notificationPreference: value["notificationPreference"].flatMap {
+                ChannelNotificationPreference(json: $0, fallbackChannelID: channelID)
+            }
         )
+    }
+
+    func notificationPreference(channelID: String) async throws -> ChannelNotificationPreference {
+        try await requirePrimarySession()
+        let value = try await client.authenticatedJSON(
+            "GET",
+            path: "/v1/channels/\(Self.pathEscaped(channelID))/notification-preference"
+        )
+        guard let preference = ChannelNotificationPreference(json: value, fallbackChannelID: channelID) else {
+            throw APIError.invalidResponse
+        }
+        return preference
+    }
+
+    func updateNotificationPreference(channelID: String, level: ChannelNotificationLevel?, muted: Bool?) async throws -> ChannelNotificationPreference {
+        try await requirePrimarySession()
+        let value = try await client.authenticatedJSON(
+            "PUT",
+            path: "/v1/channels/\(Self.pathEscaped(channelID))/notification-preference",
+            body: .object(Self.notificationPreferenceUpdateBody(level: level, muted: muted))
+        )
+        guard let preference = ChannelNotificationPreference(json: value, fallbackChannelID: channelID) else {
+            throw APIError.invalidResponse
+        }
+        return preference
+    }
+
+    /// The PUT body is a partial update by contract: a level change must
+    /// not restate `muted`, and a mute toggle must not restate `level`.
+    static func notificationPreferenceUpdateBody(level: ChannelNotificationLevel?, muted: Bool?) -> [String: JSONValue] {
+        var body: [String: JSONValue] = [:]
+        if let level { body["level"] = .string(level.rawValue) }
+        if let muted { body["muted"] = .bool(muted) }
+        return body
     }
 
     func posts(channelID: String, cursor: String?) async throws -> ChannelPostsPage {
@@ -147,10 +201,50 @@ actor GreenfieldChannelsRepository: ChannelsRepository {
         let value = try await client.authenticatedJSON(
             "POST",
             path: "/v1/channels/\(Self.pathEscaped(channelID))/messages",
-            body: .object(["kind": .string("text"), "text": .string(text)])
+            body: .object(ChannelMessagePayload.textBody(text: text))
         )
         guard let post = ChannelPost(json: value, channelID: channelID) else { throw APIError.invalidResponse }
         return post
+    }
+
+    func postMedia(channelID: String, caption: String, media: ChannelMediaAttachment) async throws -> ChannelPost {
+        try await requirePrimarySession()
+        if let reason = media.validationError { throw ChannelsClientError.invalidMedia(reason) }
+        guard let body = ChannelMessagePayload.mediaBody(caption: caption, media: media) else {
+            throw ChannelsClientError.invalidMedia(media.validationError ?? "That media cannot be posted.")
+        }
+        let value = try await client.authenticatedJSON(
+            "POST",
+            path: "/v1/channels/\(Self.pathEscaped(channelID))/messages",
+            body: .object(body)
+        )
+        guard let post = ChannelPost(json: value, channelID: channelID) else { throw APIError.invalidResponse }
+        return post
+    }
+
+    func uploadMedia(_ prepared: PreparedMedia, kind: ChannelMediaKind) async throws -> ChannelMediaAttachment {
+        try await requirePrimarySession()
+        // The posts composer's own uploader: POST /v1/attachments/uploads,
+        // then PUT …/:uploadId/content, with its lost-answer recovery.
+        let uploaded = try await GreenfieldMediaUploader(client: client).upload(
+            prepared, progress: { _ in }, sessionCreated: { _, _ in }
+        )
+        // The uploader hands back the attachment's originalURL; if a
+        // recovered session ever omits it, the client's own protected
+        // content URL for that attachment id is the same address.
+        var url = uploaded.url
+        if url == nil {
+            url = await client.attachmentURL(id: uploaded.remoteID, variant: "content")
+        }
+        guard let url else { throw APIError.invalidResponse }
+        let attachment = ChannelMediaAttachment(
+            kind: kind,
+            url: url,
+            mimeType: prepared.mimeType,
+            durationSeconds: kind == .photo ? nil : ChannelMediaAttachment.durationSeconds(from: prepared.duration)
+        )
+        if let reason = attachment.validationError { throw ChannelsClientError.invalidMedia(reason) }
+        return attachment
     }
 
     func attachPoll(channelID: String, postID: String, draft: ChannelPollDraft) async throws -> ChannelPollUpdate {

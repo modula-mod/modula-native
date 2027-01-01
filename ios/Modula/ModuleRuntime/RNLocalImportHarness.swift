@@ -335,6 +335,39 @@ enum RNLocalImportHarness {
     }
 }
 
+/// A list tap can only present one destination. Removing any bytes requires
+/// a second, explicit action on the confirmation alert.
+struct RNLocalImportActions {
+    struct Target: Identifiable {
+        let release: ModuleCachedRelease
+        var id: String { release.moduleId }
+
+        @MainActor
+        func isCurrent(accountID: String?, activation: ModuleActivationController) -> Bool {
+            guard accountID == release.accountID,
+                  let active = activation.active(accountID: accountID, moduleId: id)
+            else { return false }
+            return RNLocalImportHarness.isLocalRN(active)
+                && active.releaseId == release.releaseId
+                && active.frontendSha256 == release.frontendSha256
+                && active.version == release.version
+        }
+    }
+
+    var opening: Target?
+    var pendingRemoval: Target?
+
+    mutating func open(_ release: ModuleCachedRelease) {
+        guard opening == nil, pendingRemoval == nil else { return }
+        opening = Target(release: release)
+    }
+
+    mutating func requestRemoval(_ release: ModuleCachedRelease) {
+        guard opening == nil, pendingRemoval == nil else { return }
+        pendingRemoval = Target(release: release)
+    }
+}
+
 /// The harness screen, reached only from Debug runtime diagnostics.
 /// Plain on purpose: it is a developer tool, not a catalogue, and it
 /// says so on the page.
@@ -344,10 +377,15 @@ struct RNLocalImportHarnessView: View {
     @State private var showingImporter = false
     @State private var status = ""
     @State private var placement: RNContributionPlacement = .module
-    @State private var openModuleID: String?
+    @State private var actions = RNLocalImportActions()
     @State private var refresh = 0
 
-    private var accountID: String? { app.runtime.accountID ?? app.auth.account?.accountId }
+    private var accountID: String? {
+        guard !app.auth.accountChangeInFlight, let current = app.auth.account?.accountId,
+              !current.isEmpty, app.runtime.accountID == current else { return nil }
+        return current
+    }
+
     private var imports: [ModuleCachedRelease] {
         _ = refresh
         guard let accountID else { return [] }
@@ -393,12 +431,14 @@ struct RNLocalImportHarnessView: View {
                         Text("sha256 \(String(release.frontendSha256.prefix(16)))… · \(release.hostManifest.permissions.count) permissions · \((release.hostManifest.collections ?? []).joined(separator: ", "))")
                             .font(.footnote).foregroundStyle(.secondary)
                         HStack {
-                            Button("Open") { openModuleID = release.moduleId }
+                            Button("Open") { actions.open(release) }
                                 .accessibilityIdentifier("rn.local-import.open.\(release.moduleId)")
                             Spacer()
-                            Button("Uninstall", role: .destructive) { uninstall(release.moduleId) }
+                            Button("Uninstall", role: .destructive) { actions.requestRemoval(release) }
                                 .accessibilityIdentifier("rn.local-import.remove.\(release.moduleId)")
                         }
+                        // Automatic List buttons can share a row-wide tap.
+                        .buttonStyle(.borderless)
                     }
                 }
             }
@@ -407,6 +447,11 @@ struct RNLocalImportHarnessView: View {
                     Text(status).accessibilityIdentifier("rn.local-import.status")
                 }
             }
+        }
+        .onChange(of: accountID) { _, _ in
+            actions = RNLocalImportActions()
+            status = ""
+            showingImporter = false
         }
         .navigationTitle("Local RN import")
         .navigationBarTitleDisplayMode(.inline)
@@ -422,14 +467,21 @@ struct RNLocalImportHarnessView: View {
             case .failure(let error): status = error.localizedDescription
             }
         }
-        .sheet(item: Binding(get: { openModuleID.map(OpenImport.init) },
-                             set: { openModuleID = $0?.id })) { open in
-            RNLocalImportSurfaceView(moduleID: open.id, placement: placement)
+        .sheet(item: $actions.opening) { target in
+            RNLocalImportSurfaceView(target: target, placement: placement)
+        }
+        .alert("Uninstall local import?", isPresented: Binding(
+            get: { actions.pendingRemoval != nil },
+            set: { if !$0 { actions.pendingRemoval = nil } }
+        ), presenting: actions.pendingRemoval) { target in
+            Button("Cancel", role: .cancel) {}
+            Button("Uninstall", role: .destructive) { uninstall(target) }
+                .accessibilityIdentifier("rn.local-import.confirm-remove")
+        } message: { target in
+            Text("Remove \(target.release.hostManifest.name) \(target.release.version), its cached versions and local settings from this account? Server records will stay.")
         }
         .accessibilityIdentifier("rn.local-import.harness")
     }
-
-    private struct OpenImport: Identifiable { let id: String }
 
     private func importFiles(_ urls: [URL]) {
         guard let accountID else { status = "Sign in first."; return }
@@ -471,8 +523,14 @@ struct RNLocalImportHarnessView: View {
         return data
     }
 
-    private func uninstall(_ moduleID: String) {
-        guard let accountID else { return }
+    private func uninstall(_ target: RNLocalImportActions.Target) {
+        guard let accountID, actions.opening == nil,
+              target.isCurrent(accountID: accountID, activation: app.moduleActivation) else {
+            status = "The account or import changed. Check the list before trying again."
+            refresh += 1
+            return
+        }
+        let moduleID = target.id
         // No realm outlives its bytes.
         for session in Array(app.runtime.sessions.values) where session.manifest.id == moduleID {
             app.runtime.unmount(session)
@@ -493,7 +551,7 @@ struct RNLocalImportHarnessView: View {
 /// refusal; closing the sheet unmounts the surface and tears the realm
 /// down with its last surface.
 private struct RNLocalImportSurfaceView: View {
-    let moduleID: String
+    let target: RNLocalImportActions.Target
     let placement: RNContributionPlacement
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -501,6 +559,7 @@ private struct RNLocalImportSurfaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric private var textScale: Double = 1
     @State private var session: ModuleSession?
+    @State private var failure: String?
 
     var body: some View {
         NavigationStack {
@@ -508,15 +567,17 @@ private struct RNLocalImportSurfaceView: View {
                 if let session {
                     RNContributionSurfaceView(session: session, runtime: app.runtime,
                                               onClose: { dismiss() })
-                } else {
+                } else if let failure {
                     ContentUnavailableView {
-                        Label(moduleID, systemImage: "square.stack.3d.up.slash")
+                        Label(target.release.hostManifest.name, systemImage: "square.stack.3d.up.slash")
                     } description: {
-                        Text("This local import could not be prepared.")
+                        Text(failure)
                     }
+                } else {
+                    ProgressView("Opening local import…")
                 }
             }
-            .navigationTitle(session?.manifest.name ?? moduleID)
+            .navigationTitle(target.release.hostManifest.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -526,8 +587,19 @@ private struct RNLocalImportSurfaceView: View {
         }
         .onAppear {
             guard session == nil else { return }
-            session = app.runtime.prepare(moduleID: moduleID, environment: appearance,
-                                          placement: placement)
+            guard !app.auth.accountChangeInFlight,
+                  app.auth.account?.accountId == target.release.accountID,
+                  app.runtime.accountID == target.release.accountID else {
+                failure = "The active account changed. Close this screen and check your account."
+                return
+            }
+            guard target.isCurrent(accountID: app.runtime.accountID, activation: app.moduleActivation),
+                  let prepared = app.runtime.prepare(moduleID: target.id, environment: appearance,
+                                                     placement: placement) else {
+                failure = "This copy is no longer active. Close this screen and select the current import or import the files again."
+                return
+            }
+            session = prepared
         }
         .onDisappear {
             if let session { app.runtime.unmount(session) }
