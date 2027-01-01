@@ -8,8 +8,9 @@ import UniformTypeIdentifiers
 // "long post" (Threads Snippets model) and a full Article (title, subtitle,
 // header image, heading / paragraph / quote / image / divider blocks, **bold**
 // and _italic_ markup inside paragraph text). Preview opens the same immersive
-// reader the feed uses. Publish is gated on the server type shipping — until
-// then the editor is fully usable and drafts save on device.
+// reader the feed uses. Publishing is live on the server (P12, verified in
+// production 2026-12-25); opened with an editing context, the same editor
+// edits a published article via PATCH /v1/posts/:postId/article.
 
 struct ArticleEditorView: View {
     private let client: GreenfieldClient
@@ -42,21 +43,31 @@ struct ArticleEditorView: View {
         client: GreenfieldClient,
         capabilities: PostBackendCapabilities,
         draft: SocialArticleDraft? = nil,
-        onPublished: ((SocialPost) -> Void)? = nil
+        onPublished: ((SocialPost) -> Void)? = nil,
+        editing: ArticleEditorStore.EditingContext? = nil
     ) {
         self.client = client
         self.capabilities = capabilities
         _store = State(initialValue: ArticleEditorStore(
-            draft: draft, client: client, capabilities: capabilities, onPublished: onPublished
+            draft: draft, client: client, capabilities: capabilities, onPublished: onPublished,
+            editing: editing
         ))
     }
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            modePicker
+            if !store.isEditing {
+                modePicker
+            }
             if let gate = store.publishGateMessage {
                 gateBanner(gate)
+            }
+            if store.hasPreservedBlocks {
+                gateBanner("Some parts of this article — lists, code, images or linked text — can't be changed in this editor yet. They are kept exactly as they are when you save.")
+            }
+            if store.updateConflict {
+                conflictBanner
             }
             ScrollViewReader { proxy in
                 ScrollView {
@@ -151,21 +162,28 @@ struct ArticleEditorView: View {
             }
             .accessibilityIdentifier("article.editor.close")
             Spacer()
-            Text(store.mode == .longPost ? "Long post" : "New article")
+            Text(store.isEditing ? "Edit article" : (store.mode == .longPost ? "Long post" : "New article"))
                 .font(.headline)
             Spacer()
             Button("Preview") { showsPreview = true }
                 .disabled(!store.draft.hasContent)
                 .accessibilityIdentifier("article.editor.preview")
-            Button(store.isPublishing ? "Publishing…" : "Publish") {
+            Button(store.isEditing
+                ? (store.isUpdating ? "Saving…" : "Save changes")
+                : (store.isPublishing ? "Publishing…" : "Publish")) {
                 Task {
-                    await store.publish()
-                    if store.publishedPost != nil { dismiss() }
+                    if store.isEditing {
+                        await store.updateArticle()
+                        if store.updatedArticle != nil { dismiss() }
+                    } else {
+                        await store.publish()
+                        if store.publishedPost != nil { dismiss() }
+                    }
                 }
             }
             .font(.headline)
             .foregroundStyle(app.appearance.liveAccent)
-            .disabled(!store.isValid || store.isPublishing || store.accountChangedDuringPublish)
+            .disabled(!store.isValid || store.isPublishing || store.isUpdating || store.accountChangedDuringPublish)
             .accessibilityIdentifier("article.editor.publish")
         }
         .padding(.horizontal, ModulaSpacing.lg)
@@ -187,6 +205,110 @@ struct ArticleEditorView: View {
         )
         .padding(.horizontal, ModulaSpacing.lg)
         .padding(.bottom, ModulaSpacing.sm)
+    }
+
+    /// The version-conflict offer: reload the server's latest version
+    /// (replacing what's in this editor) — never a silent overwrite.
+    private var conflictBanner: some View {
+        HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.subheadline)
+                .foregroundStyle(.orange)
+                .frame(width: 28, height: 28)
+                .background(Color.primary.opacity(0.06), in: Circle())
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                Text(store.updateError ?? "This article has changed since you opened it, so your copy is out of date.")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Reload latest version") {
+                    Task { await store.reloadLatestArticle() }
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(app.appearance.liveAccent)
+                .disabled(store.isUpdating)
+                .accessibilityIdentifier("article.editor.reloadLatest")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(ModulaSpacing.sm)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+        }
+        .padding(.horizontal, ModulaSpacing.lg)
+        .padding(.bottom, ModulaSpacing.sm)
+        .accessibilityIdentifier("article.editor.conflict")
+    }
+
+    /// A published article's header image, shown from its server URL in
+    /// the editor (no local file exists for it). Remove drops it from
+    /// the article on save; adding a new one goes through the picker.
+    @ViewBuilder
+    private func remoteHeaderImage(url: URL, header: SocialArticleDraft.ArticleDraftImage) -> some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            ModulaRemoteImage(url: url, cacheKey: "article-edit:\(header.id):header", maximumPixelSize: 1_600) { phase in
+                switch phase {
+                case .success(let image):
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 180)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                case .loading:
+                    RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                        .frame(height: 180)
+                case .failure:
+                    EmptyView()
+                }
+            }
+            HStack {
+                Text("Header image from the published article")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(role: .destructive) { store.clearHeaderImage() } label: {
+                    Label("Remove", systemImage: "trash")
+                        .font(.caption.weight(.semibold))
+                }
+                .accessibilityLabel("Remove header image")
+                .accessibilityIdentifier("article.editor.remoteHeaderRemove")
+            }
+        }
+    }
+
+    /// An already-uploaded block image shown from its server URL.
+    @ViewBuilder
+    private func remoteBlockImage(url: URL, blockID: String, image: SocialArticleDraft.ArticleDraftImage) -> some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            ModulaRemoteImage(url: url, cacheKey: "article-edit:\(image.id)", maximumPixelSize: 1_600) { phase in
+                switch phase {
+                case .success(let loaded):
+                    Image(uiImage: loaded)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                case .loading:
+                    RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                        .frame(height: 180)
+                case .failure:
+                    EmptyView()
+                }
+            }
+            HStack {
+                Spacer()
+                Button(role: .destructive) { store.clearBlockImage(blockID: blockID) } label: {
+                    Label("Remove image", systemImage: "trash")
+                        .font(.caption.weight(.semibold))
+                }
+                .accessibilityLabel("Remove image")
+            }
+        }
     }
 
     private func gateBanner(_ message: String) -> some View {
@@ -222,6 +344,13 @@ struct ArticleEditorView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("article.editor.error")
             }
+            if let error = store.updateError, !store.updateConflict {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("article.editor.updateError")
+            }
             HStack(spacing: ModulaSpacing.xs) {
                 // A time earned before the lock is hidden too: beside
                 // the not-saved-here copy it would read as the same
@@ -250,11 +379,13 @@ struct ArticleEditorView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("article.editor.desk")
-                Button { showsDrafts = true } label: {
-                    footerToolLabel("Drafts", systemImage: "tray.full")
+                if !store.isEditing {
+                    Button { showsDrafts = true } label: {
+                        footerToolLabel("Drafts", systemImage: "tray.full")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("article.editor.drafts")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("article.editor.drafts")
                 Button {
                     // Only a real write earns the Saved time: on an
                     // editor locked by an account change the save
@@ -366,7 +497,11 @@ struct ArticleEditorView: View {
                 blockEditor(block).id(block.id)
             }
             addBlockMenu(after: nil)
-            audiencePicker
+            if !store.isEditing {
+                // PATCH /v1/posts/:id/article has no audience field —
+                // an edit never changes who can see the article.
+                audiencePicker
+            }
             HStack(alignment: .top, spacing: ModulaSpacing.xs) {
                 Image(systemName: "info.circle")
                     .font(.caption)
@@ -421,6 +556,8 @@ struct ArticleEditorView: View {
                 .padding(.vertical, ModulaSpacing.xs)
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
                 .accessibilityIdentifier("article.editor.headerAltText")
+            } else if let header = store.draft.headerImage, let remote = header.remoteURLString, let url = URL(string: remote) {
+                remoteHeaderImage(url: url, header: header)
             } else {
                 PhotosPicker(selection: $headerPickerItem, matching: .images) {
                     VStack(spacing: ModulaSpacing.xs) {
@@ -514,6 +651,8 @@ struct ArticleEditorView: View {
                         }
                         .accessibilityLabel("Remove image")
                     }
+                } else if let image = block.image, let remote = image.remoteURLString, let url = URL(string: remote) {
+                    remoteBlockImage(url: url, blockID: block.id, image: image)
                 } else {
                     PhotosPicker(
                         selection: Binding(
