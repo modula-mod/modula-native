@@ -1135,6 +1135,8 @@ final class ChannelsTests: XCTestCase {
         XCTAssertEqual(fake.viewCalls, 1)
         XCTAssertNil(store.actionError, "a failed view record must never surface an error")
         XCTAssertNil(store.postsState(for: "chan-1").posts.first?.viewCount)
+    }
+
     // MARK: - Notification preference (server PR #669 contract)
 
     @MainActor
@@ -1435,19 +1437,6 @@ final class ChannelSheetPolicyTests: XCTestCase {
     }
 }
 
-// MARK: - Pin / view repository requests, against a stub transport
-
-/// Records method + path + body length and answers from a handler, so the
-/// pin / unpin / view request shapes are pinned down without a network.
-private final class ChannelPinViewRouter: URLProtocol, @unchecked Sendable {
-    struct Recorded: Sendable {
-        let method: String
-        let path: String
-        let bodyBytes: Int
-    }
-
-    nonisolated(unsafe) static var handler: (@Sendable (String, String) -> (Int, String))?
-    nonisolated(unsafe) static var log: [Recorded] = []
 // MARK: - Notification preference repository, over a stub transport
 
 /// Pins the real request shapes for the PR #669 preference endpoints:
@@ -1552,14 +1541,6 @@ private final class ChannelNotifyRouterProtocol: URLProtocol, @unchecked Sendabl
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let method = request.httpMethod ?? "GET"
-        let path = request.url?.path ?? ""
-        Self.log.append(Recorded(method: method, path: path, bodyBytes: Self.bodyData(request).count))
-        let (status, json) = Self.handler?(method, path) ?? (404, #"{"ok":false,"error":{"code":"NOT_FOUND"}}"#)
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": "application/json"])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(json.utf8))
         Self.requests.append(RecordedRequest(
             method: request.httpMethod ?? "",
             path: request.url?.path ?? "",
@@ -1572,6 +1553,55 @@ private final class ChannelNotifyRouterProtocol: URLProtocol, @unchecked Sendabl
         )!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+private func channelNotifyBodyJSON(_ request: URLRequest) -> JSONValue? {
+    var data = request.httpBody
+    if data == nil, let stream = request.httpBodyStream {
+        stream.open(); defer { stream.close() }
+        var buffer = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let n = stream.read(&chunk, maxLength: chunk.count)
+            if n <= 0 { break }
+            buffer.append(chunk, count: n)
+        }
+        data = buffer
+    }
+    return data.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+}
+
+
+// MARK: - Pin / view repository requests, against a stub transport
+
+/// Records method + path + body length and answers from a handler, so the
+/// pin / unpin / view request shapes are pinned down without a network.
+private final class ChannelPinViewRouter: URLProtocol, @unchecked Sendable {
+    struct Recorded: Sendable {
+        let method: String
+        let path: String
+        let bodyBytes: Int
+    }
+
+    nonisolated(unsafe) static var handler: (@Sendable (String, String) -> (Int, String))?
+    nonisolated(unsafe) static var log: [Recorded] = []
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let method = request.httpMethod ?? "GET"
+        let path = request.url?.path ?? ""
+        Self.log.append(Recorded(method: method, path: path, bodyBytes: Self.bodyData(request).count))
+        let (status, json) = Self.handler?(method, path) ?? (404, #"{"ok":false,"error":{"code":"NOT_FOUND"}}"#)
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(json.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 
@@ -1677,20 +1707,4 @@ final class ChannelsPinViewRepositoryTests: XCTestCase {
         XCTAssertNotNil(request)
         XCTAssertEqual(request?.bodyBytes, 0, "recording a view sends no body")
     }
-}
-
-private func channelNotifyBodyJSON(_ request: URLRequest) -> JSONValue? {
-    var data = request.httpBody
-    if data == nil, let stream = request.httpBodyStream {
-        stream.open(); defer { stream.close() }
-        var buffer = Data()
-        var chunk = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable {
-            let n = stream.read(&chunk, maxLength: chunk.count)
-            if n <= 0 { break }
-            buffer.append(chunk, count: n)
-        }
-        data = buffer
-    }
-    return data.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
 }
