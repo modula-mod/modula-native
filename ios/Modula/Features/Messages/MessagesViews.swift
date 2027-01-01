@@ -2967,16 +2967,23 @@ struct ConversationView: View {
 
     /// Known calls keep a chat out of its empty starter even with no
     /// messages (placement already puts them in the trailing slot,
-    /// and is tested for it); a load still running or failed does
-    /// too, because neither proves there are no calls.
+    /// and is tested for it); a load still running does too, because
+    /// it has not yet proven there are no calls. A failed load
+    /// settles instead: the error banner carries it, with its retry.
     private var hasCallHistory: Bool {
         showsCallHistory && !app.calls.history(for: conversationID).isEmpty
     }
 
     private var callHistoryUnsettled: Bool {
+        // Loading only. An errored load used to count as unsettled
+        // forever, so a message-less direct chat whose call history
+        // failed never reached its starter/empty state: the thread
+        // body fell through to an empty scroll view and sat blank,
+        // looking stuck (2027-01-01 regression pass). The error
+        // itself is carried by callHistoryErrorBanner, with its
+        // own retry.
         showsCallHistory
-            && (app.calls.historyLoadingConversationIDs.contains(conversationID)
-                || app.calls.historyErrorByConversation[conversationID] != nil)
+            && app.calls.historyLoadingConversationIDs.contains(conversationID)
     }
 
     @ViewBuilder
