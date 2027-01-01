@@ -467,3 +467,74 @@ final class Round47Tests: XCTestCase {
         XCTAssertEqual(ArticleReaderTextScale.validated(-1), 1.0)
     }
 }
+
+/// A-N3 (reader share/QR, follow-author, reactions + comments): the
+/// deep-link format the QR encodes, the QR round-trip, and the pure
+/// gates that decide what the reader offers.
+final class ArticlesN3ReaderTests: XCTestCase {
+    private func post(author: SocialAuthor?) -> SocialPost {
+        SocialPost(
+            id: "a-n3-post", author: author, createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            editedAt: nil, feed: nil, text: "", kind: .article, visibility: .public, audience: "public",
+            media: [], link: nil, module: nil, glowColour: nil,
+            engagement: .init(liked: false, saved: false, reposted: false, viewerReaction: nil,
+                              likeCount: 0, replyCount: 0, repostCount: 0, quoteCount: 0,
+                              reactionCount: 0))
+    }
+
+    private var writer: SocialAuthor {
+        SocialAuthor(id: "a1", handle: "writer", displayName: "Writer", avatarURL: nil)
+    }
+
+    /// The exact link PostSharing produces for a post — the article
+    /// deep link is the post link; there is no separate article format.
+    func testArticleShareLinkIsThePostLink() {
+        XCTAssertEqual(ModulaShareLink.post("a-n3-post").absoluteString,
+                       "https://modula.digital/post/a-n3-post")
+        XCTAssertEqual(post(author: writer).shareURL.absoluteString,
+                       "https://modula.digital/post/a-n3-post")
+    }
+
+    /// The QR the reader shows must decode back to that exact link.
+    func testArticleQRCodeRoundTripsTheShareLink() {
+        let payload = post(author: writer).shareURL.absoluteString
+        XCTAssertNotNil(ModulaQRMatrix.make(payload))
+        let image = ModulaProfileCodeView.qrImage(for: payload)
+        XCTAssertNotNil(image)
+        XCTAssertEqual(image.flatMap(ModulaCodeDecoder.decode), payload)
+    }
+
+    /// Engagement is live only for a real published post: the editor
+    /// preview stub (author nil) and any preview carrying local images
+    /// stay inert, exactly as the reader's own fetch gate treats them.
+    func testEngagementGate() {
+        XCTAssertTrue(ArticleReaderActions.engagementOffered(
+            post: post(author: writer), hasLocalPreviewImages: false))
+        XCTAssertFalse(ArticleReaderActions.engagementOffered(
+            post: post(author: writer), hasLocalPreviewImages: true))
+        XCTAssertFalse(ArticleReaderActions.engagementOffered(
+            post: post(author: nil), hasLocalPreviewImages: false))
+        XCTAssertFalse(ArticleReaderActions.engagementOffered(
+            post: post(author: nil), hasLocalPreviewImages: true))
+    }
+
+    /// Follow-the-author: only a signed-in reader, only someone else's
+    /// article, only an author with a handle.
+    func testFollowGate() {
+        let strangers = post(author: writer)
+        XCTAssertTrue(ArticleReaderActions.followOffered(
+            post: strangers, ownership: .other, signedIn: true))
+        XCTAssertFalse(ArticleReaderActions.followOffered(
+            post: strangers, ownership: .other, signedIn: false))
+        for own in [PostOwnership.primary, .acting, .owned, .pageRole] {
+            XCTAssertFalse(ArticleReaderActions.followOffered(
+                post: strangers, ownership: own, signedIn: true),
+                "own article (\(own)) never offers follow")
+        }
+        XCTAssertFalse(ArticleReaderActions.followOffered(
+            post: post(author: nil), ownership: .other, signedIn: true))
+        XCTAssertFalse(ArticleReaderActions.followOffered(
+            post: post(author: SocialAuthor(id: "a2", handle: "", displayName: "Plain", avatarURL: nil)),
+            ownership: .other, signedIn: true))
+    }
+}
