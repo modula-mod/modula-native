@@ -15,6 +15,7 @@ struct StudioDestination: View {
         case .codes: StudioCodesView(session: session)
         case .accounts, .builders, .grants, .approval, .recovery:
             StudioOperatorView(session: session, tool: tool)
+        case .verification: StudioVerificationView(session: session)
         case .security: StudioSecurityView(session: session)
         case .guide: StudioGuideView(session: session)
         }

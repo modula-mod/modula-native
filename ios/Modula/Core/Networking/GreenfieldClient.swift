@@ -1191,6 +1191,25 @@ actor GreenfieldClient {
         try await authenticated(method, path: path, body: body, timeout: timeout, coalesceGET: coalesceGET, expectedAccount: expectedAccount)
     }
 
+    /// One attempt only. The reviewer must reload the application after an
+    /// uncertain response, even if a token refresh would otherwise be possible.
+    func submitVerificationReview(applicationID: String, body: JSONValue, expectedAccount: AccountBinding) async throws -> JSONValue {
+        guard applicationID.wholeMatch(of: /[A-Za-z0-9_-]{10,80}/) != nil else { throw APIError.invalidResponse }
+        try requireCurrent(expectedAccount)
+        let bearer = try await accessToken()
+        try Task.checkCancellation()
+        try requireCurrent(expectedAccount)
+        let result: JSONValue = try await send("POST", path: "/v1/admin/verification/applications/\(applicationID)/transitions",
+                                               body: body, bearer: bearer, coalesceGET: false)
+        try requireCurrent(expectedAccount)
+        return result
+    }
+
+    nonisolated static func diagnosticPath(_ path: String) -> String {
+        if path.hasPrefix("/v1/admin/verification/applications") { return "/v1/admin/verification/applications" }
+        return path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
+    }
+
     /// Authenticated JSON with an `Idempotency-Key` header (account data requests, support cases).
     /// `expectedAccount` binds the write to the account it was prepared
     /// for, exactly as the plain overload does; nil keeps the old behaviour.
@@ -1821,7 +1840,7 @@ actor GreenfieldClient {
         for (field, value) in headers where field == "Idempotency-Key" || field == "X-Acting-Actor" { request.setValue(value, forHTTPHeaderField: field) }
         request.httpBody = try body.map { try JSONEncoder().encode($0) }
         let started = Date()
-        let safeSignpostPath = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
+        let safeSignpostPath = Self.diagnosticPath(path)
         let signpostState = ModulaSignpost.signposter.beginInterval("Request", id: ModulaSignpost.signposter.makeSignpostID(),
                                                                     "\(method, privacy: .public) \(safeSignpostPath, privacy: .public)")
         let (data, response): (Data, URLResponse)
@@ -1836,7 +1855,7 @@ actor GreenfieldClient {
             // Settings → Labs → "Verbose local logging": method, path (with the query
             // stripped), status, size and timing only — never headers or bodies.
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let safePath = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
+            let safePath = safeSignpostPath
             let elapsed = Int(Date().timeIntervalSince(started) * 1_000)
             ModulaLog.network.notice(
                 "verbose \(method, privacy: .public) \(safePath, privacy: .public) → \(status, privacy: .public) \(data.count, privacy: .public)B \(elapsed, privacy: .public)ms"
@@ -2033,13 +2052,14 @@ actor GreenfieldClient {
     ) throws -> T {
         guard let http = response as? HTTPURLResponse, data.count < 8_000_000 else { throw APIError.invalidResponse }
         let envelope: Envelope<T>
+        let diagnostic = diagnosticPath(path)
         do {
             envelope = try JSONDecoder().decode(Envelope<T>.self, from: data)
         } catch {
             let mapped = nonEnvelopeError(status: http.statusCode)
             let contentType = http.value(forHTTPHeaderField: "Content-Type") ?? "unknown"
             ModulaLog.network.error(
-                "Greenfield \(method, privacy: .public) \(path, privacy: .public) returned a non-envelope \(http.statusCode, privacy: .public) response (\(contentType, privacy: .public), \(data.count, privacy: .public) bytes) → \(mapped.diagnosticDescription, privacy: .public)"
+                "Greenfield \(method, privacy: .public) \(diagnostic, privacy: .public) returned a non-envelope \(http.statusCode, privacy: .public) response (\(contentType, privacy: .public), \(data.count, privacy: .public) bytes) → \(mapped.diagnosticDescription, privacy: .public)"
             )
             throw mapped
         }
@@ -2048,7 +2068,7 @@ actor GreenfieldClient {
             let safeCode = rawCode.range(of: "^[A-Z0-9_]{1,80}$", options: .regularExpression) != nil ? rawCode : "REQUEST_FAILED"
             if http.statusCode >= 500 || http.statusCode == 413 {
                 ModulaLog.network.error(
-                    "Greenfield \(method, privacy: .public) \(path, privacy: .public) failed \(http.statusCode, privacy: .public) \(safeCode, privacy: .public)"
+                    "Greenfield \(method, privacy: .public) \(diagnostic, privacy: .public) failed \(http.statusCode, privacy: .public) \(safeCode, privacy: .public)"
                 )
             }
             if APIError.isStepUpCode(safeCode) {

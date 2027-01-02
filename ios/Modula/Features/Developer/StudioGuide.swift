@@ -24,6 +24,7 @@ extension StudioTool {
         case .grants: "Issue, pause or revoke access and inspect the audit history."
         case .approval: "Inspect release facts and approve an exact candidate."
         case .recovery: "Check Vault, the signing runner and recovery steps."
+        case .verification: "Review applicant statements and decision history."
         case .security: "Set up an authenticator or confirm your identity."
         case .guide: "Follow a release from enrolment to installation."
         }
@@ -145,6 +146,7 @@ enum StudioGuide {
         Step(28, .builder, "Prepare game dependencies", "Check the game engine, required runtime versions and all dependency packages. Resolve missing or incompatible dependencies before inviting testers.", .publishing, "Check my release"),
         Step(29, .tester, "Check a device", "Enter the product, version, platform and installed Modula version. Check the plan for missing dependencies and required space.", .packages, "Check a package plan"),
         Step(30, .tester, "Install on another account", "On an eligible second account, redeem the invitation if required. Find the verified version in Product Hub and test opening, updating and removal.", .codes, "Redeem a code"),
-        Step(31, .tester, "Download the installed version", "Use the installing account. Load installed packages, compare the version and digest, and save the verified archive to Files.", .packages, "Download a package")
+        Step(31, .tester, "Download the installed version", "Use the installing account. Load installed packages, compare the version and digest, and save the verified archive to Files.", .packages, "Download a package"),
+        Step(32, .founder, "Review identity applications", "Open the queue and read the applicant’s statement and history. Choose an action, enter a reason if required, and confirm with your authenticator. Check the decision before submitting. If the connection drops, reload the history before taking another action.", .verification, "Open identity verification")
     ]
 }

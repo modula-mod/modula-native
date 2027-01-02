@@ -146,15 +146,19 @@ final class BuilderSigningTests: XCTestCase {
 
     func testNativeWorkspaceUsesOnlyAllowlistedSigningDestinations() {
         let tools = StudioTool.allCases
-        XCTAssertEqual(tools.count, 12)
+        XCTAssertEqual(tools.count, 13)
         for tool in tools {
             let url = tool.consoleURL
             XCTAssertEqual(url.scheme, "https")
-            XCTAssertEqual(url.host, "sign.modula.digital")
+            XCTAssertEqual(url.host, tool == .verification ? "verify.modula.digital" : "sign.modula.digital")
             XCTAssertNil(url.user)
             XCTAssertNil(url.password)
             XCTAssertFalse(url.path.contains("/signing"))
             XCTAssertTrue(tool.visible(to: "modula.digital"))
+        }
+        XCTAssertEqual(StudioTool.verification.consoleURL.absoluteString, "https://verify.modula.digital/")
+        for role in ["member", "modula.digital.example", "", "MUSE", "nicola", "modula.digital "] {
+            XCTAssertFalse(StudioTool.verification.visible(to: role))
         }
         XCTAssertEqual(StudioTool.accounts.consoleURL.path, "/accounts")
         XCTAssertEqual(StudioTool.packages.consoleURL.query, "tab=packages")
@@ -584,7 +588,7 @@ extension BuilderSigningTests {
         let founder = StudioTool.sections(for: "modula.digital")
         XCTAssertEqual(founder.map(\.label), [
             "Overview", "Builder Programme", "My publishing", "Packages", "Install codes",
-            "Accounts", "Builder governance", "Signing grants", "Release approval", "Vault recovery", "Security"
+            "Accounts", "Builder governance", "Signing grants", "Release approval", "Vault recovery", "Identity verification", "Security"
         ])
         XCTAssertTrue(founder.allSatisfy { !$0.hint.isEmpty })
         let common: [StudioTool] = [.overview, .programme, .publishing, .packages, .codes, .security]
@@ -629,7 +633,8 @@ extension BuilderSigningTests {
     func testGuidePreservesStepNumbersAndDoesNotGrantAccessByRoleFilter() {
         XCTAssertEqual(StudioGuide.Kind.allCases.map(\.rawValue), ["React Native", "Module", "Panel", "Game", "Other"])
         XCTAssertTrue(StudioGuide.Kind.allCases.allSatisfy { !$0.detail.isEmpty })
-        XCTAssertEqual(StudioGuide.steps(role: .all, query: "").map(\.id), Array(1...31))
+        XCTAssertEqual(StudioGuide.steps(role: .all, query: "").map(\.id), Array(1...32))
+        XCTAssertEqual(StudioGuide.steps(role: .founder, query: "identity applications").map(\.tool), [.verification])
         XCTAssertEqual(StudioGuide.steps(role: .tester, query: "").map(\.id), [1, 12, 29, 30, 31])
         XCTAssertEqual(StudioGuide.steps(role: .approver, query: " CANDIDATE ").map(\.id), [23])
         XCTAssertEqual(StudioGuide.steps(role: .founder, query: "vault").map(\.tool), [.recovery])
@@ -775,5 +780,150 @@ extension BuilderSigningTests {
         XCTAssertEqual(missing.issues(repository: "tools/notes", now: now).count, 3)
         XCTAssertThrowsError(try StudioSigningChecks(product: product, account: "other", publishers: .array([publisher]),
                                                     detail: detail, grants: .array([grant])))
+    }
+}
+
+extension BuilderSigningTests {
+    private func reviewFixture(_ state: String = "pending", own: Bool = false) -> JSONValue {
+        .object([
+            "applicationId": .string("application-test-1"), "handle": .string("person.test"),
+            "type": .string("person"), "state": .string(state), "revision": .number(2),
+            "selfApplication": .bool(own), "updatedAt": .string("2027-01-02T10:00:00Z"),
+            "statement": .string("A statement"), "documentCollection": .object(["enabled": .bool(false)])
+        ])
+    }
+
+    func testReviewQueueRejectsMalformedRowsCyclesAndMismatchedDetails() throws {
+        let row = reviewFixture()
+        let applicant = try StudioReview(row)
+        let page: JSONValue = .object(["applications": .array([row]), "nextCursor": .string("page_2")])
+        XCTAssertEqual(try StudioReview.Page(page, state: .pending, visited: []).items, [applicant])
+        XCTAssertThrowsError(try StudioReview.Page(page, state: .paused, visited: []))
+        XCTAssertThrowsError(try StudioReview.Page(page, state: nil, visited: ["page_2"]))
+        XCTAssertThrowsError(try StudioReview.Page(replacing(page, "applications", .array([row, row])), state: nil, visited: []))
+        XCTAssertThrowsError(try StudioReview(replacing(row, "revision", .number(1.5))))
+        XCTAssertThrowsError(try StudioReview(replacing(row, "applicationId", .string("../invalid/path"))))
+        XCTAssertThrowsError(try StudioReview(replacing(row, "selfApplication", .null)))
+        for stale in [replacing(row, "revision", .number(3)), replacing(row, "handle", .string("other")),
+                      replacing(row, "applicationId", .string("application-test-2"))] {
+            XCTAssertThrowsError(try StudioReview.Detail(.object(["application": stale, "history": .array([])]), selected: applicant))
+        }
+    }
+
+    func testVerificationReviewRequiresExplicitSelfConfirmationReasonAndCurrentRevision() throws {
+        let row = reviewFixture("under_review", own: true)
+        let applicant = try StudioReview(row)
+        func detail(_ raw: JSONValue) throws -> StudioReview.Detail {
+            try StudioReview.Detail(.object(["application": raw, "history": .array([])]), selected: applicant)
+        }
+        let view = try detail(row)
+        XCTAssertThrowsError(try view.body(for: .approve, reason: "", confirmOwn: false, dueAt: nil))
+        XCTAssertThrowsError(try view.body(for: .deny, reason: " ", confirmOwn: true, dueAt: nil))
+        XCTAssertThrowsError(try view.body(for: .revoke, reason: "test", confirmOwn: true, dueAt: nil))
+        XCTAssertThrowsError(try view.body(for: .approve, reason: "", confirmOwn: true, dueAt: .distantPast))
+        XCTAssertThrowsError(try view.body(for: .deny, reason: String(repeating: "😀", count: 501), confirmOwn: true, dueAt: nil))
+        XCTAssertEqual(try view.body(for: .deny, reason: " Test ", confirmOwn: true, dueAt: nil),
+                       ["expectedRevision": .number(2), "action": .string("deny"), "reason": .string("Test")])
+        for doc in [JSONValue.null, .object(["enabled": .bool(true)])] {
+            let restricted = try detail(replacing(row, "documentCollection", doc))
+            XCTAssertThrowsError(try restricted.body(for: .approve, reason: "", confirmOwn: true, dueAt: nil))
+        }
+        let verified = replacing(row, "state", .string("verified"))
+        XCTAssertFalse(view.confirms(.object(["application": verified]), decision: .approve))
+        let updated = replacing(verified, "revision", .number(3))
+        XCTAssertFalse(view.confirms(.object(["application": updated]), decision: .deny))
+        XCTAssertTrue(view.confirms(.object(["application": updated]), decision: .approve))
+        XCTAssertFalse(view.confirms(.object(["application": replacing(updated, "applicationId", .string("application-test-2"))]), decision: .approve))
+    }
+
+    func testIdentityReviewKeepsItsOwnStateMachineAndRedactsPrivateIdentifiers() throws {
+        let roles: [(String, [StudioReview.Decision])] = [
+            ("pending", [.start, .deny]), ("under_review", [.approve, .deny, .pause]),
+            ("verified", [.pause, .revoke]), ("paused", [.resume, .reopen, .revoke]), ("denied", []), ("revoked", [])
+        ]
+        for (state, choices) in roles { XCTAssertEqual(try StudioReview(reviewFixture(state)).decisions, choices) }
+        XCTAssertEqual(GreenfieldClient.diagnosticPath(StudioReview.path + "/private-application/transitions"), StudioReview.path)
+        XCTAssertEqual(GreenfieldClient.diagnosticPath(StudioReview.path + "?cursor=private"), StudioReview.path)
+    }
+}
+
+/// Dedicated ephemeral transport. A refusal or a dropped response must never
+/// result in an automatic second decision, even if the session can refresh.
+private final class StudioReviewTransport: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var counts: [String: Int] = [:]
+    static func count(_ host: String) -> Int { lock.withLock { counts[host] ?? 0 } }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        guard let url = request.url, let host = url.host else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let status: Int
+        let payload: String
+        switch (request.httpMethod, url.path) {
+        case ("POST", "/v1/sessions"), ("POST", "/v1/sessions/refresh"):
+            let expires = Date.now.addingTimeInterval(900).ISO8601Format()
+            let refresh = Date.now.addingTimeInterval(86400).ISO8601Format()
+            status = 200
+            payload = #"{"ok":true,"data":{"accessToken":"fixture","refreshToken":"fixture","sessionId":"fixture","accessExpiresAt":"\#(expires)","refreshExpiresAt":"\#(refresh)"}}"#
+        case ("GET", "/v1/accounts/me"):
+            status = 200
+            payload = #"{"ok":true,"data":{"accountId":"fixture-id","primaryHandle":"fixture","status":"active"}}"#
+        case ("DELETE", "/v1/sessions/current"):
+            status = 200
+            payload = #"{"ok":true,"data":{}}"#
+        case ("POST", "/v1/admin/verification/applications/fixture-review-1/transitions"):
+            Self.lock.withLock { Self.counts[host, default: 0] += 1 }
+            status = 401
+            payload = #"{"ok":false,"error":{"code":"UNAUTHENTICATED","message":"Rejected"}}"#
+        case ("POST", "/v1/admin/verification/applications/fixture-review-2/transitions"):
+            Self.lock.withLock { Self.counts[host, default: 0] += 1 }
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        default:
+            status = 404
+            payload = "{}"
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(payload.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+extension BuilderSigningTests {
+    @MainActor
+    func testVerificationWriteDoesNotReplayOrCrossSessionGenerations() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StudioReviewTransport.self]
+        let host = "review-\(UUID().uuidString.lowercased()).modula.test"
+        let client = GreenfieldClient(baseURL: URL(string: "https://\(host)")!, transport: URLSession(configuration: config))
+        _ = try await client.signIn(email: "reviewer@example.invalid", password: "fixture")
+        let current = await client.currentAccountBinding()
+        let binding = try XCTUnwrap(current)
+        let fields: JSONValue = .object(["action": .string("start_review"), "expectedRevision": .number(1)])
+        for index in 1...2 {
+            do {
+                _ = try await client.submitVerificationReview(applicationID: "fixture-review-\(index)",
+                    body: fields, expectedAccount: binding)
+                XCTFail("No confirmation was returned")
+            } catch {
+                XCTAssertEqual(StudioReviewTransport.count(host), index)
+            }
+        }
+        try await client.signOut()
+        _ = try await client.signIn(email: "reviewer@example.invalid", password: "fixture")
+        do {
+            _ = try await client.submitVerificationReview(applicationID: "fixture-review-1", body: fields, expectedAccount: binding)
+            XCTFail("An earlier sign-in cannot authorize a decision")
+        } catch {
+            XCTAssertEqual(StudioReviewTransport.count(host), 2)
+        }
+        try await client.signOut()
     }
 }

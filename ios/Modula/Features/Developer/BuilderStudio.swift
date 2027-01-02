@@ -35,7 +35,7 @@ struct StudioOverview: Equatable, Sendable {
 /// These are presentation hints. The API checks the bound account, session,
 /// step-up, grant and candidate on every privileged operation.
 enum StudioTool: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case overview, programme, publishing, packages, codes, accounts, builders, grants, approval, recovery, security, guide
+    case overview, programme, publishing, packages, codes, accounts, builders, grants, approval, recovery, verification, security, guide
     var id: String { rawValue }
 
     var label: String {
@@ -50,6 +50,7 @@ enum StudioTool: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .grants: "Signing grants"
         case .approval: "Release approval"
         case .recovery: "Vault recovery"
+        case .verification: "Identity verification"
         case .security: "Security"
         case .guide: "Step-by-step guide"
         }
@@ -67,6 +68,7 @@ enum StudioTool: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .grants: "key"
         case .approval: "checkmark.seal"
         case .recovery: "lock.shield"
+        case .verification: "person.text.rectangle.fill"
         case .security: "lock"
         case .guide: "book"
         }
@@ -75,7 +77,7 @@ enum StudioTool: String, CaseIterable, Identifiable, Hashable, Sendable {
     func visible(to handle: String) -> Bool {
         let handle = handle.lowercased()
         switch self {
-        case .accounts, .recovery: return handle == "modula.digital"
+        case .accounts, .recovery, .verification: return handle == "modula.digital"
         case .builders, .grants: return handle == "modula.digital" || handle == "muse"
         case .approval: return handle == "modula.digital" || handle == "nicola"
         default: return true
@@ -87,6 +89,7 @@ enum StudioTool: String, CaseIterable, Identifiable, Hashable, Sendable {
     var consoleURL: URL {
         let base = URL(string: "https://sign.modula.digital/")!
         switch self {
+        case .verification: return URL(string: "https://verify.modula.digital/")!
         case .overview: return base
         case .accounts, .guide: return base.appendingPathComponent(rawValue)
         default: return base.appending(queryItems: [URLQueryItem(name: "tab", value: rawValue)])

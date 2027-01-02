@@ -21,7 +21,7 @@ struct StudioBrowserButton: View {
 
     var body: some View {
         Button { show = true } label: {
-            Label(title ?? "\(tool.label) on sign.modula.digital", systemImage: "safari")
+            Label(title ?? "\(tool.label) on \(tool.consoleURL.host ?? "modula.digital")", systemImage: "safari")
         }
         .sheet(isPresented: $show) { SigningBrowser(tool: tool).ignoresSafeArea() }
     }
@@ -347,8 +347,8 @@ struct StudioSecurityView: View {
                     code = ""
                     Task {
                         await action.run("Identity confirmed. Return to your task and retry it.") {
-                            let response = try await session.studioWrite("/v1/auth/step-up/totp", ["code": .string(value)])
-                            guard response["stepUp"]?.bool == true, response["authenticationStrength"]?.string == "strong"
+                            let response = try await session.client.totpStepUp(code: value, expectedAccount: session.binding)
+                            guard response.stepUp, response.authenticationStrength == "strong"
                             else { throw StudioFailure.account }
                         }
                     }
