@@ -51,6 +51,19 @@ struct ModuleDetailV2View: View {
     let moduleID: String
     let section: ModuleDetailSection
     @Environment(AppEnvironment.self) private var app
+
+    var body: some View {
+        // Discard review sheets, grants and removal prompts on every
+        // account reset, including a new session for the same person.
+        ModuleDetailSessionView(moduleID: moduleID, section: section)
+            .id(app.catalogue.catalogueEpoch)
+    }
+}
+
+private struct ModuleDetailSessionView: View {
+    let moduleID: String
+    let section: ModuleDetailSection
+    @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme
     @State private var confirmInstall = false
     @State private var confirmRedownload = false
@@ -113,17 +126,12 @@ struct ModuleDetailV2View: View {
         }
         .task(id: moduleID) {
             isSaved = ProductHubSaved.contains(moduleID)
-            // The listing fetch does not depend on the catalogue load; fetch
-            // both together instead of waiting for the load first. (The load
-            // itself no longer waits on the eligibility sweep.)
-            if !app.catalogue.loaded {
-                async let catalogueLoad: Void = app.catalogue.load()
-                async let listingLoad: Void = app.catalogue.loadListing(moduleID)
-                await catalogueLoad
-                await listingLoad
-            } else {
-                await app.catalogue.loadListing(moduleID)
-            }
+            if !app.catalogue.loaded { await app.catalogue.load() }
+        }
+        // Keep this independent of the catalogue fetch. Re-run when
+        // a refresh changes the version while this page is open.
+        .task(id: "\(moduleID).listing.\(product?.latestVersion ?? "")") {
+            await app.catalogue.loadListing(moduleID)
         }
         .task(id: "\(moduleID).\(installedVersion ?? "").\(hasRegistryHistory)") {
             // Versions and permission grants are independent: fetch them together.
@@ -279,7 +287,9 @@ struct ModuleDetailV2View: View {
             operation: app.catalogue.operations[moduleID],
             bundled: bundled,
             bundledVersion: manifest?.version,
-            signedIn: app.auth.account != nil
+            signedIn: app.auth.account != nil,
+            latestRestriction: ModuleHostRuntime.restriction(for: listing, moduleID: product.moduleId,
+                                                             version: product.latestVersion)
         )
     }
 
@@ -498,6 +508,12 @@ struct ModuleDetailV2View: View {
 
     /// Where this product stands with you, in one line of words.
     private func stateLine(_ product: CatalogueProduct, state: ModuleDetailPresentation) -> String? {
+        if product.downloadable, let explanation = state.latestRestriction?.errorDescription {
+            if installed, let installedVersion, installedVersion != product.latestVersion {
+                return "You have \(installedVersion). \(explanation)"
+            }
+            return explanation
+        }
         if installed {
             if state.updateAvailable, let latest = product.latestVersion {
                 return "Your version \(installedVersion ?? "—") · \(latest) is available"

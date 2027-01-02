@@ -843,6 +843,76 @@ final class RNLocalImportHarnessTests: XCTestCase {
         try importBundle(bounded, descriptorData: try descriptor(id: "digital.example.book-0"))
     }
 
+    func testUnreadableSlotBlocksReplacementAndRemovalWithoutLosingActiveImport() throws {
+        let controller = activation()
+        let current = try importBundle(controller)
+        let staged = controller.store.slotURL(accountID: "one", moduleId: current.moduleId, slot: .staged)
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+        let metadata = staged.appendingPathComponent("release.json")
+        let damaged = Data("incomplete".utf8)
+        try damaged.write(to: metadata)
+        XCTAssertThrowsError(try importBundle(controller)) {
+            XCTAssertEqual($0 as? RNLocalImportError, .existingReleaseNotLocal(current.moduleId))
+        }
+        XCTAssertThrowsError(try RNLocalImportHarness.remove(
+            moduleID: current.moduleId, accountID: "one", activation: controller))
+        XCTAssertEqual(try Data(contentsOf: metadata), damaged)
+        XCTAssertEqual(controller.active(accountID: "one", moduleId: current.moduleId)?.frontendSha256,
+                       current.frontendSha256)
+    }
+
+    func testBundlePairReviewIsReadOnlyAndRejectsMismatchedFiles() throws {
+        let root = temporaryRoot()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let js = root.appendingPathComponent("ios.jsbundle")
+        let json = root.appendingPathComponent("ios-local-import.json")
+        let data = try descriptor(permissions: ["diagnostics.ready"], collections: [])
+        try data.write(to: json)
+        try bundle.write(to: js)
+        let copy = try StudioLocalCopy.readPair([json, js], placement: .panel)
+        XCTAssertEqual(copy.placement, "panel")
+        XCTAssertEqual(copy.bundle, bundle)
+        XCTAssertEqual(try RNLocalImportDescriptor.parse(copy.descriptor).permissions, ["diagnostics.ready"])
+        let zip = root.appendingPathComponent("kit.ZIP")
+        XCTAssertThrowsError(try StudioLocalCopy.readPair([zip], placement: .module)) {
+            XCTAssertTrue($0.localizedDescription.contains("Unzip"))
+        }
+        XCTAssertThrowsError(try StudioLocalCopy.readPair([json], placement: .module))
+        XCTAssertThrowsError(try StudioLocalCopy.readPair([js, js], placement: .module))
+        let changed = bundle + Data("// changed".utf8)
+        try changed.write(to: js)
+        XCTAssertEqual(try StudioPackage.bytes(js, limit: changed.count), changed)
+        XCTAssertThrowsError(try StudioPackage.bytes(js, limit: changed.count - 1))
+        XCTAssertThrowsError(try StudioLocalCopy.readPair([js, json], placement: .module)) {
+            XCTAssertEqual($0 as? RNLocalImportError,
+                .bundleRefused(RNLocalImportHarness.describe(.digestMismatch)), "Unexpected error: \(String(describing: $0))")
+        }
+        try bundle.write(to: js)
+        XCTAssertEqual(try StudioLocalCopy.readPair([js, json], placement: .panel), copy)
+        try Data(repeating: 0, count: RNLocalImportHarness.maximumDescriptorBytes + 1).write(to: json)
+        XCTAssertThrowsError(try StudioLocalCopy.readPair([js, json], placement: .module))
+        XCTAssertEqual(copy.bundle, bundle)
+    }
+
+    func testRepeatImportKeepsPreviousBuildAndDetectsPermissionChanges() throws {
+        let controller = activation()
+        let old = try importBundle(controller)
+        let bytes = bundle + Data("// second build".utf8)
+        let digest = RNContributionPreparer.digest(bytes)
+        let next = try descriptor(sha256: digest, permissions: ["diagnostics.ready"], collections: [])
+        let current = try importBundle(controller, descriptorData: next, bundleData: bytes)
+        let selected = RNLocalImportActions.Target(release: current)
+        let repeated = try importBundle(controller, descriptorData: next, bundleData: bytes)
+        XCTAssertEqual(repeated.frontendSha256, digest)
+        XCTAssertEqual(controller.store.release(in: .previousGood, accountID: "one",
+                                                moduleId: old.moduleId)?.frontendSha256, old.frontendSha256)
+        XCTAssertTrue(selected.isCurrent(accountID: "one", activation: controller))
+        let changed = try descriptor(sha256: digest, permissions: ["diagnostics.ready", "settings.own"], collections: [])
+        _ = try importBundle(controller, descriptorData: changed, bundleData: bytes)
+        XCTAssertFalse(selected.isCurrent(accountID: "one", activation: controller))
+    }
+
     func testOpeningLocalImportCannotAlsoUninstallIt() throws {
         let controller = activation()
         let release = try importBundle(controller, descriptorData: try descriptor(

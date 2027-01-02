@@ -74,7 +74,10 @@ private struct MolibooGameMessage: ViewModifier {
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .modulaGlass(in: Capsule(), interactive: false)
                     .padding(.bottom, 12)
-                    .task(id: m) { try? await Task.sleep(for: .seconds(2.2)); if store.message == m { store.message = nil } }
+                    .task(id: m) {
+                        do { try await Task.sleep(for: .seconds(2.2)) } catch { return }
+                        if store.message == m { store.message = nil }
+                    }
                     .accessibilityAddTraits(.updatesFrequently)
             }
         }
@@ -88,31 +91,69 @@ private struct MolibooGameUnavailable: View {
     }
 }
 
+/// Keep the loading and retry states identical in both panels. Bind the
+/// store before issuing reads, and recreate the whole panel on identity change.
+private struct MolibooGamePanel<Content: View>: View {
+    let characterID: String
+    @ViewBuilder var content: (MolibooGameStore) -> Content
+    @Environment(AppEnvironment.self) private var app
+    @State private var store: MolibooGameStore?
+    @State private var problem: String?
+    @State private var attempt = 0
+
+    var body: some View {
+        Group {
+            if !MolibooGameFlags.enabled {
+                MolibooGameUnavailable()
+            } else if let reason = problem ?? store?.loadProblem {
+                ContentUnavailableView {
+                    Label("Moliboo Studio", systemImage: "arrow.clockwise")
+                } description: {
+                    Text(reason)
+                } actions: {
+                    Button("Refresh") { attempt += 1 }
+                        .disabled(store?.busy == true)
+                        .accessibilityIdentifier("moliboo.game.refresh")
+                }
+            } else if let store, store.state != nil {
+                content(store).modifier(MolibooGameMessage(store: store))
+            } else {
+                ModulaLoadingState(title: "Loading your Moliboo…")
+                    .frame(maxWidth: .infinity, minHeight: 160)
+            }
+        }
+        .task(id: attempt) {
+            guard MolibooGameFlags.enabled else { return }
+            problem = nil
+            store = nil
+            let account = app.auth.account?.accountId
+            do {
+                let api = try await MolibooGameAPI.forAccount(account, client: app.client)
+                guard !Task.isCancelled, account == app.auth.account?.accountId else { return }
+                let session = MolibooGameStore(nativeCharacterID: characterID, api: api)
+                store = session
+                await session.loadAll()
+            } catch {
+                guard !Task.isCancelled else { return }
+                problem = MolibooGameStore.loadFailure(error)
+            }
+        }
+    }
+}
+
 // MARK: - Studio "Outfits" panel
 
 /// Studio → Outfits: curated full outfits (hat + hair + clothes + accessories as one set),
 /// your own saved outfits, and an entry to the Inventory.
 struct MolibooOutfitsPanel: View {
     let characterID: String
-    @Environment(AppEnvironment.self) private var app
-    @State private var store: MolibooGameStore?
     @State private var segment = 0
     @State private var naming = false
     @State private var newName = ""
     @State private var showInventory = false
 
     var body: some View {
-        Group {
-            if !MolibooGameFlags.enabled { MolibooGameUnavailable() }
-            else if let store { content(store).modifier(MolibooGameMessage(store: store)) }
-            else { ModulaLoadingState(title: "Loading your Moliboo…").frame(maxWidth: .infinity, minHeight: 160) }
-        }
-        .task {
-            guard MolibooGameFlags.enabled, store == nil else { return }
-            let s = MolibooGameStore(nativeCharacterID: characterID, client: app.client)
-            store = s
-            await s.loadAll()
-        }
+        MolibooGamePanel(characterID: characterID) { store in content(store) }
     }
 
     private func content(_ store: MolibooGameStore) -> some View {
@@ -618,30 +659,18 @@ struct MolibooMiniActivityView: View {
 /// Studio → "Care & quests" panel: skills, buffs, care and quests for the Moliboo on stage.
 struct MolibooCareQuestsPanel: View {
     let characterID: String
-    @Environment(AppEnvironment.self) private var app
-    @State private var store: MolibooGameStore?
     var body: some View {
-        Group {
-            if !MolibooGameFlags.enabled { MolibooGameUnavailable() }
-            else if let store {
-                NavigationStack {
-                    ScrollView {
-                        VStack(spacing: 16) {
-                            MolibooSkillsBuffsCard(store: store)
-                            MolibooQuestsPanel(store: store)
-                        }
-                        .padding(.horizontal, 20).padding(.bottom, 24)
+        MolibooGamePanel(characterID: characterID) { store in
+            NavigationStack {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        MolibooSkillsBuffsCard(store: store)
+                        MolibooQuestsPanel(store: store)
                     }
-                    .toolbar(.hidden, for: .navigationBar)
+                    .padding(.horizontal, 20).padding(.bottom, 24)
                 }
-                .modifier(MolibooGameMessage(store: store))
-            } else { ProgressView().frame(maxWidth: .infinity, minHeight: 160) }
-        }
-        .task {
-            guard MolibooGameFlags.enabled, store == nil else { return }
-            let s = MolibooGameStore(nativeCharacterID: characterID, client: app.client)
-            store = s
-            await s.loadAll()
+                .toolbar(.hidden, for: .navigationBar)
+            }
         }
     }
 }

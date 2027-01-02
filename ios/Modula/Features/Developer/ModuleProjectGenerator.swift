@@ -45,6 +45,19 @@ struct DeveloperModuleDraft: Codable, Equatable, Sendable, Identifiable {
         )
     }
 
+    /// Reuse the authored layout only. A copy starts a fresh local installation.
+    func asTemplate(named title: String) -> DeveloperModuleDraft {
+        var copy = Self.new(name: title, template: template)
+        let defaults = Self.new(name: name, template: template)
+        if homeTitle != defaults.homeTitle { copy.homeTitle = homeTitle }
+        if intro != defaults.intro { copy.intro = intro }
+        if summary != defaults.summary { copy.summary = summary }
+        copy.paragraphs = paragraphs
+        copy.primaryAction = primaryAction
+        copy.fields = fields
+        return copy
+    }
+
     static func suggestedModuleID(name: String) -> String {
         let slug = name.lowercased().map { character -> Character in
             character.isLetter || character.isNumber ? character : "-"
@@ -60,6 +73,7 @@ struct DeveloperModuleDraft: Codable, Equatable, Sendable, Identifiable {
         let core = version.split(separator: "-").first.map(String.init) ?? version
         var parts = core.split(separator: ".").map { Int($0) ?? 0 }
         while parts.count < 3 { parts.append(0) }
+        guard parts[2] < Int.max else { return version }
         parts[2] += 1
         return parts.map(String.init).joined(separator: ".")
     }
@@ -90,6 +104,12 @@ enum ModuleProjectGenerator {
         }
         if !DeveloperModuleDraft.templates.contains(draft.template) {
             issues.append("Unknown template \(draft.template).")
+        }
+        if usesRecords(draft) && draft.fields.isEmpty {
+            issues.append("Add a field before building this collection.")
+        }
+        if draft.fields.contains(where: { $0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            issues.append("Give each field a label.")
         }
         let fieldIDs = draft.fields.map(\.id)
         if Set(fieldIDs).count != fieldIDs.count {
@@ -147,7 +167,7 @@ enum ModuleProjectGenerator {
             let param = "\(recordType(draft))Id"
             routes.append(["path": "/new", "viewId": "editor", "presentation": "sheet"])
             routes.append(["path": "/\(collection)/:\(param)", "viewId": "detail"])
-            routes.append(["path": "/\(collection)/:\(param)/edit", "viewId": "editor", "presentation": "sheet"])
+            routes.append(["path": "/\(collection)/:\(param)/edit", "viewId": "editItem", "presentation": "sheet"])
             routes.append(["path": "/history", "viewId": "history"])
         case "intelligence":
             routes.append(["path": "/task", "viewId": "task"])
@@ -163,7 +183,8 @@ enum ModuleProjectGenerator {
         switch draft.template {
         case "records", "document":
             views.append(detailView(draft))
-            views.append(editorView(draft))
+            views.append(editorView(draft, editing: false))
+            views.append(editorView(draft, editing: true))
             views.append(historyView(draft))
         case "intelligence":
             views.append(intelligenceView(draft))
@@ -197,6 +218,7 @@ enum ModuleProjectGenerator {
                 "action": "openRecord",
                 "accessibility": ["label": draft.name, "role": "list"],
             ])
+            children.append(["type": "button", "text": "Recently deleted", "action": "openHistory"])
         case "dashboard":
             children.append(["type": "metadata", "text": "Records come from the host. This module does not invent analytics."])
             children.append(["type": "badge", "text": draft.version])
@@ -259,6 +281,7 @@ enum ModuleProjectGenerator {
             ["type": "metadata", "text": field.label, "binding": "item", "valuePath": field.id]
         }
         rows.append(["type": "button", "text": "Edit", "action": "editOpen"])
+        rows.append(["type": "button", "text": "Delete", "action": "deleteRecord"])
         return [
             "id": "detail",
             "kind": "detail",
@@ -269,18 +292,18 @@ enum ModuleProjectGenerator {
         ]
     }
 
-    private static func editorView(_ draft: DeveloperModuleDraft) -> [String: Any] {
+    private static func editorView(_ draft: DeveloperModuleDraft, editing: Bool) -> [String: Any] {
         let fields: [[String: Any]] = draft.fields.map { field in
             ["type": "field", "binding": "itemForm", "field": ["id": field.id, "type": field.kind, "label": field.label]]
         }
         return [
-            "id": "editor",
+            "id": editing ? "editItem" : "editor",
             "kind": "form",
-            "title": "Edit \(draft.name)",
-            "bindings": [["id": "itemForm", "source": "record.detail", "recordType": recordType(draft), "recordIdParam": "\(recordType(draft))Id"]],
+            "title": editing ? "Edit \(draft.name)" : draft.primaryAction,
+            "bindings": editing ? [["id": "itemForm", "source": "record.detail", "recordType": recordType(draft), "recordIdParam": "\(recordType(draft))Id"]] : [],
             "root": [
                 "type": "section",
-                "children": fields + [["type": "button", "text": "Save", "action": "createRecord"]],
+                "children": fields + [["type": "button", "text": editing ? "Save changes" : "Save", "action": editing ? "updateRecord" : "createRecord"]],
             ],
             "states": states(draft.name),
         ]
@@ -333,9 +356,10 @@ enum ModuleProjectGenerator {
             let collection = collectionSlug(draft)
             actions.append(["id": "createOpen", "family": "route.open", "label": draft.primaryAction, "route": "/new"])
             actions.append(["id": "openRecord", "family": "route.open", "label": "Open", "route": "/\(collection)/:\(type)Id"])
+            actions.append(["id": "openHistory", "family": "route.open", "label": "Recently deleted", "route": "/history"])
             actions.append(["id": "editOpen", "family": "route.open", "label": "Edit", "route": "/\(collection)/:\(type)Id/edit"])
             actions.append(["id": "createRecord", "family": "record.create", "label": "Save", "recordType": type, "inputBinding": "itemForm"])
-            actions.append(["id": "updateRecord", "family": "record.update", "label": "Save changes", "recordType": type, "recordIdBinding": "item", "inputBinding": "itemForm"])
+            actions.append(["id": "updateRecord", "family": "record.update", "label": "Save changes", "recordType": type, "recordIdBinding": "itemForm", "inputBinding": "itemForm"])
             actions.append(["id": "deleteRecord", "family": "record.delete", "label": "Delete", "recordType": type, "recordIdBinding": "item", "confirm": true])
             actions.append(["id": "restoreRecord", "family": "record.restore", "label": "Restore", "recordType": type, "recordIdBinding": "history"])
         case "intelligence":
@@ -555,23 +579,39 @@ enum DeveloperModuleStore {
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    // Serialize the comparison and the writes across Studio windows. A new
+    // project must never reuse another draft or an imported package directory.
+    @MainActor
     @discardableResult
-    static func save(_ draft: DeveloperModuleDraft) throws -> GeneratedModuleProject {
+    static func save(
+        _ draft: DeveloperModuleDraft, replacing expected: DeveloperModuleDraft?,
+        projects: URL = projectRoot(), builds: URL = devRoot()
+    ) throws -> GeneratedModuleProject {
         let generated = ModuleProjectGenerator.generate(draft)
         guard generated.issues.isEmpty else {
             throw DeveloperModuleError.invalid(generated.issues)
         }
         let parsed = try ProductUIDocument.parse(data: generated.frontend, productId: draft.moduleId, version: draft.version)
         guard parsed.entry == "home" else { throw DeveloperModuleError.invalid(["Generated frontend is missing its home screen."]) }
-        let folder = devRoot().appendingPathComponent("\(draft.moduleId)/\(draft.version)", isDirectory: true)
+        let file = projects.appendingPathComponent("\(draft.moduleId).json")
+        let root = builds.appendingPathComponent(draft.moduleId, isDirectory: true)
+        if let expected {
+            guard expected.moduleId == draft.moduleId,
+                  let data = try? Data(contentsOf: file),
+                  (try? JSONDecoder().decode(DeveloperModuleDraft.self, from: data)) == expected else {
+                throw DeveloperModuleError.invalid(["This draft changed in another window. Reopen the saved project before editing."])
+            }
+        } else if FileManager.default.fileExists(atPath: file.path) || FileManager.default.fileExists(atPath: root.path) {
+            throw DeveloperModuleError.invalid(["This identifier is in use. Open the saved project or choose a different identifier in Advanced."])
+        }
+        let folder = root.appendingPathComponent(draft.version, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try generated.frontend.write(to: folder.appendingPathComponent("frontend.manifest.json"), options: .atomic)
         try generated.product.write(to: folder.appendingPathComponent("modula.product.json"), options: .atomic)
         try generated.moduleManifest.write(to: folder.appendingPathComponent("modula.module.json"), options: .atomic)
-        let projects = projectRoot()
         try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
         let encoded = try JSONEncoder().encode(draft)
-        try encoded.write(to: projects.appendingPathComponent("\(draft.moduleId).json"), options: .atomic)
+        try encoded.write(to: file, options: .atomic)
         return generated
     }
 }

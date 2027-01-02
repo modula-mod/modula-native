@@ -28,9 +28,17 @@ final class ModulePermissionReviewStore {
         reviews[key(moduleId: review.moduleId, releaseId: review.releaseId)] = review
     }
 
+    func clear(moduleId: String) {
+        reviews = reviews.filter { $0.value.moduleId != moduleId }
+    }
+
+    func clearForAccountChange() {
+        reviews.removeAll()
+    }
+
     func allows(moduleId: String, releaseId: String, requested: [String]) -> Bool {
         guard let review = review(moduleId: moduleId, releaseId: releaseId) else { return requested.isEmpty }
-        let granted = Set(review.granted)
+        let granted = Set(review.granted).subtracting(review.denied)
         return requested.allSatisfy { granted.contains($0) }
     }
 }
@@ -182,8 +190,10 @@ final class ModuleActivationController {
     }
 
     func activate(accountID: String, moduleId: String) throws -> ModuleCachedRelease {
-        if let staged = store.release(in: .staged, accountID: accountID, moduleId: moduleId) {
-            do {
+        var reason: String?
+        do {
+            return try store.activateStaged(accountID: accountID, moduleId: moduleId) { staged in
+                reason = "digest-rejected"
                 let data = try store.frontendData(for: staged)
                 if staged.frontendMediaType == RNContributionPackage.mediaType {
                     guard staged.hostManifest.runtime == "react-native",
@@ -202,26 +212,17 @@ final class ModuleActivationController {
                 } else {
                     throw ModuleActivationError.incompatible
                 }
-            } catch {
-                recordAudit(accountID: accountID, moduleId: moduleId, reason: "digest-rejected")
-                throw error
+                if failNextActivationHealth {
+                    failNextActivationHealth = false
+                    reason = "activation-health"
+                    throw ModuleActivationError.activationHealth
+                }
+                reason = nil
             }
-        }
-        let release: ModuleCachedRelease
-        do {
-            release = try store.activateStaged(accountID: accountID, moduleId: moduleId)
         } catch {
-            recordAudit(accountID: accountID, moduleId: moduleId, reason: error.localizedDescription)
-            _ = try? store.rollbackToPreviousGood(accountID: accountID, moduleId: moduleId)
+            recordAudit(accountID: accountID, moduleId: moduleId, reason: reason ?? error.localizedDescription)
             throw error
         }
-        if failNextActivationHealth {
-            failNextActivationHealth = false
-            _ = try store.rollbackToPreviousGood(accountID: accountID, moduleId: moduleId)
-            recordAudit(accountID: accountID, moduleId: moduleId, reason: "activation-health")
-            throw ModuleActivationError.activationHealth
-        }
-        return release
     }
 
     func recordAudit(accountID: String, moduleId: String, reason: String) {
@@ -235,6 +236,7 @@ final class ModuleActivationController {
     /// Removes a development package from this account's cache. Registry installations are not involved.
     func removeLocalModule(accountID: String, moduleId: String) throws {
         try store.removeModule(accountID: accountID, moduleId: moduleId)
+        reviews.clear(moduleId: moduleId)
         lastRollbackReason = "local-uninstalled"
     }
 

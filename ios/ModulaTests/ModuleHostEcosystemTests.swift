@@ -87,6 +87,200 @@ final class ModuleHostEcosystemTests: XCTestCase {
         XCTAssertEqual(controller.lastRollbackReason, "health")
     }
 
+    func testFailedActivationKeepsBothGoodSlots() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        let account = "one"
+        let id = "digital.modula.basic"
+        func install(_ version: String, activate: Bool = true) throws {
+            _ = try controller.installLocalPackage(
+                accountID: account, moduleId: id, version: version, releaseId: version,
+                frontend: Self.frontend(title: version, version: version),
+                hostManifest: Self.manifest(id, version), activate: activate
+            )
+        }
+        func checkSlots(_ active: String?, _ previous: String?) {
+            XCTAssertEqual(controller.active(accountID: account, moduleId: id)?.releaseId, active)
+            XCTAssertEqual(controller.store.release(in: .previousGood, accountID: account, moduleId: id)?.releaseId, previous)
+            let index = controller.store.index(accountID: account, moduleId: id)
+            XCTAssertEqual(index.activeReleaseId, active)
+            XCTAssertEqual(index.previousGoodReleaseId, previous)
+        }
+        controller.failNextActivationHealth = true
+        XCTAssertThrowsError(try install("0.1.0"))
+        checkSlots(nil, nil)
+        try install("0.1.0")
+        try install("0.1.1")
+        XCTAssertThrowsError(try controller.activate(accountID: account, moduleId: id))
+        checkSlots("0.1.1", "0.1.0")
+        controller.failNextActivationHealth = true
+        XCTAssertThrowsError(try install("0.1.2"))
+        checkSlots("0.1.1", "0.1.0")
+        try install("0.1.2", activate: false)
+        let staged = controller.store.slotURL(accountID: account, moduleId: id, slot: .staged)
+        try Data("incomplete".utf8).write(to: staged.appendingPathComponent("release.json"))
+        XCTAssertThrowsError(try controller.activate(accountID: account, moduleId: id))
+        checkSlots("0.1.1", "0.1.0")
+    }
+
+    func testRepairKeepsVerifiedFallbackAndRefusesMismatchedMetadata() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        let id = "digital.modula.basic"
+        func install(_ version: String) throws {
+            _ = try controller.installLocalPackage(
+                accountID: "one", moduleId: id, version: version, releaseId: version,
+                frontend: Self.frontend(title: version, version: version), hostManifest: Self.manifest(id, version))
+        }
+        try install("0.1.0")
+        try install("0.1.1")
+        let active = controller.store.slotURL(accountID: "one", moduleId: id, slot: .active)
+        try Data("damaged".utf8).write(to: active.appendingPathComponent("frontend.manifest.json"))
+        try install("0.1.2")
+        XCTAssertEqual(controller.store.index(accountID: "one", moduleId: id).previousGoodReleaseId, "0.1.0")
+        let previous = controller.store.slotURL(accountID: "one", moduleId: id, slot: .previousGood)
+        let meta = previous.appendingPathComponent("release.json")
+        let original = try Data(contentsOf: meta)
+        var record = try XCTUnwrap(JSONSerialization.jsonObject(with: original) as? [String: Any])
+        record["moduleId"] = "digital.modula.other"
+        try JSONSerialization.data(withJSONObject: record).write(to: meta)
+        XCTAssertThrowsError(try controller.rollback(accountID: "one", moduleId: id, reason: "mismatch"))
+        XCTAssertEqual(controller.active(accountID: "one", moduleId: id)?.releaseId, "0.1.2")
+        try original.write(to: meta)
+        XCTAssertEqual(try controller.rollback(accountID: "one", moduleId: id, reason: "restore")?.releaseId, "0.1.0")
+    }
+
+    func testRestoreRejectsDamagedPreviousAndPreservesCurrent() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        let id = "digital.modula.basic"
+        for version in ["0.1.0", "0.1.1"] {
+            _ = try controller.installLocalPackage(
+                accountID: "one", moduleId: id, version: version, releaseId: version,
+                frontend: Self.frontend(title: version, version: version), hostManifest: Self.manifest(id, version))
+            if version == "0.1.0" {
+                XCTAssertNil(try controller.rollback(accountID: "one", moduleId: id, reason: "missing"))
+            }
+        }
+        let old = controller.store.slotURL(accountID: "one", moduleId: id, slot: .previousGood)
+        for file in ["frontend.manifest.json", "release.json"] {
+            try Data("incomplete".utf8).write(to: old.appendingPathComponent(file))
+            XCTAssertThrowsError(try controller.rollback(accountID: "one", moduleId: id, reason: "damaged"))
+            XCTAssertEqual(controller.active(accountID: "one", moduleId: id)?.version, "0.1.1")
+            XCTAssertEqual(controller.store.index(accountID: "one", moduleId: id).activeReleaseId, "0.1.1")
+        }
+    }
+
+    func testIncompleteScopesCannotRemoveAnAccountOrSharedRuntime() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let store = ModuleArtifactStore(root: root)
+        let cache = store.moduleRoot(accountID: "one", moduleId: "digital.modula.basic")
+        let shared = root.appendingPathComponent("SharedWebRuntimes")
+        try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+        try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+        for missing in ["", " ", ".", "..", "one/other"] {
+            XCTAssertThrowsError(try store.purgeAccount(missing))
+            XCTAssertThrowsError(try store.removeModule(accountID: "one", moduleId: missing))
+            XCTAssertTrue(store.cachedModuleIDs(accountID: missing).isEmpty)
+        }
+        XCTAssertThrowsError(try store.purgeAccount("sharedwebruntimes"))
+        XCTAssertThrowsError(try store.purgeAccount("SharedWebRuntimes"))
+        XCTAssertTrue(fm.fileExists(atPath: cache.path))
+        XCTAssertTrue(fm.fileExists(atPath: shared.path))
+    }
+
+    func testInterruptedInstallAndRestoreRecoverOnFirstRead() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let id = "digital.modula.basic"
+        for restoring in [false, true] {
+            let count = restoring ? 2 : 3
+            // Stop before any move, after each move and after the index commit.
+            for step in 0...(count + 1) {
+                let account = "\(restoring)-\(step)"
+                let store = ModuleArtifactStore(root: root)
+                let controller = ModuleActivationController(store: store)
+                for version in ["0.1.0", "0.1.1", "0.1.2"] {
+                    _ = try controller.installLocalPackage(
+                        accountID: account, moduleId: id, version: version, releaseId: version,
+                        frontend: Self.frontend(title: version, version: version), hostManifest: Self.manifest(id, version),
+                        activate: version != "0.1.2")
+                }
+                let base = store.moduleRoot(accountID: account, moduleId: id)
+                let token = UUID()
+                let marker = base.appendingPathComponent("promotion.json")
+                let plan: [String: Any] = [
+                    "id": token.uuidString, "candidate": restoring ? "PREVIOUS_GOOD" : "STAGED",
+                    "hadActive": true, "keepActive": !restoring, "displacedPrevious": !restoring
+                ]
+                var index = store.index(accountID: account, moduleId: id)
+                try JSONSerialization.data(withJSONObject: plan).write(to: marker)
+                let tmp = "DISPLACED-" + token.uuidString
+                let moves = restoring
+                    ? [("ACTIVE", tmp), ("PREVIOUS_GOOD", "ACTIVE")]
+                    : [("PREVIOUS_GOOD", tmp), ("ACTIVE", "PREVIOUS_GOOD"), ("STAGED", "ACTIVE")]
+                for (from, to) in moves.prefix(step) {
+                    try fm.moveItem(at: base.appendingPathComponent(from), to: base.appendingPathComponent(to))
+                }
+                let committed = step > count
+                if committed {
+                    index.promotionID = token
+                    index.activeReleaseId = restoring ? "0.1.0" : "0.1.2"
+                    index.previousGoodReleaseId = restoring ? nil : "0.1.1"
+                    if !restoring { index.stagedReleaseId = nil }
+                    try JSONEncoder().encode(index).write(to: base.appendingPathComponent("index.json"), options: .atomic)
+                }
+                let reopened = ModuleArtifactStore(root: root)
+                for slot in [ModuleCacheSlot.active, .previousGood, .staged] {
+                    let actual = reopened.release(in: slot, accountID: account, moduleId: id)
+                    let expected = slot == .active ? index.activeReleaseId
+                        : (slot == .previousGood ? index.previousGoodReleaseId : index.stagedReleaseId)
+                    XCTAssertEqual(actual?.releaseId, expected, "\(account) / \(slot)")
+                    if let actual { XCTAssertNoThrow(try reopened.frontendData(for: actual)) }
+                }
+                XCTAssertEqual(reopened.index(accountID: account, moduleId: id), index)
+                XCTAssertFalse(fm.fileExists(atPath: marker.path))
+                XCTAssertFalse(fm.fileExists(atPath: base.appendingPathComponent(tmp).path))
+            }
+        }
+    }
+
+    func testIndexWriteFailureUnwindsActivationMoves() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        let id = "digital.modula.basic"
+        for version in ["0.1.0", "0.1.1", "0.1.2"] {
+            _ = try controller.installLocalPackage(
+                accountID: "one", moduleId: id, version: version, releaseId: version,
+                frontend: Self.frontend(title: version, version: version), hostManifest: Self.manifest(id, version),
+                activate: version != "0.1.2")
+        }
+        let directory = controller.store.moduleRoot(accountID: "one", moduleId: id)
+        try withExtendedLifetime(WebGameSessionPin(directory)) {
+            XCTAssertThrowsError(try controller.activate(accountID: "one", moduleId: id)) {
+                XCTAssertEqual($0 as? ModuleActivationError, .activeSession)
+            }
+            XCTAssertThrowsError(try controller.rollback(accountID: "one", moduleId: id, reason: "busy")) {
+                XCTAssertEqual($0 as? ModuleActivationError, .activeSession)
+            }
+        }
+        let index = directory.appendingPathComponent("index.json")
+        try FileManager.default.removeItem(at: index)
+        try FileManager.default.createDirectory(at: index, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try controller.activate(accountID: "one", moduleId: id))
+        XCTAssertEqual(controller.active(accountID: "one", moduleId: id)?.version, "0.1.1")
+        XCTAssertEqual(controller.store.release(in: .previousGood, accountID: "one", moduleId: id)?.version, "0.1.0")
+        XCTAssertEqual(controller.store.release(in: .staged, accountID: "one", moduleId: id)?.version, "0.1.2")
+    }
+
+
     func testBadStagedReleaseKeepsActive() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("modula-cache-\(UUID().uuidString)", isDirectory: true)
         let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
@@ -190,6 +384,13 @@ final class ModuleHostEcosystemTests: XCTestCase {
         ))
         XCTAssertTrue(store.allows(moduleId: "digital.modula.tasks", releaseId: "t1", requested: ["storage:records"]))
         XCTAssertFalse(store.allows(moduleId: "digital.modula.tasks", releaseId: "t2", requested: ["storage:records", "mediaPicker"]))
+        store.record(ModulePermissionReview(
+            moduleId: "digital.modula.tasks", releaseId: "t1", descriptorRevision: "2",
+            granted: ["storage:records", "mediaPicker"], denied: ["mediaPicker"], reviewedAt: Date()
+        ))
+        XCTAssertFalse(store.allows(moduleId: "digital.modula.tasks", releaseId: "t1", requested: ["mediaPicker"]))
+        store.clear(moduleId: "digital.modula.tasks")
+        XCTAssertNil(store.review(moduleId: "digital.modula.tasks", releaseId: "t1"))
         XCTAssertEqual(ModuleHostPermissions.purpose(for: "settings:register"),
                        "Register settings screens. This does not allow reading or writing settings values.")
     }
@@ -741,6 +942,288 @@ final class ModuleHostEcosystemTests: XCTestCase {
         XCTAssertEqual(runtime.route, "/task/task-1")
         runtime.open("/task/task-2/edit")
         XCTAssertEqual(runtime.drafts["title"], "Second")
+    }
+
+    // MARK: Developer Studio local projects
+
+    private func studioRuntime(directory: URL? = nil, account: String = "alice",
+                               preview: Bool = false, version: String = "0.1.1",
+                               omit: String? = nil, legacyEditor: Bool = false) throws -> ProductUIRuntime {
+        var draft = DeveloperModuleDraft.new(name: "Tasks", template: "records")
+        draft.version = version
+        draft.fields.append(DeveloperField(id: "done", label: "Done", kind: "boolean"))
+        draft.fields.append(DeveloperField(id: "labels", label: "Labels", kind: "tags"))
+        let generated = ModuleProjectGenerator.generate(draft)
+        var frontend = generated.frontend
+        if legacyEditor {
+            // Previous Studio versions sent both create and edit to the
+            // same form, whose only button called the create action.
+            var raw = try XCTUnwrap(try JSONSerialization.jsonObject(with: frontend) as? [String: Any])
+            var routes = try XCTUnwrap(raw["routes"] as? [[String: Any]])
+            let edit = try XCTUnwrap(routes.firstIndex { ($0["path"] as? String)?.hasSuffix("/edit") == true })
+            routes[edit]["viewId"] = "editor"
+            raw["routes"] = routes
+            var views = try XCTUnwrap(raw["views"] as? [[String: Any]])
+            let editor = try XCTUnwrap(views.firstIndex { $0["id"] as? String == "editor" })
+            let original = try XCTUnwrap(views.first { $0["id"] as? String == "editItem" })
+            views[editor]["bindings"] = original["bindings"]
+            raw["views"] = views.filter { $0["id"] as? String != "editItem" }
+            frontend = try JSONSerialization.data(withJSONObject: raw)
+        }
+        let document = try ProductUIDocument.parse(data: frontend, productId: draft.moduleId, version: version)
+        let manifest = ModuleManifest(
+            id: draft.moduleId, name: draft.name, version: version, runtime: "declarative",
+            entry: "product-ui", permissions: ModuleProjectGenerator.permissions(draft).map(\.id).filter { $0 != omit },
+            minHostVersion: ">=1.0.0", minBridgeVersion: "0.1.0", collections: ["task"])
+        let session = ModuleSession(manifest: manifest, environment: environment, accountID: account)
+        session.state = .ready
+        session.runtimeKind = .declarativeProductUI
+        if let directory {
+            let slot = directory.appendingPathComponent("ACTIVE")
+            try FileManager.default.createDirectory(at: slot, withIntermediateDirectories: true)
+            session.cachedRelease = ModuleCachedRelease(
+                moduleId: draft.moduleId, version: version, releaseId: "local:\(draft.moduleId)@\(version)",
+                accountID: account, frontendSha256: document.sha256,
+                frontendMediaType: ProductUIDocument.mediaType, gameSha256: nil, runtimeSha256: nil,
+                modulePackageSha256: nil, hostManifest: manifest, descriptor: nil, slot: .active, directory: slot)
+        }
+        let runtime = ProductUIRuntime(document: document, session: session, initialPath: "/", studioPreview: preview)
+        runtime.online = false
+        runtime.reloadStudioData()
+        return runtime
+    }
+
+    func testStudioPreviewIsTemporaryAndDoesNotSubmit() throws {
+        let runtime = try studioRuntime(preview: true)
+        XCTAssertEqual(runtime.viewState, "empty")
+        runtime.perform(actionId: "createOpen")
+        runtime.drafts["title"] = "Temporary task"
+        runtime.perform(actionId: "createRecord")
+        XCTAssertNil(runtime.serverMutation)
+        XCTAssertTrue(runtime.pendingMutations.isEmpty)
+        XCTAssertEqual(runtime.bindingRecords("items").first?.value("title"), "Temporary task")
+        XCTAssertTrue(try studioRuntime(preview: true).bindingRecords("items").isEmpty)
+        let ordinary = try studioRuntime()
+        XCTAssertNil(ordinary.studioData)
+        ordinary.online = true
+        ordinary.perform(actionId: "createOpen")
+        ordinary.drafts["title"] = "Online task"
+        ordinary.perform(actionId: "createRecord")
+        XCTAssertNotNil(ordinary.serverMutation)
+    }
+
+    func testStudioTemplateCopyAndConflictingDraftWrites() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let builds = root.appendingPathComponent("builds")
+        let projects = root.appendingPathComponent("projects")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var original = DeveloperModuleDraft.new(name: "Tasks", template: "records")
+        original.version = "0.1.1"
+        original.fields.append(DeveloperField(id: "done", label: "Done", kind: "boolean"))
+        original.paragraphs = ["Pick one task."]
+        let saved = try DeveloperModuleStore.save(original, replacing: nil, projects: projects, builds: builds)
+        var copy = original.asTemplate(named: "Errands")
+        XCTAssertEqual(copy.homeTitle, "Errands")
+        XCTAssertEqual(copy.version, "0.1.0")
+        XCTAssertEqual(copy.fields, original.fields)
+        XCTAssertEqual(copy.paragraphs, original.paragraphs)
+        XCTAssertNotEqual(copy.moduleId, original.moduleId)
+        XCTAssertFalse(ModuleProjectGenerator.permissions(copy).contains { $0.id.contains(original.moduleId) })
+        let built = try DeveloperModuleStore.save(copy, replacing: nil, projects: projects, builds: builds)
+        XCTAssertNotEqual(saved.frontendSha256, built.frontendSha256)
+
+        let before = copy
+        copy.intro = "Before you leave"
+        XCTAssertThrowsError(try DeveloperModuleStore.save(copy, replacing: nil, projects: projects, builds: builds))
+        XCTAssertThrowsError(try DeveloperModuleStore.save(copy, replacing: original, projects: projects, builds: builds))
+        let updated = try DeveloperModuleStore.save(copy, replacing: before, projects: projects, builds: builds)
+        XCTAssertThrowsError(try DeveloperModuleStore.save(before, replacing: before, projects: projects, builds: builds))
+        let path = builds.appendingPathComponent("\(copy.moduleId)/\(copy.version)/frontend.manifest.json")
+        XCTAssertEqual(try Data(contentsOf: path), updated.frontend)
+        let originalFile = projects.appendingPathComponent("\(original.moduleId).json")
+        XCTAssertEqual(try JSONDecoder().decode(DeveloperModuleDraft.self, from: Data(contentsOf: originalFile)), original)
+    }
+
+    func testStudioRestoreChecksTheExactCopyAndUpdatesProductHub() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProductHubStore(client: GreenfieldClient(baseURL: nil))
+        let account = UUID().uuidString
+        let id = "digital.modula.basic"
+        store.accountID = account
+        let dev = root.appendingPathComponent("projects")
+        store.localDevRoots = [dev]
+        let activation = ModuleActivationController(store: ModuleArtifactStore(root: root.appendingPathComponent("cache")))
+        store.activation = activation
+        func install(_ version: String) async throws {
+            let folder = dev.appendingPathComponent(id).appendingPathComponent(version)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Self.frontend(title: version, version: version).write(to: folder.appendingPathComponent("frontend.manifest.json"))
+            store.mergeLocalDevModules()
+            let success = await store.install(id, permissions: ["settings:read"])
+            XCTAssertTrue(success)
+        }
+        try await install("0.1.0")
+        XCTAssertNil(store.previousStudioBuild(id, account: account))
+        try await install("0.1.1")
+        let choice = try XCTUnwrap(store.previousStudioBuild(id, account: account))
+        XCTAssertEqual(choice.version, "0.1.0")
+        try await install("0.1.1")
+        XCTAssertEqual(store.previousStudioBuild(id, account: account), choice)
+        XCTAssertNil(store.previousStudioBuild(id, account: "another"))
+        try await install("0.1.2")
+        XCTAssertThrowsError(try store.restoreStudioBuild(choice))
+        let current = try XCTUnwrap(store.previousStudioBuild(id, account: account))
+        XCTAssertEqual(current.version, "0.1.1")
+        try store.restoreStudioBuild(current)
+        XCTAssertEqual(store.installations[id]?.version, "0.1.1")
+        XCTAssertEqual(activation.active(accountID: account, moduleId: id)?.version, "0.1.1")
+        XCTAssertNil(store.previousStudioBuild(id, account: account))
+        XCTAssertThrowsError(try store.restoreStudioBuild(current))
+        XCTAssertEqual(store.reviewedGrants[id], ["settings:read"])
+
+        // Do not sacrifice another install's incomplete slot to a Studio update.
+        let staged = activation.store.slotURL(accountID: account, moduleId: id, slot: .staged)
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+        let success = await store.install(id, permissions: ["settings:read"])
+        XCTAssertFalse(success)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path))
+        XCTAssertEqual(activation.active(accountID: account, moduleId: id)?.version, "0.1.1")
+        XCTAssertEqual(store.installations[id]?.version, "0.1.1")
+    }
+
+    func testStudioRestoreRefusesAdditionalPermissionsOrDamagedBytes() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProductHubStore(client: GreenfieldClient(baseURL: nil))
+        let account = UUID().uuidString
+        let id = "digital.modula.basic"
+        let dev = root.appendingPathComponent("projects")
+        let activation = ModuleActivationController(store: ModuleArtifactStore(root: root.appendingPathComponent("cache")))
+        store.accountID = account
+        store.activation = activation
+        store.localDevRoots = [dev]
+        for version in ["0.1.0", "0.1.1", "0.1.2"] {
+            let folder = dev.appendingPathComponent(id).appendingPathComponent(version)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Self.frontend(title: version, version: version).write(to: folder.appendingPathComponent("frontend.manifest.json"))
+            store.mergeLocalDevModules()
+            let ok = await store.install(id, permissions: version == "0.1.0" ? ["settings:read"] : [])
+            XCTAssertTrue(ok)
+            if version == "0.1.1" {
+                let choice = try XCTUnwrap(store.previousStudioBuild(id, account: account))
+                XCTAssertThrowsError(try store.restoreStudioBuild(choice)) {
+                    XCTAssertEqual($0 as? ModuleActivationError, .permissionReviewRequired)
+                }
+            }
+        }
+        let choice = try XCTUnwrap(store.previousStudioBuild(id, account: account))
+        let previous = activation.store.slotURL(accountID: account, moduleId: id, slot: .previousGood)
+        try Data("damaged".utf8).write(to: previous.appendingPathComponent("frontend.manifest.json"))
+        XCTAssertThrowsError(try store.restoreStudioBuild(choice))
+        XCTAssertEqual(activation.active(accountID: account, moduleId: id)?.version, "0.1.2")
+        XCTAssertEqual(store.installations[id]?.version, "0.1.2")
+    }
+
+    func testStudioTasksLocalLifecycleAndUpdate() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = try studioRuntime(directory: root)
+        XCTAssertEqual(runtime.viewState, "empty")
+        runtime.perform(actionId: "createOpen")
+        XCTAssertEqual(runtime.route, "/new")
+        runtime.drafts = ["title": "Pick up milk", "done": "true", "labels": "home, errands"]
+        runtime.perform(actionId: "createRecord")
+        XCTAssertEqual(runtime.route, "/")
+        let record = try XCTUnwrap(runtime.bindingRecords("items").first)
+        XCTAssertEqual(record.data["done"], .bool(true))
+        XCTAssertEqual(record.data["labels"], .array([.string("home"), .string("errands")]))
+        runtime.perform(actionId: "openRecord", record: record)
+        runtime.perform(actionId: "editOpen")
+        XCTAssertEqual(runtime.drafts["title"], "Pick up milk")
+        XCTAssertEqual(runtime.currentView?["root"]?["children"]?.array?.last?["action"]?.string, "updateRecord")
+        runtime.drafts["title"] = "Pick up bread"
+        runtime.perform(actionId: "updateRecord")
+        XCTAssertNil(runtime.lastError)
+        let updated = try studioRuntime(directory: root, version: "0.1.2")
+        XCTAssertEqual(updated.bindingRecords("items").count, 1)
+        let revised = try XCTUnwrap(updated.bindingRecords("items").first)
+        XCTAssertEqual(revised.id, record.id)
+        XCTAssertEqual(revised.revision, 2)
+        XCTAssertEqual(revised.value("title"), "Pick up bread")
+        updated.perform(actionId: "openRecord", record: revised)
+        updated.perform(actionId: "deleteRecord")
+        XCTAssertTrue(updated.bindingRecords("items").isEmpty)
+        updated.perform(actionId: "openHistory")
+        let deleted = try XCTUnwrap(updated.bindingRecords("history").first)
+        XCTAssertTrue(deleted.deleted)
+        updated.perform(actionId: "restoreRecord", record: deleted)
+        updated.open("/")
+        XCTAssertEqual(updated.bindingRecords("items").first?.id, record.id)
+        updated.perform(actionId: "openSettings")
+        updated.reloadStudioData()
+        updated.drafts["compactHome"] = "true"
+        updated.perform(actionId: "saveSettings")
+        XCTAssertNil(updated.pendingSettingsPatch)
+        XCTAssertEqual(try studioRuntime(directory: root).studioData?.settings()["compactHome"], .bool(true))
+        XCTAssertNil(updated.serverMutation)
+        try FileManager.default.removeItem(at: root)
+        XCTAssertThrowsError(try updated.studioData?.saveSettings(["compactHome": .bool(false)]))
+        XCTAssertEqual(try studioRuntime(directory: root).viewState, "empty")
+    }
+
+    func testStudioDataRejectsOtherAccountsStaleEditorsAndMissingGrants() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = try studioRuntime(directory: root)
+        runtime.perform(actionId: "createOpen")
+        runtime.drafts["title"] = "Mine"
+        runtime.perform(actionId: "createRecord")
+        let row = try XCTUnwrap(runtime.bindingRecords("items").first)
+        let user = try studioRuntime(directory: root, account: "bob")
+        XCTAssertEqual(user.viewState, "error")
+        XCTAssertTrue(user.bindingRecords("items").isEmpty)
+        let other = try studioRuntime(directory: root, omit: "records:module.digital.modula.tasks.task:read")
+        XCTAssertEqual(other.viewState, "error")
+        let reader = try studioRuntime(directory: root, omit: "records:module.digital.modula.tasks.task:write")
+        reader.perform(actionId: "deleteRecord", record: row)
+        XCTAssertNotNil(reader.lastError)
+        XCTAssertNil(reader.serverMutation)
+        runtime.perform(actionId: "deleteRecord", record: row)
+        let stale = try XCTUnwrap(runtime.studioData)
+        XCTAssertThrowsError(try stale.apply(type: "task", family: "record.update", id: row.id,
+                                             revision: 1, body: .object(["data": .object([:])])))
+        XCTAssertThrowsError(try stale.rows(type: "other"))
+        runtime.session.isValid = false
+        runtime.reloadStudioData()
+        XCTAssertEqual(runtime.viewState, "error")
+        XCTAssertTrue(runtime.serverRecords.isEmpty)
+        let file = root.appendingPathComponent("studio-data-v1.json")
+        let corrupt = Data("invalid".utf8)
+        try corrupt.write(to: file)
+        let invalid = try studioRuntime(directory: root)
+        XCTAssertEqual(invalid.viewState, "error")
+        XCTAssertThrowsError(try invalid.studioData?.saveSettings(["compactHome": .bool(false)]))
+        XCTAssertEqual(try Data(contentsOf: file), corrupt)
+    }
+
+
+    func testStudioExistingTasksBuildEditsWithoutDuplicating() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = try studioRuntime(directory: root, legacyEditor: true)
+        runtime.perform(actionId: "createOpen")
+        runtime.drafts["title"] = "Test"
+        runtime.perform(actionId: "createRecord")
+        let first = try XCTUnwrap(runtime.bindingRecords("items").first)
+        runtime.perform(actionId: "openRecord", record: first)
+        runtime.perform(actionId: "editOpen")
+        runtime.drafts["title"] = "Test again"
+        runtime.perform(actionId: "createRecord")
+        let reopened = try studioRuntime(directory: root, legacyEditor: true)
+        XCTAssertEqual(reopened.bindingRecords("items").map(\.id), [first.id])
+        XCTAssertEqual(reopened.bindingRecords("items").first?.value("title"), "Test again")
+        XCTAssertNil(runtime.serverMutation)
     }
 
     func testInAppTemplatesGenerateHostParsableFrontends() throws {

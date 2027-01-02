@@ -31,7 +31,9 @@ struct ModulaApp: App {
                 .onAppear {
                     ModulaPerf.mark("firstFrame")
                     #if DEBUG
-                    MainThreadHangWatchdog.start()
+                    if ProcessInfo.processInfo.environment["MODULA_HOSTED_CI"] != "1" {
+                        MainThreadHangWatchdog.start()
+                    }
                     #endif
                     ModulaBrowserPresenter.shared.environment = environment
                     ModulaLiveAppearance.shared.store = environment.appearance
@@ -48,7 +50,12 @@ struct ModulaApp: App {
                         // stale data in the meantime; the wipe itself is
                         // asynchronous and off the first-frame path.
                         await ModulaBrowserWarmup.enforceRetentionPolicy()
-                        try? await Task.sleep(for: .seconds(1))
+                        #if DEBUG
+                        // The unit host tests warm-up explicitly. Keep launch
+                        // retention active, but don't race the test's own view.
+                        if ProcessInfo.processInfo.environment["MODULA_HOSTED_CI"] == "1" { return }
+                        #endif
+                        do { try await Task.sleep(for: .seconds(1)) } catch { return }
                         ModulaBrowserWarmup.warm()
                     }
                 }

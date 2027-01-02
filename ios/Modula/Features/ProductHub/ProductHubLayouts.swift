@@ -617,6 +617,7 @@ enum ProductHubCatalogue {
     static func unavailableReason(_ product: CatalogueProduct) -> String {
         if product.latestRevoked { return "Revoked" }
         if product.latestQuarantined { return "Temporarily unavailable" }
+        if product.trustSummary?.verified == false { return "Release verification required" }
         return switch product.installability?.status.lowercased() {
         case "coming_soon", "coming-soon", "comingsoon": "Coming soon"
         case "quarantined": "Temporarily unavailable"
@@ -828,7 +829,7 @@ enum ProductHubSections {
         if !waiting.isEmpty {
             sections.append(ProductHubSection(
                 id: "waiting", title: "Not available yet",
-                subtitle: "Real records you cannot install yet — labelled, not dressed up.",
+                subtitle: "These products don’t have an installable release for your account yet.",
                 items: waiting))
         }
         return sections

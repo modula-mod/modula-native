@@ -69,7 +69,7 @@ jobs:
     name: Xcode 27.1 / iOS 27.0 / iPhone 18 Pro
     runs-on: xcode-27
     # Sum of the step timeouts below plus setup.
-    timeout-minutes: 180
+    timeout-minutes: 225
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       NODE_VERSION: "22.21.0"
@@ -122,7 +122,8 @@ jobs:
           test "$(node --version)" = "v${NODE_VERSION}"
           npm ci
           gem install cocoapods -v 1.16.2 --no-document --user-install
-          export PATH="$(ruby -e 'print File.join(Gem.user_dir, "bin")'):${PATH}"
+          user_bin="$(ruby -e 'print File.join(Gem.user_dir, "bin")')"
+          export PATH="$user_bin:$PATH"
           test "$(pod _1.16.2_ --version)" = "1.16.2"
           pod _1.16.2_ install --project-directory=ios --deployment
 
@@ -130,41 +131,34 @@ jobs:
         run: |
           set -euo pipefail
           # /$() breaks // so xcconfig does not treat the URL as a comment.
+          # shellcheck disable=SC2016
           printf '%s\n' 'MODULA_API_URL = http:/$()/127.0.0.1:9' > ios/Configuration/Debug.local.xcconfig
 
-      - name: Cache Swift package checkouts
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - name: Restore Swift package checkouts
+        id: swift-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: artifacts/SourcePackages
-          key: spm-${{ runner.os }}-xcode27.1-${{ hashFiles('ios/Modula.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'ios/Modula.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-
-      - name: Boot the simulator while the app builds
-        id: sim
-        run: |
-          set -uo pipefail
-          # Starts the boot in the background; the test step waits for it. The 28 Nov run spent
-          # ~6.5 min between "Test without building" and the first test, mostly simulator boot.
-          runtime_key="com.apple.CoreSimulator.SimRuntime.iOS-${SIM_OS//./-}"
-          udid="$(xcrun simctl list devices available -j \
-            | jq -r --arg rt "${runtime_key}" --arg name "${SIM_DEVICE}" '.devices[$rt][]? | select(.name == $name) | .udid' \
-            | head -1)"
-          if [[ -n "${udid}" ]]; then
-            echo "udid=${udid}" >> "${GITHUB_OUTPUT}"
-            xcrun simctl boot "${udid}" || true
-          else
-            echo "::warning::${SIM_DEVICE} (iOS ${SIM_OS}) not found for pre-boot; xcodebuild will boot it."
-          fi
+          key: spm-pinned-v2-${{ runner.os }}-xcode27.1-${{ hashFiles('ios/Modula.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'ios/Modula.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
 
       - name: Resolve Swift packages
-        timeout-minutes: 30
+        timeout-minutes: 40
+        env:
+          GIT_TERMINAL_PROMPT: "0"
         run: |
           set -euo pipefail
           mkdir -p artifacts/logs "${SWIFT_PACKAGE_DIR}"
-          xcodebuild -resolvePackageDependencies \
+          # Refuse divergent pins before downloading the audited dependencies.
+          cmp ios/Modula.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved \
+              ios/Modula.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          df -h "${GITHUB_WORKSPACE}"
+          xcodebuild -resolvePackageDependencies -skipPackageUpdates \
+            -disableAutomaticPackageResolution \
             -workspace ios/Modula.xcworkspace \
             -scheme Modula \
             -clonedSourcePackagesDirPath "${SWIFT_PACKAGE_DIR}" \
             2>&1 | tee artifacts/logs/resolve-packages.log
+          git diff --exit-code -- 'ios/**/Package.resolved'
 
       - name: Trust the exact audited MLX package extensions
         run: |
@@ -248,6 +242,15 @@ jobs:
             echo "global_macro_validation_bypass=false"
           } | tee artifacts/logs/mlx-plugin-trust.txt
 
+      # Save immediately after checking pins and the two extension digests.
+      # A later simulator failure must not make every retry a cold resolve.
+      - name: Save verified Swift package checkouts
+        if: steps.swift-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: artifacts/SourcePackages
+          key: ${{ steps.swift-cache.outputs.cache-primary-key }}
+
       - name: Build for testing
         id: build
         timeout-minutes: 60
@@ -257,6 +260,7 @@ jobs:
 
           run_build() {
             xcodebuild build-for-testing \
+              -disableAutomaticPackageResolution -skipPackageUpdates \
               -workspace ios/Modula.xcworkspace \
               -scheme Modula \
               -configuration Debug \
@@ -294,42 +298,176 @@ jobs:
             fi
           fi
 
-      - name: Test without building
+      - name: Boot the simulator after compiling
+        id: sim
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          # Use only the test bundle from this build and the exact device we boot.
+          # The hosted run timed out during a second lookup by name.
+          shopt -s nullglob
+          plans=(artifacts/DerivedData/Build/Products/*.xctestrun)
+          if [[ ${#plans[@]} -ne 1 || ! -s "${plans[0]}" ]]; then
+            echo "::error::Expected one simulator test plan from build-for-testing."
+            exit 1
+          fi
+          runtime_key="com.apple.CoreSimulator.SimRuntime.iOS-${SIM_OS//./-}"
+          xcrun simctl list devices available -j | jq --arg rt "$runtime_key" '
+            [.devices[$rt][]? | {name, udid, state}]
+          ' > artifacts/logs/simulators.json
+          udid="$(jq -er --arg name "$SIM_DEVICE" '
+            first(.[] | select(.name == $name) | .udid)
+          ' artifacts/logs/simulators.json)" || {
+            echo "::error::No available $SIM_DEVICE on iOS $SIM_OS."
+            exit 1
+          }
+          xcrun simctl bootstatus "$udid" -b
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          echo "plan=${plans[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Test Studio and the widget catalogue before the full suite
+        id: studio
+        timeout-minutes: 20
+        env:
+          DEVICE_ID: ${{ steps.sim.outputs.udid }}
+          TEST_PLAN: ${{ steps.sim.outputs.plan }}
+          TEST_RUNNER_MODULA_HOSTED_CI: "1"
+        run: |
+          set -euo pipefail
+          xcodebuild test-without-building \
+            -xctestrun "$TEST_PLAN" \
+            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+            -destination-timeout 180 \
+            -parallel-testing-enabled NO \
+            -resultBundlePath artifacts/studio.xcresult \
+            -only-testing:ModulaTests/BuilderSigningTests \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testRepairKeepsVerifiedFallbackAndRefusesMismatchedMetadata \
+            -only-testing:ModulaTests/MOL03PackageTests/testRemovalFailureKeepsArtworkAndSuccessfulRetryClearsError \
+            -only-testing:ModulaTests/ModuleVersionSwitchStoreTests/testVersionReviewCannotFollowTheSameAccountIntoANewSession \
+            -only-testing:ModulaTests/ModuleVersionSwitchStoreTests/testStaleSessionCannotEnableOrSendRemovalCredentials \
+            -only-testing:ModulaTests/ModuleVersionSwitchStoreTests/testRemovalNeverReenablesADisabledModuleWhileWaitingForDeletion \
+            -only-testing:ModulaTests/ProductHubLayoutTests/testDownloadedRNExplainsTheRestrictionBeforeReviewAndPreservesAnOlderInstall \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testIncompleteScopesCannotRemoveAnAccountOrSharedRuntime \
+            -only-testing:ModulaTests/MolibooDistrictsTests/testGamePanelsRejectDepartedSessionsBeforeLoadingOrWriting \
+            -only-testing:ModulaTests/MolibooDistrictsTests/testGamePanelsDistinguishMissingServiceFromInvalidContent \
+            -only-testing:ModulaTests/ProductHubLayoutTests/testOnlyValidInstallationListsProveAbsenceAndLegacyRowsCannotRun \
+            -only-testing:ModulaTests/ProductHubLayoutTests/testExplicitlyUnverifiedSummaryOverridesInstallableFlag \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testInterruptedInstallAndRestoreRecoverOnFirstRead \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testFailedActivationKeepsBothGoodSlots \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testRestoreRejectsDamagedPreviousAndPreservesCurrent \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testIndexWriteFailureUnwindsActivationMoves \
+            -only-testing:ModulaTests/MOL03PackageTests/testUnreadablePackIsRepairableAndDamagedRollbackKeepsCurrentArt \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioPreviewIsTemporaryAndDoesNotSubmit \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioTasksLocalLifecycleAndUpdate \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioRestoreChecksTheExactCopyAndUpdatesProductHub \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioRestoreRefusesAdditionalPermissionsOrDamagedBytes \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioTemplateCopyAndConflictingDraftWrites \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioDataRejectsOtherAccountsStaleEditorsAndMissingGrants \
+            -only-testing:ModulaTests/ModuleHostEcosystemTests/testStudioExistingTasksBuildEditsWithoutDuplicating \
+            -only-testing:ModulaTests/RNLocalImportHarnessTests \
+            -only-testing:ModulaTests/StudioGitHubTests \
+            -only-testing:ModulaTests/BoardWidgets1214Tests/testNewKindsAreRegisteredWithSizesAndStableIDs \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 300 \
+            -maximum-test-execution-time-allowance 600 \
+            2>&1 | tee artifacts/logs/studio.log
+          # Missing selectors must fail even when other suites did run.
+          python3 scripts/verify-focused-ios.py artifacts/logs/studio.log
+
+      - name: Preserve focused simulator results before the long run
+        if: ${{ !cancelled() && steps.studio.outcome != 'skipped' }}
+        timeout-minutes: 5
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: studio-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/logs/studio.log
+          if-no-files-found: error
+          retention-days: 14
+
+      # Each test-without-building invocation launches a new XCTest host.
+      # Keep the booted simulator. Shutting down the device here previously
+      # blocked the runner before the second host even launched.
+      - name: Run unit tests outside the WebKit store suite
+        id: unit
+        # A Studio failure still fails the job. Always collect the rest of the test results.
+        if: ${{ !cancelled() && steps.studio.outcome != 'skipped' }}
         timeout-minutes: 45
         env:
+          DEVICE_ID: ${{ steps.sim.outputs.udid }}
+          TEST_PLAN: ${{ steps.sim.outputs.plan }}
           # xcodebuild forwards TEST_RUNNER_* to the test host without the prefix; tests that
           # measure hardware (frame-rate floors) skip on GPU-less hosted simulators.
           TEST_RUNNER_MODULA_HOSTED_CI: "1"
         run: |
           set -euo pipefail
-          signing="${{ steps.build.outputs.signing }}"
-          sign_args=(CODE_SIGNING_ALLOWED=NO)
-          if [[ "${signing}" == "adhoc" ]]; then
-            sign_args=(CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=-)
-          fi
-          udid="${{ steps.sim.outputs.udid }}"
-          if [[ -n "${udid}" ]]; then
-            xcrun simctl bootstatus "${udid}" -b || echo "::warning::Simulator pre-boot did not finish; xcodebuild will retry."
-          fi
-          # Per-test allowance: the slowest test on 28 Nov took 75 s. A hung test now fails
-          # after 5 min (10 min hard cap) instead of eating the whole job.
+          # Two hosted runs stopped logging during account-change cleanup.
+          # Capture aggregate resource counters only. A timeout still fails CI.
+          (
+            while true; do
+              date -u
+              df -h "$RUNNER_TEMP"
+              vm_stat | grep -E '^Pages (free|active|inactive|wired down|occupied by compressor)|^Swap(ins|outs)'
+              ps -axo rss=,pcpu=,comm= | awk '
+                /\/Modula$|WebKit|Simulator|xcodebuild/ { n++; rss += $1; cpu += $2 }
+                END { printf "Simulator and test processes=%d RSS_MiB=%.0f CPU_percent=%.1f\n", n, rss/1024, cpu }'
+              sleep 120 >/dev/null 2>&1
+            done
+          ) &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
           xcodebuild test-without-building \
-            -workspace ios/Modula.xcworkspace \
-            -scheme Modula \
-            -configuration Debug \
-            -destination "platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0" \
-            -derivedDataPath artifacts/DerivedData \
+            -xctestrun "$TEST_PLAN" \
+            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+            -destination-timeout 180 \
+            -parallel-testing-enabled NO \
             -resultBundlePath artifacts/unit-tests.xcresult \
-            -clonedSourcePackagesDirPath "${SWIFT_PACKAGE_DIR}" \
             -only-testing:ModulaTests \
+            -skip-testing:ModulaTests/BrowserCacheSwitchTests \
             -skip-testing:ModulaTests/GreenfieldAuthContractTests \
             -skip-testing:ModulaTests/GreenfieldBridgeIntegrationTests \
             -skip-testing:ModulaTests/DiscoverGreenfieldContractTests \
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 300 \
             -maximum-test-execution-time-allowance 600 \
-            "${sign_args[@]}" \
             2>&1 | tee artifacts/logs/unit-tests.log
+
+          # Preserve the unit run before launching the isolated WebKit host.
+          grep -q 'TEST EXECUTE SUCCEEDED' artifacts/logs/unit-tests.log
+          grep -qE 'Executed [1-9][0-9]* tests?,' artifacts/logs/unit-tests.log
+
+      - name: Save unit test log before running WebKit
+        if: ${{ !cancelled() && steps.unit.outcome != 'skipped' }}
+        timeout-minutes: 5
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unit-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/logs/unit-tests.log
+          if-no-files-found: error
+          retention-days: 14
+
+      # The account-switch suite exercises real WebKit data stores. Run
+      # every case in a fresh host so a stall here cannot hide other results.
+      - name: Require all browser cache and account-switch tests
+        if: ${{ !cancelled() && steps.unit.outcome != 'skipped' }}
+        timeout-minutes: 25
+        env:
+          DEVICE_ID: ${{ steps.sim.outputs.udid }}
+          TEST_PLAN: ${{ steps.sim.outputs.plan }}
+          TEST_RUNNER_MODULA_HOSTED_CI: "1"
+        run: |
+          set -euo pipefail
+          xcodebuild test-without-building \
+            -xctestrun "$TEST_PLAN" \
+            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+            -destination-timeout 180 \
+            -parallel-testing-enabled NO \
+            -resultBundlePath artifacts/browser.xcresult \
+            -only-testing:ModulaTests/BrowserCacheSwitchTests \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 180 \
+            -maximum-test-execution-time-allowance 300 \
+            2>&1 | tee artifacts/logs/browser.log
+          python3 scripts/verify-focused-ios.py artifacts/logs/browser.log --browser
 
       - name: Upload xcresult
         if: always()

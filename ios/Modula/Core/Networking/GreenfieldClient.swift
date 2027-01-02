@@ -269,8 +269,11 @@ struct CatalogueProduct: Codable, Sendable, Identifiable, Hashable {
     /// What may be offered as a download or an update. The server already
     /// sets `installable` from verified trust; checking the trust summary
     /// too keeps an inconsistent row fail-closed instead of offering a
-    /// revoked or quarantined release.
-    var downloadable: Bool { installable && !latestRevoked && !latestQuarantined }
+    /// revoked, quarantined or explicitly unverified release. Older rows
+    /// without a trust summary still use the server's installability flag.
+    var downloadable: Bool {
+        installable && !latestRevoked && !latestQuarantined && trustSummary?.verified != false
+    }
     struct Installability: Codable, Sendable, Hashable { let status: String; let reasonCode: String?; let reason: String? }
 }
 
@@ -413,6 +416,7 @@ actor GreenfieldClient {
     private let transport: URLSession
     private let artifactTransport: URLSession
     private let keychain: KeychainStore
+    private var studioGitHubStore: KeychainStore { KeychainStore(namespace: keychain.namespace + "|studio-github") }
     private let offlineAccountKeychain: KeychainStore
     private var tokens: SessionTokens?
     private var refreshTask: Task<SessionTokens, Error>?
@@ -557,6 +561,36 @@ actor GreenfieldClient {
         accountID == binding.accountID && epoch == binding.epoch
     }
 
+    func studioGitHubCredential(_ binding: AccountBinding, clientID: String) throws -> StudioGitHub.Credential? {
+        try requireCurrent(binding)
+        guard let session = tokens?.sessionId, !session.isEmpty else { throw APIError.unauthenticated }
+        guard let data = try studioGitHubStore.load() else { return nil }
+        guard let link = try? JSONDecoder().decode(StudioGitHub.LinkedSession.self, from: data),
+              link.matches(binding.accountID, sessionID: session, clientID: clientID, now: Date()) else {
+            try studioGitHubStore.clear()
+            return nil
+        }
+        return link.credential
+    }
+
+    func linkStudioGitHub(_ credential: StudioGitHub.Credential, for binding: AccountBinding) throws {
+        try Task.checkCancellation()
+        try requireCurrent(binding)
+        guard let session = tokens?.sessionId, !session.isEmpty else { throw APIError.unauthenticated }
+        guard credential.usable(for: StudioGitHub().clientID, now: Date()),
+              try studioGitHubCredential(binding, clientID: credential.clientID) == nil else {
+            throw StudioGitHub.Failure.changed
+        }
+        let link = StudioGitHub.LinkedSession(credential: credential, account: binding.accountID, session: session)
+        try studioGitHubStore.save(JSONEncoder().encode(link))
+    }
+
+    func disconnectStudioGitHub(_ binding: AccountBinding, ifMatching expected: StudioGitHub.Credential? = nil) throws {
+        try requireCurrent(binding)
+        if let expected, try studioGitHubCredential(binding, clientID: expected.clientID) != expected { return }
+        try studioGitHubStore.clear()
+    }
+
     private func requireCurrent(_ binding: AccountBinding?) throws {
         if let binding, !isCurrent(binding) { throw APIError.accountChanged }
     }
@@ -635,6 +669,7 @@ actor GreenfieldClient {
         let account: GreenfieldAccount = try await send("GET", path: "/v1/accounts/me", bearer: issued.accessToken)
         guard generation == epoch, account.status == "active" else { throw APIError.accountChanged }
         try? offlineAccountKeychain.clear()
+        try? studioGitHubStore.clear()
         try keychain.save(JSONEncoder().encode(issued))
         try? offlineAccountKeychain.save(JSONEncoder().encode(OfflineAccountRecord(sessionId: issued.sessionId, account: account)))
         tokens = issued; accountID = account.accountId
@@ -658,6 +693,7 @@ actor GreenfieldClient {
     func signOut() async throws {
         let bearer = tokens?.accessToken
         epoch += 1; refreshTask?.cancel(); refreshTask = nil
+        try? studioGitHubStore.clear()
         var revocationError: Error?
         if let bearer {
             for attempt in 0..<Self.signOutRevocationAttempts {
@@ -704,16 +740,22 @@ actor GreenfieldClient {
     }
 
     /// Installations with their lifecycle status and version (`GET /v1/modules/installed`).
-    func installedModules() async throws -> [ModuleInstallation] {
-        let value: JSONValue = try await authenticated("GET", path: "/v1/modules/installed")
-        return Self.installations(from: value)
+    func installedModules(expectedAccount: AccountBinding? = nil) async throws -> [ModuleInstallation] {
+        let value: JSONValue = try await authenticated("GET", path: "/v1/modules/installed", expectedAccount: expectedAccount)
+        return try Self.installations(from: value)
     }
 
-    nonisolated static func installations(from value: JSONValue) -> [ModuleInstallation] {
-        let items = value.array ?? value["items"]?.array ?? []
-        return items.compactMap { item in
-            guard let id = item["moduleId"]?.string ?? item["module_id"]?.string ?? item["productId"]?.string else { return nil }
-            return ModuleInstallation(moduleId: id, status: item["status"]?.string ?? "enabled", version: item["version"]?.string)
+    /// Only a well-formed list proves absence. A malformed response must
+    /// never settle an uninstall or grant execution to a status-less row.
+    nonisolated static func installations(from value: JSONValue) throws -> [ModuleInstallation] {
+        guard let items = value.array ?? value["items"]?.array else { throw APIError.invalidResponse }
+        var seen = Set<String>()
+        return try items.map { item in
+            guard let id = item["moduleId"]?.string ?? item["module_id"]?.string ?? item["productId"]?.string,
+                  !id.isEmpty, seen.insert(id).inserted else { throw APIError.invalidResponse }
+            // Legacy ID-only responses show ownership. Only an explicit
+            // server state can make a row runnable or trigger enablement.
+            return ModuleInstallation(moduleId: id, status: item["status"]?.string ?? "unknown", version: item["version"]?.string)
         }
     }
 
@@ -734,7 +776,7 @@ actor GreenfieldClient {
     func moduleListing(_ moduleID: String) async throws -> ModuleListing {
         guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
         let value: JSONValue = try await send("GET", path: "/v1/registry/modules/\(path)")
-        guard let listing = ModuleListing(json: value) else { throw APIError.invalidResponse }
+        guard let listing = ModuleListing(json: value), listing.moduleId == moduleID else { throw APIError.invalidResponse }
         return listing
     }
 
@@ -751,7 +793,7 @@ actor GreenfieldClient {
     /// Lifecycle mutations. All are idempotent on the server via `idempotencyKey`, so the
     /// single 401-refresh retry in `authenticated` cannot double-apply them.
     func installModule(_ moduleID: String, version: String?, approvedPermissions: [String], idempotencyKey: String,
-                       packageLockSha256: String? = nil, cachedPublicDigests: [String] = []) async throws -> String? {
+                       packageLockSha256: String? = nil, cachedPublicDigests: [String] = [], expectedAccount: AccountBinding? = nil) async throws -> String? {
         guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
         var body: [String: JSONValue] = ["platform": .string("ios"), "hostVersion": .string(ModulaHost.version), "idempotencyKey": .string(idempotencyKey)]
         if let version { body["version"] = .string(version) }
@@ -761,7 +803,7 @@ actor GreenfieldClient {
             body["cachedPublicDigests"] = .array(cachedPublicDigests.map(JSONValue.string))
         }
         if !approvedPermissions.isEmpty { body["approvedPermissions"] = .array(approvedPermissions.map(JSONValue.string)) }
-        let value: JSONValue = try await authenticated("POST", path: "/v1/modules/\(path)/install", body: .object(body))
+        let value: JSONValue = try await authenticated("POST", path: "/v1/modules/\(path)/install", body: .object(body), expectedAccount: expectedAccount)
         return value["status"]?.string
     }
 
@@ -793,9 +835,9 @@ actor GreenfieldClient {
         return plan
     }
 
-    func enableModule(_ moduleID: String, idempotencyKey: String) async throws {
+    func enableModule(_ moduleID: String, idempotencyKey: String, expectedAccount: AccountBinding? = nil) async throws {
         guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
-        let _: JSONValue = try await authenticated("POST", path: "/v1/modules/\(path)/enable", body: .object(["idempotencyKey": .string(idempotencyKey)]))
+        let _: JSONValue = try await authenticated("POST", path: "/v1/modules/\(path)/enable", body: .object(["idempotencyKey": .string(idempotencyKey)]), expectedAccount: expectedAccount)
     }
 
     /// Per-account, per-contribution toggle (server D6/S3, migration 139):
@@ -839,12 +881,12 @@ actor GreenfieldClient {
         ]))
     }
 
-    func updateModule(_ moduleID: String, version: String, approvedPermissionIncrease: Bool, idempotencyKey: String) async throws {
+    func updateModule(_ moduleID: String, version: String, approvedPermissionIncrease: Bool, idempotencyKey: String, expectedAccount: AccountBinding? = nil) async throws {
         guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
         let _: JSONValue = try await authenticated("POST", path: "/v1/modules/\(path)/update", body: .object([
             "version": .string(version), "platform": .string("ios"), "hostVersion": .string(ModulaHost.version),
             "approvedPermissionIncrease": .bool(approvedPermissionIncrease), "idempotencyKey": .string(idempotencyKey),
-        ]))
+        ]), expectedAccount: expectedAccount)
     }
 
     /// Registry versions of a module relative to this account's installation
@@ -879,7 +921,7 @@ actor GreenfieldClient {
     /// Switches an installation to an exact registry version (upgrade or downgrade). Returns
     /// the target release's install descriptor issued with the transition.
     func switchModuleVersion(_ moduleID: String, version: String, approvedPermissions: [String], acknowledgeDowngradeRisk: Bool, idempotencyKey: String,
-                             packageLockSha256: String? = nil, cachedPublicDigests: [String] = []) async throws -> ModuleInstallDescriptor? {
+                             packageLockSha256: String? = nil, cachedPublicDigests: [String] = [], expectedAccount: AccountBinding? = nil) async throws -> ModuleInstallDescriptor? {
         guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
         var body: [String: JSONValue] = [
             "version": .string(version),
@@ -895,7 +937,7 @@ actor GreenfieldClient {
             body["packageLockSha256"] = .string(packageLockSha256)
             body["cachedPublicDigests"] = .array(cachedPublicDigests.map(JSONValue.string))
         }
-        let value: JSONValue = try await authenticated("POST", path: "/v1/modules/\(path)/update", body: .object(body))
+        let value: JSONValue = try await authenticated("POST", path: "/v1/modules/\(path)/update", body: .object(body), expectedAccount: expectedAccount)
         return value["descriptor"].flatMap(ModuleInstallDescriptor.init(json:))
     }
 
@@ -938,20 +980,24 @@ actor GreenfieldClient {
     /// The account's exact installed release and permission review, issued by
     /// the distribution service. The release descriptor alone is public and
     /// cannot authorize a launch.
-    func installedDistributionDescriptor(_ moduleID: String) async throws -> JSONValue {
+    func installedDistributionDescriptor(_ moduleID: String, expectedAccount: AccountBinding? = nil) async throws -> JSONValue {
         guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
-        return try await authenticated("GET", path: "/v1/modules/\(path)/installation-descriptor?platform=ios&hostVersion=\(ModulaHost.version)")
+        return try await authenticated("GET", path: "/v1/modules/\(path)/installation-descriptor?platform=ios&hostVersion=\(ModulaHost.version)", expectedAccount: expectedAccount)
     }
 
     /// Downloads an immutable registry artifact and requires the expected SHA-256.
-    func downloadVerifiedArtifact(ref: String, expectedSha256: String, maximumBytes: Int = 1_048_576) async throws -> Data {
+    func downloadVerifiedArtifact(ref: String, expectedSha256: String, maximumBytes: Int = 1_048_576,
+                                  expectedAccount: AccountBinding? = nil) async throws -> Data {
+        try requireCurrent(expectedAccount)
         guard InstallDescriptorVerifier.isHex64(expectedSha256) else { throw APIError.invalidResponse }
         guard let baseURL else { throw APIError.invalidResponse }
         let url = try Self.registryArtifactURL(ref: ref, expectedSha256: expectedSha256, baseURL: baseURL)
         var request = try await mediaRequest(for: url)
+        try requireCurrent(expectedAccount)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.allowsCellularAccess = UserDefaults.standard.bool(forKey: "settings.downloads.allowCellular")
         let (data, response) = try await artifactTransport.data(for: request)
+        try requireCurrent(expectedAccount)
         guard let http = response as? HTTPURLResponse,
               (200...299).contains(http.statusCode),
               data.count <= maximumBytes else { throw APIError.invalidResponse }
@@ -1021,7 +1067,8 @@ actor GreenfieldClient {
         _ moduleID: String,
         choice: ModuleUninstallChoice,
         confirmDelete: Bool,
-        idempotencyKey: String
+        idempotencyKey: String,
+        expectedAccount: AccountBinding? = nil
     ) async throws {
         guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
         guard Self.isSafeIdempotencyKey(idempotencyKey) else { throw APIError.invalidResponse }
@@ -1036,7 +1083,8 @@ actor GreenfieldClient {
             "DELETE",
             path: "/v1/modules/\(path)/install",
             body: .object(body),
-            headers: ["Idempotency-Key": idempotencyKey]
+            headers: ["Idempotency-Key": idempotencyKey],
+            expectedAccount: expectedAccount
         )
     }
 
@@ -1045,12 +1093,14 @@ actor GreenfieldClient {
     /// or account id. The password is not stored. A successful result refreshes
     /// `recent_authentication_at` on this session; retry the original call with the
     /// same access token. Rate limits surface `Retry-After` when the server sends it.
-    func passwordStepUp(password: String) async throws -> PasswordStepUpResult {
+    func passwordStepUp(password: String, expectedAccount: AccountBinding? = nil) async throws -> PasswordStepUpResult {
         if password.isEmpty || password.count > 1024 {
             throw PasswordStepUpFailure.validation("Enter your password")
         }
+        try requireCurrent(expectedAccount)
         let generation = epoch
         let bearer = try await accessToken()
+        guard generation == epoch else { throw APIError.accountChanged }
         let first = try await performRequest(
             "POST",
             path: "/v1/auth/step-up/password",
@@ -1061,15 +1111,18 @@ actor GreenfieldClient {
             let code = Self.peekErrorCode(first.data) ?? "UNAUTHENTICATED"
             if Self.shouldRefreshAfterStepUp401(code) {
                 let renewed = try await accessToken(forceRefresh: true, rejected: bearer)
+                guard generation == epoch else { throw APIError.accountChanged }
                 let retry = try await performRequest(
                     "POST",
                     path: "/v1/auth/step-up/password",
                     body: .object(["password": .string(password)]),
                     bearer: renewed
                 )
+                guard generation == epoch else { throw APIError.accountChanged }
                 return try Self.decodePasswordStepUp(retry.data, response: retry.response)
             }
         }
+        guard generation == epoch else { throw APIError.accountChanged }
         return try Self.decodePasswordStepUp(first.data, response: first.response)
     }
 
@@ -1078,13 +1131,15 @@ actor GreenfieldClient {
     /// exactly `{ "code" }`. A successful result is `{stepUp:true, authenticationStrength:"strong"}`
     /// and refreshes `recent_authentication_at`. Wrong codes are `401 INVALID_CREDENTIALS`.
     /// No enrolled TOTP is `401 AUTH_METHOD_UNAVAILABLE`. The code is not stored.
-    func totpStepUp(code: String) async throws -> PasswordStepUpResult {
+    func totpStepUp(code: String, expectedAccount: AccountBinding? = nil) async throws -> PasswordStepUpResult {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || trimmed.count > 16 {
             throw PasswordStepUpFailure.validation("Enter the 6-digit code from your authenticator app.")
         }
+        try requireCurrent(expectedAccount)
         let generation = epoch
         let bearer = try await accessToken()
+        guard generation == epoch else { throw APIError.accountChanged }
         let first = try await performRequest(
             "POST",
             path: "/v1/auth/step-up/totp",
@@ -1095,12 +1150,14 @@ actor GreenfieldClient {
             let peeked = Self.peekErrorCode(first.data) ?? "UNAUTHENTICATED"
             if Self.shouldRefreshAfterStepUp401(peeked) {
                 let renewed = try await accessToken(forceRefresh: true, rejected: bearer)
+                guard generation == epoch else { throw APIError.accountChanged }
                 let retry = try await performRequest(
                     "POST",
                     path: "/v1/auth/step-up/totp",
                     body: .object(["code": .string(trimmed)]),
                     bearer: renewed
                 )
+                guard generation == epoch else { throw APIError.accountChanged }
                 return try Self.decodePasswordStepUp(
                     retry.data,
                     response: retry.response,
@@ -1108,6 +1165,7 @@ actor GreenfieldClient {
                 )
             }
         }
+        guard generation == epoch else { throw APIError.accountChanged }
         return try Self.decodePasswordStepUp(
             first.data,
             response: first.response,
@@ -1131,6 +1189,25 @@ actor GreenfieldClient {
     /// Authenticated JSON fetch used by Activity and other native features.
     func authenticatedJSON(_ method: String, path: String, body: JSONValue? = nil, timeout: TimeInterval = 20, coalesceGET: Bool = true, expectedAccount: AccountBinding? = nil) async throws -> JSONValue {
         try await authenticated(method, path: path, body: body, timeout: timeout, coalesceGET: coalesceGET, expectedAccount: expectedAccount)
+    }
+
+    /// One attempt only. The reviewer must reload the application after an
+    /// uncertain response, even if a token refresh would otherwise be possible.
+    func submitVerificationReview(applicationID: String, body: JSONValue, expectedAccount: AccountBinding) async throws -> JSONValue {
+        guard applicationID.wholeMatch(of: /[A-Za-z0-9_-]{10,80}/) != nil else { throw APIError.invalidResponse }
+        try requireCurrent(expectedAccount)
+        let bearer = try await accessToken()
+        try Task.checkCancellation()
+        try requireCurrent(expectedAccount)
+        let result: JSONValue = try await send("POST", path: "/v1/admin/verification/applications/\(applicationID)/transitions",
+                                               body: body, bearer: bearer, coalesceGET: false)
+        try requireCurrent(expectedAccount)
+        return result
+    }
+
+    nonisolated static func diagnosticPath(_ path: String) -> String {
+        if path.hasPrefix("/v1/admin/verification/applications") { return "/v1/admin/verification/applications" }
+        return path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
     }
 
     /// Authenticated JSON with an `Idempotency-Key` header (account data requests, support cases).
@@ -1211,6 +1288,7 @@ actor GreenfieldClient {
         epoch += 1
         refreshTask?.cancel(); refreshTask = nil
         tokens = nil; accountID = nil
+        try? studioGitHubStore.clear()
         try? keychain.clear()
         try? offlineAccountKeychain.clear()
     }
@@ -1541,6 +1619,7 @@ actor GreenfieldClient {
         epoch += 1
         refreshTask?.cancel(); refreshTask = nil
         tokens = nil; accountID = nil
+        try? studioGitHubStore.clear()
         try? keychain.clear()
         try? offlineAccountKeychain.clear()
         sessionInvalidated?()
@@ -1761,7 +1840,7 @@ actor GreenfieldClient {
         for (field, value) in headers where field == "Idempotency-Key" || field == "X-Acting-Actor" { request.setValue(value, forHTTPHeaderField: field) }
         request.httpBody = try body.map { try JSONEncoder().encode($0) }
         let started = Date()
-        let safeSignpostPath = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
+        let safeSignpostPath = Self.diagnosticPath(path)
         let signpostState = ModulaSignpost.signposter.beginInterval("Request", id: ModulaSignpost.signposter.makeSignpostID(),
                                                                     "\(method, privacy: .public) \(safeSignpostPath, privacy: .public)")
         let (data, response): (Data, URLResponse)
@@ -1776,7 +1855,7 @@ actor GreenfieldClient {
             // Settings → Labs → "Verbose local logging": method, path (with the query
             // stripped), status, size and timing only — never headers or bodies.
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let safePath = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
+            let safePath = safeSignpostPath
             let elapsed = Int(Date().timeIntervalSince(started) * 1_000)
             ModulaLog.network.notice(
                 "verbose \(method, privacy: .public) \(safePath, privacy: .public) → \(status, privacy: .public) \(data.count, privacy: .public)B \(elapsed, privacy: .public)ms"
@@ -1973,13 +2052,14 @@ actor GreenfieldClient {
     ) throws -> T {
         guard let http = response as? HTTPURLResponse, data.count < 8_000_000 else { throw APIError.invalidResponse }
         let envelope: Envelope<T>
+        let diagnostic = diagnosticPath(path)
         do {
             envelope = try JSONDecoder().decode(Envelope<T>.self, from: data)
         } catch {
             let mapped = nonEnvelopeError(status: http.statusCode)
             let contentType = http.value(forHTTPHeaderField: "Content-Type") ?? "unknown"
             ModulaLog.network.error(
-                "Greenfield \(method, privacy: .public) \(path, privacy: .public) returned a non-envelope \(http.statusCode, privacy: .public) response (\(contentType, privacy: .public), \(data.count, privacy: .public) bytes) → \(mapped.diagnosticDescription, privacy: .public)"
+                "Greenfield \(method, privacy: .public) \(diagnostic, privacy: .public) returned a non-envelope \(http.statusCode, privacy: .public) response (\(contentType, privacy: .public), \(data.count, privacy: .public) bytes) → \(mapped.diagnosticDescription, privacy: .public)"
             )
             throw mapped
         }
@@ -1988,7 +2068,7 @@ actor GreenfieldClient {
             let safeCode = rawCode.range(of: "^[A-Z0-9_]{1,80}$", options: .regularExpression) != nil ? rawCode : "REQUEST_FAILED"
             if http.statusCode >= 500 || http.statusCode == 413 {
                 ModulaLog.network.error(
-                    "Greenfield \(method, privacy: .public) \(path, privacy: .public) failed \(http.statusCode, privacy: .public) \(safeCode, privacy: .public)"
+                    "Greenfield \(method, privacy: .public) \(diagnostic, privacy: .public) failed \(http.statusCode, privacy: .public) \(safeCode, privacy: .public)"
                 )
             }
             if APIError.isStepUpCode(safeCode) {

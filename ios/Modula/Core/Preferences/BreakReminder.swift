@@ -175,7 +175,7 @@ struct BreakReminderHost: View {
                 focusSession.reset()
                 if app.auth.isSignedIn {
                     let client = app.client
-                    focusSession.transport = { @MainActor (method, path, body) in
+                    focusSession.transport = { @MainActor method, path, body in
                         try await client.authenticatedJSON(method, path: path, body: body)
                     }
                 }

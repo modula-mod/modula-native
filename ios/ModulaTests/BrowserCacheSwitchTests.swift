@@ -337,6 +337,23 @@ final class BrowserCacheSwitchTests: XCTestCase {
         XCTAssertFalse(UserDefaults.standard.bool(forKey: "settings.links.openInApp"))
     }
 
+    func testAccountChangeImmediatelyIsolatesOverlappingBrowserWipes() async {
+        ModulaBrowserWarmup.persistentCacheEnabled = true
+        let persistent = ModulaBrowserWarmup.persistentStore
+        let old = ModulaBrowserWarmup.privateStore
+        let first = ModulaBrowserWarmup.beginAccountChange()
+        let temporary = ModulaBrowserWarmup.sharedStore
+        XCTAssertFalse(temporary.isPersistent)
+        XCTAssertFalse(temporary === old)
+        let second = ModulaBrowserWarmup.beginAccountChange()
+        XCTAssertFalse(ModulaBrowserWarmup.sharedStore === temporary)
+        XCTAssertFalse(ModulaBrowserWarmup.sharedStore === persistent)
+        await first.value
+        await second.value
+        XCTAssertTrue(ModulaBrowserWarmup.sharedStore === persistent)
+        XCTAssertFalse(ModulaBrowserWarmup.privateStore === old)
+    }
+
     func testAccountChangeClearKeepsReaderAppearanceOnly() async {
         ModulaBrowserWarmup.persistentCacheEnabled = true
         saveRetainedBrowsingData()

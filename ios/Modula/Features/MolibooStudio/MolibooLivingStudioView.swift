@@ -6,13 +6,16 @@ import RealityKit
 /// so the active Moliboo remains visible on stage at all times.
 struct MolibooLivingStudioView: View {
     let characterID: String
+    @Environment(AppEnvironment.self) private var app
 
     enum Panel: String, Identifiable, CaseIterable {
         case wardrobe, outfits, style, faces, care, certificates
         var id: String { rawValue }
         /// Outfits / Care are the Moliboo game systems; hidden until their backend is live (MolibooGameFlags).
         /// Certificates are not a game system: the Genesis panel is always visible.
-        static var visible: [Panel] { MolibooGameFlags.enabled ? allCases : [.wardrobe, .style, .faces, .certificates] }
+        static func visible(gameSystems: Bool) -> [Panel] {
+            gameSystems ? allCases : [.wardrobe, .style, .faces, .certificates]
+        }
         var title: String {
             switch self {
             case .style: "Style"
@@ -45,6 +48,10 @@ struct MolibooLivingStudioView: View {
     @Environment(\.dismiss) private var dismissStudio
     @State private var director: MolibooStudioDirector?
     @State private var unavailable = false
+    @AppStorage(MolibooGameFlags.enabledKey) private var gameSystems = false
+    private var visiblePanels: [Panel] {
+        Panel.visible(gameSystems: MolibooGameFlags.isEnabled(preference: gameSystems))
+    }
     @State private var panel: Panel?
     @State private var detent: PresentationDetent = .medium
     @Namespace private var segmentNS
@@ -129,6 +136,9 @@ struct MolibooLivingStudioView: View {
         .task { await setUp() }
         .onChange(of: reduceMotion) { _, v in director?.setReduceMotion(v); session?.rig?.reduceMotion = v }
         .onChange(of: scenePhase) { _, p in director?.setPaused(p != .active) }
+        .onChange(of: visiblePanels) { _, allowed in
+            if let panel, !allowed.contains(panel) { self.panel = nil }
+        }
         .onChange(of: panel) { _, p in
             director?.setPaused(Self.holdsStill(p))
             frame(sheetOpen: p != nil, animated: true)
@@ -311,7 +321,7 @@ struct MolibooLivingStudioView: View {
         // door keeps its whole name, and the capsule uses the width.
         ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 6) {
-            ForEach(Panel.visible) { p in
+            ForEach(visiblePanels) { p in
                 railButton(p.title, p.symbol, id: "studio.rail.\(p.rawValue)", selected: panel == p) {
                     panel = panel == p ? nil : p
                 }
@@ -366,11 +376,6 @@ struct MolibooLivingStudioView: View {
         return p == .style || p == .wardrobe || p == .faces
     }
 
-    /// Compact detents for Expressions & Play (~28% height), Medium for Style/Wardrobe, and capped 76% Expanded
-    /// so the active 3D Moliboo remains visible above the sheet at every detent.
-    private static let sheetDetents: Set<PresentationDetent> = [.medium, .fraction(0.72)]
-
-
     /// Per-character framing; with a sheet up the camera tilts down and pulls back so the Moliboo sits cleanly in the upper stage.
     private func frame(sheetOpen: Bool, animated: Bool) {
         guard MolibooFeatureFlags.native3DEnabled, let c = controller else { return }
@@ -419,7 +424,7 @@ struct MolibooLivingStudioView: View {
         }
         // A certificate is read, not tried on: it may take the whole
         // sheet. Dressing panels keep the stage in view.
-
+        .modulaSystemSheetSize(p == .certificates ? .stageDetail : .stage)
         .modulaSheetStyle()
         .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         .presentationBackground {
@@ -446,8 +451,10 @@ struct MolibooLivingStudioView: View {
             facesSheet
         case .outfits:
             MolibooOutfitsPanel(characterID: characterID)
+                .id([app.auth.account?.accountId, characterID])
         case .care:
             MolibooCareQuestsPanel(characterID: characterID)
+                .id([app.auth.account?.accountId, characterID])
         case .certificates:
             MolibooGenesisCertificatesPanel(characterID: characterID)
         }
@@ -584,7 +591,7 @@ struct MolibooLivingStudioView: View {
     private func openInitial() {
         if startInPhoto {
             photoMode = true
-        } else if let initialPanel {
+        } else if let initialPanel, visiblePanels.contains(initialPanel) {
             detent = .medium
             panel = initialPanel
         }
@@ -616,7 +623,7 @@ struct MolibooLivingStudioView: View {
         MolibooStagePose.load(for: d.id).apply(to: c)
         if startInPhoto {
             photoMode = true
-        } else if let initialPanel {
+        } else if let initialPanel, visiblePanels.contains(initialPanel) {
             detent = .medium
             panel = initialPanel
         }

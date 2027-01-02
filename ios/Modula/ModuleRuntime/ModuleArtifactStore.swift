@@ -33,6 +33,8 @@ struct ModuleCacheIndex: Codable, Equatable, Sendable {
     var previousGoodReleaseId: String?
     var stagedReleaseId: String?
     var lastAuditReason: String?
+    // Optional for indexes written before recovery was introduced.
+    var promotionID: UUID?
 }
 
 /// Monotonic count of local installation changes (activate, roll back,
@@ -52,6 +54,59 @@ final class ModuleInstallationChanges: @unchecked Sendable {
 final class ModuleArtifactStore: @unchecked Sendable {
     let root: URL
     private let fileManager: FileManager
+
+    // Several features open independent stores on the same cache. A reader
+    // must not attempt recovery partway through another store's promotion.
+    private static let slotLock = NSRecursiveLock()
+
+    private struct Promotion: Codable {
+        let id: UUID
+        let candidate: ModuleCacheSlot
+        let hadActive: Bool
+        let keepActive: Bool
+        let displacedPrevious: Bool
+    }
+
+    // Only fixed slot names and the transaction's UUID are used as paths.
+    // The atomic index write commits a promotion. Until then, put each
+    // directory back in reverse order. Interrupted recovery can run again.
+    private func recover(accountID: String, moduleId: String) throws {
+        try validateScope(accountID, moduleId: moduleId)
+        let base = moduleRoot(accountID: accountID, moduleId: moduleId)
+        let journal = base.appendingPathComponent("promotion.json")
+        guard fileManager.fileExists(atPath: journal.path) else { return }
+        let plan = try JSONDecoder().decode(Promotion.self, from: Data(contentsOf: journal))
+        guard plan.candidate != .active,
+              !plan.keepActive || (plan.hadActive && plan.candidate == .staged),
+              !plan.displacedPrevious || plan.keepActive else { throw ModuleActivationError.activationHealth }
+        let indexURL = base.appendingPathComponent("index.json")
+        var committed = false
+        if fileManager.fileExists(atPath: indexURL.path) {
+            let saved = try JSONDecoder().decode(ModuleCacheIndex.self, from: Data(contentsOf: indexURL))
+            guard saved.accountID == accountID, saved.moduleId == moduleId else {
+                throw ModuleActivationError.wrongAccount
+            }
+            committed = saved.promotionID == plan.id
+        }
+        let displaced = base.appendingPathComponent("DISPLACED-" + plan.id.uuidString, isDirectory: true)
+        if committed {
+            if fileManager.fileExists(atPath: displaced.path) { try fileManager.removeItem(at: displaced) }
+        } else {
+            let active = slotURL(accountID: accountID, moduleId: moduleId, slot: .active)
+            let previous = slotURL(accountID: accountID, moduleId: moduleId, slot: .previousGood)
+            let candidate = slotURL(accountID: accountID, moduleId: moduleId, slot: plan.candidate)
+            if !fileManager.fileExists(atPath: candidate.path) {
+                try fileManager.moveItem(at: active, to: candidate)
+            }
+            if plan.hadActive, !fileManager.fileExists(atPath: active.path) {
+                try fileManager.moveItem(at: plan.keepActive ? previous : displaced, to: active)
+            }
+            if plan.displacedPrevious, !fileManager.fileExists(atPath: previous.path) {
+                try fileManager.moveItem(at: displaced, to: previous)
+            }
+        }
+        try fileManager.removeItem(at: journal)
+    }
 
     init(root: URL? = nil, fileManager: FileManager = .default) {
         self.fileManager = fileManager
@@ -78,6 +133,7 @@ final class ModuleArtifactStore: @unchecked Sendable {
     /// account's. Callers read each release back through `release(in:)`
     /// and judge it there; a directory name alone proves nothing.
     func cachedModuleIDs(accountID: String) -> [String] {
+        guard (try? validateScope(accountID)) != nil else { return [] }
         let directory = root.appendingPathComponent(safe(accountID), isDirectory: true)
         let items = (try? fileManager.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
@@ -88,15 +144,28 @@ final class ModuleArtifactStore: @unchecked Sendable {
     }
 
     func index(accountID: String, moduleId: String) -> ModuleCacheIndex {
+        Self.slotLock.lock()
+        defer { Self.slotLock.unlock() }
+        guard (try? recover(accountID: accountID, moduleId: moduleId)) != nil else {
+            return ModuleCacheIndex(accountID: accountID, moduleId: moduleId)
+        }
         let url = moduleRoot(accountID: accountID, moduleId: moduleId).appendingPathComponent("index.json")
         guard let data = try? Data(contentsOf: url),
-              let index = try? JSONDecoder().decode(ModuleCacheIndex.self, from: data) else {
+              let index = try? JSONDecoder().decode(ModuleCacheIndex.self, from: data),
+              index.accountID == accountID, index.moduleId == moduleId else {
             return ModuleCacheIndex(accountID: accountID, moduleId: moduleId)
         }
         return index
     }
 
     func writeIndex(_ index: ModuleCacheIndex) throws {
+        Self.slotLock.lock()
+        defer { Self.slotLock.unlock() }
+        try recover(accountID: index.accountID, moduleId: index.moduleId)
+        try saveIndex(index)
+    }
+
+    private func saveIndex(_ index: ModuleCacheIndex) throws {
         let directory = moduleRoot(accountID: index.accountID, moduleId: index.moduleId)
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(index)
@@ -104,17 +173,26 @@ final class ModuleArtifactStore: @unchecked Sendable {
     }
 
     func release(in slot: ModuleCacheSlot, accountID: String, moduleId: String) -> ModuleCachedRelease? {
+        Self.slotLock.lock()
+        defer { Self.slotLock.unlock() }
+        guard (try? recover(accountID: accountID, moduleId: moduleId)) != nil else { return nil }
+        return readRelease(in: slot, accountID: accountID, moduleId: moduleId)
+    }
+
+    private func readRelease(in slot: ModuleCacheSlot, accountID: String, moduleId: String) -> ModuleCachedRelease? {
         let directory = slotURL(accountID: accountID, moduleId: moduleId, slot: slot)
         let metaURL = directory.appendingPathComponent("release.json")
         guard let data = try? Data(contentsOf: metaURL),
               let json = try? JSONDecoder().decode(JSONValue.self, from: data),
+              json["moduleId"]?.string == moduleId,
               let version = json["version"]?.string,
               let releaseId = json["releaseId"]?.string,
               let frontendSha256 = json["frontendSha256"]?.string,
               let mediaType = json["frontendMediaType"]?.string,
               let manifestJSON = json["hostManifest"],
               let manifestData = try? JSONEncoder().encode(manifestJSON),
-              let manifest = try? JSONDecoder().decode(ModuleManifest.self, from: manifestData)
+              let manifest = try? JSONDecoder().decode(ModuleManifest.self, from: manifestData),
+              manifest.id == moduleId, manifest.version == version
         else { return nil }
         var descriptor: ModuleInstallDescriptor?
         if let raw = json["descriptor"] {
@@ -157,6 +235,9 @@ final class ModuleArtifactStore: @unchecked Sendable {
                game: WebGamePackage? = nil, runtimeSha256: String? = nil,
                modulePackage: ModuleContentPackage? = nil,
                panelPackage: PanelContentPackage? = nil) throws {
+        guard hostManifest.id == moduleId, hostManifest.version == version else {
+            throw ModuleActivationError.incompatible
+        }
         let expected = SHA256.hash(data: frontend).map { String(format: "%02x", $0) }.joined()
         guard expected == frontendSha256 else { throw ModuleActivationError.digestMismatch("frontend") }
         // A full Metro bundle is code, not paths: its module map carries
@@ -177,6 +258,9 @@ final class ModuleArtifactStore: @unchecked Sendable {
         if let panelPackage, panelPackage.frontend != frontend {
             throw ModuleActivationError.digestMismatch("panel package frontend")
         }
+        Self.slotLock.lock()
+        defer { Self.slotLock.unlock() }
+        try recover(accountID: accountID, moduleId: moduleId)
         let staged = slotURL(accountID: accountID, moduleId: moduleId, slot: .staged)
         if fileManager.fileExists(atPath: staged.path) {
             try fileManager.removeItem(at: staged)
@@ -290,6 +374,9 @@ final class ModuleArtifactStore: @unchecked Sendable {
         frontend: Data, declaredSha256: String, hostManifest: ModuleManifest
     ) throws {
         if let traversal = Self.unsafePath(in: frontend) { throw ModuleActivationError.pathTraversal(traversal) }
+        Self.slotLock.lock()
+        defer { Self.slotLock.unlock() }
+        try recover(accountID: accountID, moduleId: moduleId)
         let staged = slotURL(accountID: accountID, moduleId: moduleId, slot: .staged)
         if fileManager.fileExists(atPath: staged.path) { try fileManager.removeItem(at: staged) }
         try fileManager.createDirectory(at: staged, withIntermediateDirectories: true)
@@ -309,51 +396,95 @@ final class ModuleArtifactStore: @unchecked Sendable {
     }
     #endif
 
-    /// ACTIVE ← STAGED, previous ACTIVE becomes PREVIOUS_GOOD.
-    func activateStaged(accountID: String, moduleId: String) throws -> ModuleCachedRelease {
-        let staged = slotURL(accountID: accountID, moduleId: moduleId, slot: .staged)
-        let active = slotURL(accountID: accountID, moduleId: moduleId, slot: .active)
-        let previous = slotURL(accountID: accountID, moduleId: moduleId, slot: .previousGood)
-        guard fileManager.fileExists(atPath: staged.path) else { throw ModuleActivationError.missingStaged }
-        if fileManager.fileExists(atPath: previous.path) { try fileManager.removeItem(at: previous) }
-        if fileManager.fileExists(atPath: active.path) {
-            try fileManager.moveItem(at: active, to: previous)
+    /// ACTIVE ← STAGED. An absent or unreadable candidate must never move ACTIVE.
+    func activateStaged(accountID: String, moduleId: String,
+                        validating validate: (ModuleCachedRelease) throws -> Void) throws -> ModuleCachedRelease {
+        Self.slotLock.lock()
+        defer { Self.slotLock.unlock() }
+        try recover(accountID: accountID, moduleId: moduleId)
+        guard let staged = release(in: .staged, accountID: accountID, moduleId: moduleId) else {
+            throw ModuleActivationError.missingStaged
         }
-        try fileManager.moveItem(at: staged, to: active)
-        guard let release = release(in: .active, accountID: accountID, moduleId: moduleId) else {
-            try rollbackToPreviousGood(accountID: accountID, moduleId: moduleId)
-            throw ModuleActivationError.activationHealth
-        }
-        var current = index(accountID: accountID, moduleId: moduleId)
-        current.previousGoodReleaseId = current.activeReleaseId
-        current.activeReleaseId = release.releaseId
-        current.stagedReleaseId = nil
-        try writeIndex(current)
-        ModuleInstallationChanges.shared.record()
-        return release
+        try validate(staged)
+        return try promote(staged)
     }
 
     @discardableResult
     func rollbackToPreviousGood(accountID: String, moduleId: String) throws -> ModuleCachedRelease? {
+        Self.slotLock.lock()
+        defer { Self.slotLock.unlock() }
+        try recover(accountID: accountID, moduleId: moduleId)
+        let path = slotURL(accountID: accountID, moduleId: moduleId, slot: .previousGood)
+        guard fileManager.fileExists(atPath: path.path) else { return nil }
+        guard let previous = release(in: .previousGood, accountID: accountID, moduleId: moduleId) else {
+            throw ModuleActivationError.activationHealth
+        }
+        try verifyCachedBytes(previous)
+        return try promote(previous)
+    }
+
+    private func verifyCachedBytes(_ release: ModuleCachedRelease) throws {
+        _ = try frontendData(for: release)
+        if release.gameSha256 != nil { _ = try verifiedGameEntry(for: release) }
+    }
+
+    /// Caller holds slotLock from validation through commit.
+    private func promote(_ candidate: ModuleCachedRelease) throws -> ModuleCachedRelease {
+        let accountID = candidate.accountID
+        let moduleId = candidate.moduleId
+        let root = moduleRoot(accountID: accountID, moduleId: moduleId)
+        guard !WebGameSessionPins.shared.contains(root) else { throw ModuleActivationError.activeSession }
         let active = slotURL(accountID: accountID, moduleId: moduleId, slot: .active)
         let previous = slotURL(accountID: accountID, moduleId: moduleId, slot: .previousGood)
-        guard fileManager.fileExists(atPath: previous.path) else { return release(in: .active, accountID: accountID, moduleId: moduleId) }
-        let broken = slotURL(accountID: accountID, moduleId: moduleId, slot: .staged)
-            .deletingLastPathComponent().appendingPathComponent("BROKEN-\(UUID().uuidString)", isDirectory: true)
-        if fileManager.fileExists(atPath: active.path) {
-            try fileManager.moveItem(at: active, to: broken)
+        let installing = candidate.slot == .staged
+        // An interrupted download or damaged cache can still have readable
+        // metadata. Preserve the last working fallback in that case.
+        var keepActive = false
+        if installing, let old = release(in: .active, accountID: accountID, moduleId: moduleId) {
+            keepActive = (try? verifyCachedBytes(old)) != nil
         }
-        try fileManager.moveItem(at: previous, to: active)
         var current = index(accountID: accountID, moduleId: moduleId)
-        current.activeReleaseId = release(in: .active, accountID: accountID, moduleId: moduleId)?.releaseId
-        current.previousGoodReleaseId = nil
-        try writeIndex(current)
-        ModuleInstallationChanges.shared.record()
-        return release(in: .active, accountID: accountID, moduleId: moduleId)
+        let plan = Promotion(id: UUID(), candidate: candidate.slot,
+                             hadActive: fileManager.fileExists(atPath: active.path), keepActive: keepActive,
+                             displacedPrevious: keepActive && fileManager.fileExists(atPath: previous.path))
+        let displaced = root.appendingPathComponent("DISPLACED-" + plan.id.uuidString, isDirectory: true)
+        let journal = root.appendingPathComponent("promotion.json")
+        let indexURL = root.appendingPathComponent("index.json")
+        // A malformed index cannot safely distinguish a commit from an interruption.
+        if fileManager.fileExists(atPath: indexURL.path) {
+            let saved = try JSONDecoder().decode(ModuleCacheIndex.self, from: Data(contentsOf: indexURL))
+            guard saved == current else { throw ModuleActivationError.activationHealth }
+        }
+        try atomicWrite(JSONEncoder().encode(plan), to: journal)
+        do {
+            if plan.displacedPrevious { try fileManager.moveItem(at: previous, to: displaced) }
+            if plan.hadActive { try fileManager.moveItem(at: active, to: keepActive ? previous : displaced) }
+            try fileManager.moveItem(at: candidate.directory, to: active)
+            guard let promoted = readRelease(in: .active, accountID: accountID, moduleId: moduleId),
+                  promoted.releaseId == candidate.releaseId,
+                  promoted.frontendSha256 == candidate.frontendSha256 else {
+                throw ModuleActivationError.activationHealth
+            }
+            current.activeReleaseId = promoted.releaseId
+            current.previousGoodReleaseId = readRelease(in: .previousGood, accountID: accountID, moduleId: moduleId)?.releaseId
+            if installing { current.stagedReleaseId = nil }
+            current.promotionID = plan.id
+            try saveIndex(current)
+            ModuleInstallationChanges.shared.record()
+            // Index committed. A cleanup interruption is retried on next access.
+            try? recover(accountID: accountID, moduleId: moduleId)
+            return promoted
+        } catch {
+            try recover(accountID: accountID, moduleId: moduleId)
+            throw error
+        }
     }
 
     /// Drops one account's cached releases for a module. Does not touch any other module or account.
     func removeModule(accountID: String, moduleId: String) throws {
+        try validateScope(accountID, moduleId: moduleId)
+        Self.slotLock.lock()
+        defer { Self.slotLock.unlock() }
         let directory = moduleRoot(accountID: accountID, moduleId: moduleId)
         guard fileManager.fileExists(atPath: directory.path) else {
             // The server installation may still have just been removed even
@@ -373,6 +504,9 @@ final class ModuleArtifactStore: @unchecked Sendable {
     }
 
     func purgeAccount(_ accountID: String) throws {
+        try validateScope(accountID)
+        Self.slotLock.lock()
+        defer { Self.slotLock.unlock() }
         let url = root.appendingPathComponent(safe(accountID), isDirectory: true)
         if fileManager.fileExists(atPath: url.path) { try fileManager.removeItem(at: url) }
         RNContributionSettingsStore.purgeAccount(accountID)
@@ -391,6 +525,8 @@ final class ModuleArtifactStore: @unchecked Sendable {
     /// `SharedWebRuntimes` is shared device-level runtime bytes, not an
     /// account directory, and is left in place.
     func purgeAllAccounts() throws {
+        Self.slotLock.lock()
+        defer { Self.slotLock.unlock() }
         // No early return on a missing cache root: settings and prepared
         // bundles live elsewhere and must go on an identity switch even
         // when no release was ever cached.
@@ -405,10 +541,20 @@ final class ModuleArtifactStore: @unchecked Sendable {
     }
 
     private func atomicWrite(_ data: Data, to url: URL) throws {
-        let temp = url.appendingPathExtension("tmp")
-        try data.write(to: temp, options: .atomic)
-        if fileManager.fileExists(atPath: url.path) { try fileManager.removeItem(at: url) }
-        try fileManager.moveItem(at: temp, to: url)
+        try data.write(to: url, options: .atomic)
+    }
+
+    // Reject empty scopes and aliases before file access. In particular,
+    // a missing identity cannot resolve to the entire cache or shared runtimes.
+    private func validateScope(_ accountID: String, moduleId: String? = nil) throws {
+        func valid(_ value: String) -> Bool {
+            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && value != "." && value == safe(value) && !value.contains("\\") && !value.contains("\0")
+        }
+        guard valid(accountID), accountID.lowercased() != "sharedwebruntimes" else {
+            throw ModuleActivationError.wrongAccount
+        }
+        if let moduleId, !valid(moduleId) { throw ModuleActivationError.incompatible }
     }
 
     private func safe(_ value: String) -> String {
@@ -625,7 +771,7 @@ enum ModuleActivationError: Error, Equatable, LocalizedError {
         case .incompatible: "This module is not compatible with this version of modula."
         case .permissionReviewRequired: "This release needs a permission review before it can open."
         case .wrongAccount: "This cached module belongs to another account."
-        case .activeSession: "Close the running game before removing its download."
+        case .activeSession: "Close the running game before changing its download."
         }
     }
 }

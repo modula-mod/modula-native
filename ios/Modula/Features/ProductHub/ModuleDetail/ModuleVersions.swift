@@ -176,6 +176,10 @@ enum ModuleVersionAction: Equatable, Sendable {
 
 /// `POST /v1/modules/:id/version-preview`: the confirmation facts for a switch.
 struct ModuleVersionPreview: Equatable, Sendable {
+    /// Local consent belongs to the session that requested the review.
+    /// This is deliberately separate from the server's signed fields.
+    var reviewedBy: GreenfieldClient.AccountBinding?
+
     struct Permission: Equatable, Identifiable, Sendable {
         var id: String { permission }
         let permission: String
@@ -402,6 +406,10 @@ enum InstallDescriptorVerifier {
 /// Exact GreenField closure approved for an optional install. The lock digest is
 /// recomputed locally and every dependency is pinned before any bytes download.
 struct PackageInstallPlan: Sendable {
+    /// Local consent belongs to the session that requested the review.
+    /// This is deliberately separate from the server's signed fields.
+    var reviewedBy: GreenfieldClient.AccountBinding?
+
     struct Package: Sendable {
         let id: String
         let version: String

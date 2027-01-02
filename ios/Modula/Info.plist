@@ -205,6 +205,10 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>ModulaGitHubClientID</key>
+	<string>$(MODULA_GITHUB_CLIENT_ID)</string>
+	<key>ModulaGitHubAppSlug</key>
+	<string>$(MODULA_GITHUB_APP_SLUG)</string>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>

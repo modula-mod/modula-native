@@ -240,6 +240,52 @@ final class MOL03PackageTests: XCTestCase {
         XCTAssertNoThrow(try MolibooPackageValidator.validate(patch: legend, descriptor: ld, registry: MolibooRegistryStore.bundled))
     }
 
+    func testUnreadablePackIsRepairableAndDamagedRollbackKeepsCurrentArt() async throws {
+        let id = "moliboo.character.100"
+        let first = try publish(container(patch(version: "1.0.0"), packageId: id, version: "1.0.0"))
+        let next = try publish(container(patch(version: "2.0.0"), packageId: id, version: "2.0.0"))
+        let m = try manager(catalog: [first, next])
+        await m.refreshCatalog()
+        let installed = await m.install(first)
+        XCTAssertTrue(installed)
+        let file = m.runtime.store.versionDir(id, first.version).appendingPathComponent("character.json")
+        try Data("damaged".utf8).write(to: file)
+        m.runtime.reload()
+        XCTAssertNil(m.installedVersions[id])
+        let repaired = await m.install(first)
+        XCTAssertTrue(repaired)
+        XCTAssertEqual(m.runtime.active(for: .somna)?.version, first.version)
+        let upgraded = await m.install(next)
+        XCTAssertTrue(upgraded)
+        m.healthCheck = { $0.assetVersion != first.version }
+        m.rollback(id)
+        XCTAssertNotNil(m.lastError)
+        XCTAssertEqual(m.installedVersions[id], next.version)
+        XCTAssertEqual(m.runtime.store.index(id).previous, first.version)
+        m.healthCheck = nil
+        try Data("damaged".utf8).write(to: file)
+        m.rollback(id)
+        XCTAssertNotNil(m.lastError)
+        XCTAssertEqual(m.installedVersions[id], next.version)
+        XCTAssertEqual(m.runtime.active(for: .somna)?.version, next.version)
+    }
+
+    func testRemovalFailureKeepsArtworkAndSuccessfulRetryClearsError() async throws {
+        let id = "moliboo.character.100"
+        let first = try publish(container(patch(version: "1.0.0"), packageId: id, version: "1.0.0"))
+        let m = try manager(catalog: [first])
+        let installed = await m.install(first)
+        XCTAssertTrue(installed)
+        m.remove("")
+        XCTAssertNotNil(m.lastError)
+        XCTAssertEqual(m.installedVersions[id], first.version)
+        m.remove(id)
+        XCTAssertNil(m.lastError)
+        XCTAssertNil(m.installedVersions[id])
+        m.remove(id)
+        XCTAssertNil(m.lastError)
+    }
+
     func testFailedActivationHealthCheckRestoresPreviousVersion() async throws {
         let good = try publish(container(patch(version: "1.0.0"), packageId: "moliboo.character.100", version: "1.0.0"))
         let next = try publish(container(patch(version: "2.0.0"), packageId: "moliboo.character.100", version: "2.0.0"))

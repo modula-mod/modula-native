@@ -922,7 +922,8 @@ struct MolibooWorldView: View {
     private var inventoryTab: AnyView {
         AnyView(Group {
             if let resident {
-                MolibooBagView(resident: resident, client: app.client, outfit: residentOutfit, scene: residentScene, family: residentFamily)
+                MolibooBagView(resident: resident, client: app.client, accountID: app.auth.account?.accountId, outfit: residentOutfit, scene: residentScene, family: residentFamily)
+                    .id(app.auth.account?.accountId)
                     .modifier(MolibooShellTabClearance())
             } else {
                 ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "backpack")
@@ -1083,7 +1084,7 @@ struct MolibooWorldView: View {
             }
             if app.auth.isSignedIn {
                 let client = app.client
-                focusSession.transport = { @MainActor (method, path, body) in
+                focusSession.transport = { @MainActor method, path, body in
                     try await client.authenticatedJSON(method, path: path, body: body)
                 }
                 await focusSession.load()

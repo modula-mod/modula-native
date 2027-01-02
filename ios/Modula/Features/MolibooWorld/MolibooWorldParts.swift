@@ -1318,10 +1318,12 @@ struct MolibooMemoryGame: View {
 struct MolibooBagView: View {
     let resident: MolibooGenesisCompanion
     let client: GreenfieldClient
+    let accountID: String?
     let outfit: ResidentOutfit
     let scene: MolibooHomeScene
     let family: String
     @State private var owned: [MolibooInventoryEntry]?
+    @State private var bagAttempt = 0
     @State private var loadFailed = false
     @State private var shelf = "All"
     @State private var showSearch = false
@@ -1413,7 +1415,7 @@ struct MolibooBagView: View {
                 )
                 if shelf == "All" || shelf == "Wardrobe" || shelf == "Worn" {
                     wardrobe
-                    MolibooServerWardrobeCatalogueView(client: client, embeddedQuery: $searchText)
+                    MolibooServerWardrobeCatalogueView(client: client, accountID: accountID, embeddedQuery: $searchText)
                 }
                 if shelf == "All" || shelf == "Scrolls" {
                     emptyShelf("Scrolls", symbol: "scroll",
@@ -1436,11 +1438,16 @@ struct MolibooBagView: View {
         .navigationTitle("Inventory").navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)
         .accessibilityIdentifier("world.inventory")
-        .task {
+        .task(id: bagAttempt) {
+            loadFailed = false
             do {
-                owned = try await MolibooGameAPI(client: client).inventory()
-                    .entries.filter { $0.status == "owned" }
-            } catch { loadFailed = true }
+                let api = try await MolibooGameAPI.forAccount(accountID, client: client)
+                let inventory = try await api.inventory()
+                guard !Task.isCancelled else { return }
+                owned = inventory.entries.filter { $0.status == "owned" }
+            } catch {
+                if !Task.isCancelled { loadFailed = true }
+            }
         }
     }
 
@@ -1503,6 +1510,14 @@ struct MolibooBagView: View {
     @ViewBuilder private var wardrobe: some View {
         if loadFailed {
             Text("The server bag could not be loaded.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Try again") { bagAttempt += 1 }
+                .accessibilityIdentifier("world.inventory.retry")
+        } else if owned == nil {
+            ProgressView("Checking the server bag…")
+        } else if owned?.isEmpty == true {
+            Text("No pieces owned on the server yet.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } else if let owned, !owned.isEmpty {
@@ -1683,12 +1698,14 @@ enum MolibooServerWardrobeBrowse {
 
 struct MolibooServerWardrobeCatalogueView: View {
     let client: GreenfieldClient
+    let accountID: String?
     /// Set when embedded in the bag: the bag header's expandable search
     /// drives the query, and the catalogue's own search field and slot
     /// rail are not drawn (one search, one filter strip).
     var embeddedQuery: Binding<String>? = nil
     @State private var items: [MolibooWardrobeCatalogueItem]?
     @State private var questTitles: [String: String] = [:]
+    @State private var catalogueAttempt = 0
     @State private var notDeployed = false
     @State private var loadFailed = false
     @State private var filter = "All"
@@ -1707,13 +1724,10 @@ struct MolibooServerWardrobeCatalogueView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if notDeployed {
-                Text("Not on the live server yet.")
+            if notDeployed || loadFailed {
+                Text(notDeployed ? "Server wardrobe is unavailable on this server." : "The server wardrobe could not be loaded.")
                     .font(.caption).foregroundStyle(.secondary)
-            } else if loadFailed {
-                Text("The server wardrobe could not be loaded.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Button("Try again") { Task { await load() } }
+                Button("Try again") { catalogueAttempt += 1 }
                     .font(.footnote.weight(.semibold)).frame(minHeight: 44)
                     .accessibilityIdentifier("world.inventory.catalogue.retry")
             } else if let items {
@@ -1813,7 +1827,7 @@ struct MolibooServerWardrobeCatalogueView: View {
             }
         }
         .accessibilityIdentifier("world.inventory.catalogue")
-        .task { if items == nil, !notDeployed { await load() } }
+        .task(id: catalogueAttempt) { if items == nil { await load() } }
         .sheet(item: $preview) { item in
             ModulaSheet(sizing: .content()) { detail(item) }
                 .modulaSheetStyle()
@@ -1877,18 +1891,23 @@ struct MolibooServerWardrobeCatalogueView: View {
 
     private func load() async {
         loadFailed = false
+        notDeployed = false
+        questTitles = [:]
         do {
-            items = try await MolibooGameAPI(client: client).wardrobeCatalogue()
+            let api = try await MolibooGameAPI.forAccount(accountID, client: client)
+            let catalogue = try await api.wardrobeCatalogue()
+            guard !Task.isCancelled else { return }
+            items = catalogue
             // Quest names are a courtesy read: a failure leaves the
             // honest generic line, never a guessed quest.
-            if let quests = try? await MolibooGameAPI(client: client).quests() {
+            if let quests = try? await api.quests(), !Task.isCancelled {
                 questTitles = Dictionary(quests.map { ($0.questId, $0.title) },
                                          uniquingKeysWith: { first, _ in first })
             }
         } catch APIError.routeNotFound {
-            notDeployed = true
+            if !Task.isCancelled { notDeployed = true }
         } catch {
-            loadFailed = true
+            if !Task.isCancelled { loadFailed = true }
         }
     }
 

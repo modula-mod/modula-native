@@ -121,6 +121,35 @@ final class MolibooDistrictsTests: XCTestCase {
         XCTAssertTrue(MolibooDistricts.neighbours(of: nebbi, in: districts, limit: 0).isEmpty)
     }
 
+    @MainActor
+    func testGamePanelsRejectDepartedSessionsBeforeLoadingOrWriting() async {
+        let client = GreenfieldClient(baseURL: nil)
+        let api = MolibooGameAPI(client: client, binding: .init(accountID: "previous", epoch: 0))
+        let store = MolibooGameStore(nativeCharacterID: "somna", api: api)
+        await store.loadAll()
+        XCTAssertFalse(store.busy)
+        XCTAssertNil(store.state)
+        XCTAssertNil(store.inventory)
+        XCTAssertEqual(store.loadProblem, MolibooGameStore.loadFailure(APIError.accountChanged))
+        do {
+            try await api.completeActivity(.bubblePop, characterId: store.characterId)
+            XCTFail("An activity cannot outlive its account")
+        } catch {
+            XCTAssertEqual(error as? APIError, .accountChanged)
+        }
+    }
+
+    @MainActor
+    func testGamePanelsDistinguishMissingServiceFromInvalidContent() {
+        let unavailable = MolibooGameStore.loadFailure(APIError.routeNotFound)
+        let invalid = MolibooGameStore.loadFailure(APIError.invalidResponse)
+        let signedOut = MolibooGameStore.loadFailure(APIError.unauthenticated)
+        XCTAssertEqual(Set([unavailable, invalid, signedOut]).count, 3)
+        XCTAssertFalse(MolibooLivingStudioView.Panel.visible(gameSystems: false).contains(.care))
+        XCTAssertTrue(MolibooLivingStudioView.Panel.visible(gameSystems: true).contains(.outfits))
+        XCTAssertTrue(MolibooLivingStudioView.Panel.visible(gameSystems: false).contains(.certificates))
+    }
+
     func testWardrobeCatalogueFailsClosedAndDropsAnythingNotFreeOrEarnable() {
         func item(access: String, state: String, schema: String = MolibooWardrobeCatalogue.itemSchemaVersion) -> MolibooWardrobeCatalogueItem {
             MolibooWardrobeCatalogueItem(

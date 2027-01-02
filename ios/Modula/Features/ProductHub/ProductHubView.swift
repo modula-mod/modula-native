@@ -56,6 +56,20 @@ final class ProductHubStore {
             clearAccountData()
         }
     }
+    // A reset invalidates suspended work even if the same account signs back in.
+    private(set) var catalogueEpoch = UUID()
+    @ObservationIgnored private var pendingDeletes: [String: (key: String, binding: GreenfieldClient.AccountBinding)] = [:]
+
+    private func session(for epoch: UUID) async throws -> GreenfieldClient.AccountBinding {
+        guard let binding = await client.currentAccountBinding() else { throw APIError.unauthenticated }
+        guard epoch == catalogueEpoch, accountID == nil || accountID == binding.accountID else { throw APIError.accountChanged }
+        return binding
+    }
+
+    private func checkSession(_ binding: GreenfieldClient.AccountBinding, epoch: UUID) async throws {
+        guard await client.isCurrent(binding), epoch == catalogueEpoch else { throw APIError.accountChanged }
+    }
+
     private var packagePlans: [String: PackageInstallPlan] = [:]
     private(set) var products: [CatalogueProduct] = []
     /// The server offered more catalogue than could be followed (an older
@@ -188,20 +202,22 @@ final class ProductHubStore {
         // suspension point sits between the check above and this assignment.
         // `defer` clears the handle on every exit so a later refresh can never
         // find a stale completed task and silently no-op.
+        let epoch = catalogueEpoch
         let task = Task { [weak self] in
-            guard let self else { return }
+            guard let self, epoch == self.catalogueEpoch else { return }
             await self.runLoad()
         }
         loadTask = task
-        defer { loadTask = nil }
+        defer { if epoch == catalogueEpoch { loadTask = nil } }
         await task.value
     }
 
     /// The actual load; see `load()` for the in-flight dedup.
     private func runLoad() async {
         guard !loading else { return }
+        let epoch = catalogueEpoch
         loading = true
-        defer { loading = false }
+        defer { if epoch == catalogueEpoch { loading = false } }
         error = nil
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--uitest-local-module-session") {
@@ -215,10 +231,12 @@ final class ProductHubStore {
         #endif
         do {
             let catalogue = try await client.completeCatalogue()
+            guard epoch == catalogueEpoch else { return }
             products = catalogue.products
             catalogueTruncated = catalogue.truncated
             loaded = true
             let fetched = await Self.installationsResult(client: client, previous: installations)
+            guard epoch == catalogueEpoch else { return }
             installations = fetched.installations
             if let known = fetched.known { installationsLoaded = known }
             // The cheap part (products + installed IDs) is what the UI needs to
@@ -228,6 +246,7 @@ final class ProductHubStore {
             refreshPackageEligibilityInBackground()
             saveOfflineGameCatalogue()
         } catch {
+            guard epoch == catalogueEpoch else { return }
             self.error = "Product catalogue is unavailable. Pull to refresh."
             if GreenfieldClient.isConnectivityFailure(error) { restoreOfflineGameCatalogue() }
         }
@@ -241,7 +260,8 @@ final class ProductHubStore {
         guard let accountID, let activation else { return }
         for product in products where product.betaClassification == "local-development" {
             guard installations[product.moduleId]?.isPresent != true,
-                  let release = activation.active(accountID: accountID, moduleId: product.moduleId) else { continue }
+                  let release = activation.active(accountID: accountID, moduleId: product.moduleId),
+                  Self.isLocalDevelopmentBuild(release) else { continue }
             installations[product.moduleId] = ModuleInstallation(
                 moduleId: product.moduleId, status: "enabled", version: release.version
             )
@@ -297,6 +317,8 @@ final class ProductHubStore {
     /// files are account-derived and are deleted by the callers that know the
     /// departing account id.
     func clearAccountData() {
+        catalogueEpoch = UUID()
+        pendingDeletes.removeAll()
         packagePlans = [:]
         products = []
         catalogueTruncated = false
@@ -317,6 +339,7 @@ final class ProductHubStore {
         eligibilityRerunRequested = false
         localDevVersions = [:]
         reviewedGrants = [:]
+        activation?.reviews.clearForAccountChange()
         loading = false
         loaded = false
         installationsLoaded = false
@@ -490,20 +513,28 @@ final class ProductHubStore {
     }
 
     func loadListing(_ id: String, force: Bool = false) async {
-        guard force || listings[id] == nil else { return }
+        let epoch = catalogueEpoch
+        let target = product(id)?.latestVersion
+        if !force, let cached = listings[id], target == nil || target == cached.latestVersion { return }
         do {
-            listings[id] = try await client.moduleListing(id)
+            let listing = try await client.moduleListing(id)
+            guard epoch == catalogueEpoch, !Task.isCancelled, target == product(id)?.latestVersion else { return }
+            listings[id] = listing
             listingFailed.remove(id)
         } catch {
+            guard epoch == catalogueEpoch, !Task.isCancelled, target == product(id)?.latestVersion else { return }
             listingFailed.insert(id)
         }
     }
 
     func refreshInstallations() async {
+        let epoch = catalogueEpoch
         let fetched = await Self.installationsResult(client: client, previous: installations)
+        guard epoch == catalogueEpoch else { return }
         installations = fetched.installations
         if let known = fetched.known { installationsLoaded = known }
         await refreshPackageEligibility(forceFresh: true)
+        guard epoch == catalogueEpoch else { return }
         restoreLocalDevelopmentInstallations()
     }
 
@@ -512,10 +543,10 @@ final class ProductHubStore {
     /// pre-change state and then runs a new one; used after an install, update
     /// or uninstall changed versions.
     private func refreshPackageEligibility(forceFresh: Bool = false) async {
+        let epoch = catalogueEpoch
         while let running = eligibilityTask {
-            eligibilityTask = nil
             await running.value
-            if !forceFresh { return }
+            if !forceFresh || epoch != catalogueEpoch { return }
         }
         let task = startEligibilityTask()
         eligibilityTask = task
@@ -533,10 +564,13 @@ final class ProductHubStore {
     }
 
     private func startEligibilityTask() -> Task<Void, Never> {
-        Task {
+        let epoch = catalogueEpoch
+        return Task {
             repeat {
+                guard epoch == catalogueEpoch else { return }
                 eligibilityRerunRequested = false
                 await runEligibilityPass()
+                guard epoch == catalogueEpoch else { return }
             } while eligibilityRerunRequested
             eligibilityTask = nil
         }
@@ -550,6 +584,7 @@ final class ProductHubStore {
     /// concurrently. Results replace the three eligible maps atomically, so
     /// readers never see a half-cleared map.
     private func runEligibilityPass() async {
+        let epoch = catalogueEpoch
         let accountID = accountID
         let greenfield = client
         let snapshotProducts = products
@@ -641,6 +676,7 @@ final class ProductHubStore {
             }
         }
 
+        guard epoch == catalogueEpoch else { return }
         // Phase 2 — descriptor guards (MainActor). Fully evaluated entries are
         // cached, eligible or not; entries whose fetch failed stay uncached.
         var gameReleaseIDs: [String: String] = [:]
@@ -732,6 +768,7 @@ final class ProductHubStore {
                 }
             }
         }
+        guard epoch == catalogueEpoch else { return }
         var closureEligible: [String: Bool] = [:]
         for need in closureNeeds {
             let key = "\(need.moduleId)#\(need.isRollback)"
@@ -762,8 +799,7 @@ final class ProductHubStore {
             eligibilityCache[item.cacheKey] = value
         }
 
-        // A pass that started under another account drops its results. (Cache
-        // writes above are keyed by account, so they stay namespaced.)
+        // A pass that started under another account drops its results.
         guard self.accountID == accountID else { return }
         eligibleGameReleases = newGameEligible
         eligibleModulePackageReleases = newModuleEligible
@@ -815,6 +851,9 @@ final class ProductHubStore {
     /// then waits until the installation is enabled. Returns true when it can be opened.
     @discardableResult
     func preparePackagePlan(_ id: String, version: String?) async throws -> PackageInstallPlan? {
+        if let restriction = ModuleHostRuntime.restriction(for: listings[id], moduleID: id, version: version) {
+            throw restriction
+        }
         let shared = SharedWebRuntimeStore(moduleCacheRoot: ModuleArtifactStore().root)
         let digests = shared.installedDigests().filter { (try? shared.verifiedEngine(sha256: $0)) != nil }
         do {
@@ -822,7 +861,9 @@ final class ProductHubStore {
             // endpoint, not the generic modules one: the game plan pins the
             // game-content package plus its Gubic runtime. Validation, disk
             // check, install and activation below are shared and unchanged.
-            let plan: PackageInstallPlan
+            let epoch = catalogueEpoch
+            let binding = try await session(for: epoch)
+            var plan: PackageInstallPlan
             if product(id)?.productKind == "game" {
                 plan = try await client.gameInstallPlan(id, cachedPublicDigests: digests)
             } else {
@@ -830,6 +871,8 @@ final class ProductHubStore {
             }
             try validateSupportedPackagePlan(plan, moduleID: id)
             try requireDiskCapacity(for: plan)
+            try await checkSession(binding, epoch: epoch)
+            plan.reviewedBy = binding
             return plan
         } catch APIError.rejected(404, "NOT_FOUND") {
             return nil
@@ -849,19 +892,23 @@ final class ProductHubStore {
         }
         operations[id] = .installing
         lifecycleErrors[id] = nil
+        let epoch = catalogueEpoch
         let islandToken = beginIslandOperation(id)
         defer {
-            operations[id] = nil
+            if epoch == catalogueEpoch { operations[id] = nil }
             ModulaToastCenter.shared.endSession(id: "module.\(id)", token: islandToken)
         }
         do {
+            let binding = try await session(for: epoch)
             let fresh = try await preparePackagePlan(id, version: version)
-            guard fresh?.lockSha256 == approvedPlan.lockSha256 else {
+            try await checkSession(binding, epoch: epoch)
+            guard approvedPlan.reviewedBy == binding, fresh?.lockSha256 == approvedPlan.lockSha256 else {
                 lifecycleErrors[id] = "The package download plan changed. Review its size and dependencies again."
                 return false
             }
             packagePlans[id] = approvedPlan
             await activateVerifiedFrontend(id)
+            try await checkSession(binding, epoch: epoch)
             guard accountID != nil, packageInstallMatches(plan: approvedPlan, moduleID: id) else {
                 packagePlans[id] = nil
                 lifecycleErrors[id] = lifecycleErrors[id] ?? "The reviewed package could not be activated."
@@ -869,6 +916,7 @@ final class ProductHubStore {
             }
             return true
         } catch {
+            guard epoch == catalogueEpoch else { return false }
             packagePlans[id] = nil
             lifecycleErrors[id] = error.localizedDescription
             return false
@@ -885,6 +933,10 @@ final class ProductHubStore {
     static func validateSupportedPackagePlan(_ plan: PackageInstallPlan, moduleID: String,
                                              productKind: String) throws {
         guard let root = plan.package(moduleID) else { throw ModuleActivationError.incompatible }
+        if plan.packages.contains(where: { $0.mediaType == RNContributionPackage.mediaType }),
+           !RNContributionPolicy.allows(.thirdPartyDownloaded) {
+            throw ModuleHostRuntime.Restriction.downloadedReactNative
+        }
         if productKind == "panel" || productKind == "theme" {
             // Root-only, exactly as the server admits them (#474): one
             // package, the thing requested, no dependencies — a panel or
@@ -1046,18 +1098,41 @@ final class ProductHubStore {
         guard available >= bytes else { throw PackagePlanningError.insufficientStorage }
     }
 
+    /// Consent can outlive a catalogue refresh. Recheck the target after
+    /// plan discovery, including when a sheet passes its reviewed lock.
+    private func validateOffer(_ id: String, version: String?, plan: PackageInstallPlan?, binding: GreenfieldClient.AccountBinding) throws {
+        if let restriction = ModuleHostRuntime.restriction(for: listings[id], moduleID: id, version: version) {
+            throw restriction
+        }
+        if let latest = product(id), latest.latestVersion == version, !latest.downloadable {
+            throw ModuleActivationError.untrusted
+        }
+        if let plan {
+            guard plan.reviewedBy == binding else { throw APIError.accountChanged }
+            guard plan.requested == id, let version, plan.package(id)?.version == version else { throw APIError.invalidResponse }
+            try validateSupportedPackagePlan(plan, moduleID: id)
+        }
+    }
+
     func install(_ id: String, permissions: [String], approvedPlan: PackageInstallPlan? = nil) async -> Bool {
-        if product(id)?.betaClassification == "local-development",
-           let local = await installLocalDevelopment(id, permissions: permissions) { return local }
+        if product(id)?.betaClassification == "local-development" {
+            return await installLocalDevelopment(id, permissions: permissions) ?? false
+        }
         guard operations[id] == nil else { return false }
+        if let latest = product(id), !latest.downloadable {
+            lifecycleErrors[id] = ProductHubCatalogue.unavailableReason(latest)
+            return false
+        }
         operations[id] = .installing
         lifecycleErrors[id] = nil
+        let epoch = catalogueEpoch
         let islandToken = beginIslandOperation(id)
         defer {
-            operations[id] = nil
+            if epoch == catalogueEpoch { operations[id] = nil }
             ModulaToastCenter.shared.endSession(id: "module.\(id)", token: islandToken)
         }
         do {
+            let binding = try await session(for: epoch)
             // Same as `switchVersion`: the review sheet already fetched this
             // plan and the user consented to it; the server still enforces
             // the lock (packageLockSha256 below).
@@ -1067,11 +1142,13 @@ final class ProductHubStore {
             } else {
                 discovered = try await preparePackagePlan(id, version: product(id)?.latestVersion)
             }
+            try await checkSession(binding, epoch: epoch)
             guard discovered?.lockSha256 == approvedPlan?.lockSha256 else {
                 lifecycleErrors[id] = "The package download plan changed. Review its size and dependencies again."
                 return false
             }
             let packagePlan = approvedPlan
+            try validateOffer(id, version: product(id)?.latestVersion, plan: packagePlan, binding: binding)
             if let packagePlan { packagePlans[id] = packagePlan }
             // No signed plan and no code in the app means nothing this
             // build could ever open: refuse before the account gains an
@@ -1084,10 +1161,13 @@ final class ProductHubStore {
             _ = try await client.installModule(id, version: product(id)?.latestVersion, approvedPermissions: permissions,
                                                idempotencyKey: Self.key("install", id),
                                                packageLockSha256: packagePlan?.lockSha256,
-                                               cachedPublicDigests: packagePlan?.reusedDigests ?? [])
-            let settled = try await settle(id) { $0?.isRunnable == true }
+                                               cachedPublicDigests: packagePlan?.reusedDigests ?? [], expectedAccount: binding)
+            try await checkSession(binding, epoch: epoch)
+            let settled = try await settle(id, binding: binding, epoch: epoch, enableIfDisabled: true) { $0?.isRunnable == true }
+            try await checkSession(binding, epoch: epoch)
             if settled {
                 await activateVerifiedFrontend(id)
+                try await checkSession(binding, epoch: epoch)
                 if let packagePlan {
                     guard accountID != nil, packageInstallMatches(plan: packagePlan, moduleID: id) else {
                         lifecycleErrors[id] = "The signed package could not be activated on this device. Its previous verified content remains available."
@@ -1095,8 +1175,9 @@ final class ProductHubStore {
                     }
                 }
             }
-            return settled
+            return epoch == catalogueEpoch && settled
         } catch {
+            guard epoch == catalogueEpoch else { return false }
             lifecycleErrors[id] = Self.message(error, verb: "install")
             await refreshInstallations()
             return false
@@ -1137,26 +1218,37 @@ final class ProductHubStore {
     @discardableResult
     func update(_ id: String) async -> Bool {
         let reviewed = requestedLocalPermissions(id).map(\.permission)
-        if product(id)?.betaClassification == "local-development",
-           let local = await installLocalDevelopment(id, permissions: reviewed) { return local }
+        if product(id)?.betaClassification == "local-development" {
+            return await installLocalDevelopment(id, permissions: reviewed) ?? false
+        }
         guard operations[id] == nil, let latest = product(id)?.latestVersion else { return false }
         operations[id] = .updating
         lifecycleErrors[id] = nil
+        let epoch = catalogueEpoch
         let islandToken = beginIslandOperation(id)
         defer {
-            operations[id] = nil
+            if epoch == catalogueEpoch { operations[id] = nil }
             ModulaToastCenter.shared.endSession(id: "module.\(id)", token: islandToken)
         }
         do {
-            if try await preparePackagePlan(id, version: latest) != nil {
+            let binding = try await session(for: epoch)
+            let discovered = try await preparePackagePlan(id, version: latest)
+            try await checkSession(binding, epoch: epoch)
+            if discovered != nil {
                 lifecycleErrors[id] = "This package update needs dependency review before it can be activated."
                 return false
             }
-            try await client.updateModule(id, version: latest, approvedPermissionIncrease: false, idempotencyKey: Self.key("update", id))
-            let settled = try await settle(id) { $0?.isRunnable == true && $0?.version.map { !ModuleVersion.isOlder($0, than: latest) } ?? true }
-            if settled { await activateVerifiedFrontend(id) }
-            return settled
+            try validateOffer(id, version: latest, plan: nil, binding: binding)
+            try await client.updateModule(id, version: latest, approvedPermissionIncrease: false, idempotencyKey: Self.key("update", id), expectedAccount: binding)
+            let settled = try await settle(id, binding: binding, epoch: epoch, enableIfDisabled: true) { $0?.isRunnable == true && $0?.version.map { !ModuleVersion.isOlder($0, than: latest) } ?? true }
+            try await checkSession(binding, epoch: epoch)
+            if settled {
+                await activateVerifiedFrontend(id)
+                try await checkSession(binding, epoch: epoch)
+            }
+            return epoch == catalogueEpoch && settled
         } catch {
+            guard epoch == catalogueEpoch else { return false }
             lifecycleErrors[id] = Self.message(error, verb: "update")
             await refreshInstallations()
             return false
@@ -1165,14 +1257,20 @@ final class ProductHubStore {
 
     /// Loads the registry's versions for a module relative to this account's installation.
     func loadVersions(_ id: String) async {
-        guard await client.hasSession() else {
+        let epoch = catalogueEpoch
+        let hasSession = await client.hasSession()
+        guard epoch == catalogueEpoch else { return }
+        guard hasSession else {
             versionLists[id] = nil
             return
         }
         do {
-            versionLists[id] = try await client.moduleVersions(id)
+            let versions = try await client.moduleVersions(id)
+            guard epoch == catalogueEpoch else { return }
+            versionLists[id] = versions
             versionsFailed.remove(id)
         } catch {
+            guard epoch == catalogueEpoch else { return }
             versionsFailed.insert(id)
         }
     }
@@ -1180,10 +1278,14 @@ final class ProductHubStore {
     /// Fetches the confirmation facts for moving to `version` and verifies the target's
     /// install descriptor against the public registry before anything is shown or sent.
     func prepareVersionSwitch(_ id: String, to version: String) async throws -> ModuleVersionPreview {
-        let preview = try await client.previewModuleVersion(id, version: version)
-        guard preview.toVersion == version else { throw InstallDescriptorVerificationError.wrongRelease }
+        let epoch = catalogueEpoch
+        let binding = try await session(for: epoch)
+        var preview = try await client.previewModuleVersion(id, version: version)
+        guard preview.moduleId == id, preview.toVersion == version else { throw InstallDescriptorVerificationError.wrongRelease }
         let facts = try await client.registryReleaseFacts(id, version: version)
         try InstallDescriptorVerifier.verify(preview.descriptor, moduleId: id, version: version, registry: facts, registryHost: await client.apiOriginHost)
+        try await checkSession(binding, epoch: epoch)
+        preview.reviewedBy = binding
         return preview
     }
 
@@ -1192,15 +1294,23 @@ final class ProductHubStore {
     @discardableResult
     func switchVersion(_ id: String, preview: ModuleVersionPreview, approvedPlan: PackageInstallPlan? = nil) async -> Bool {
         guard operations[id] == nil else { return false }
+        // A review sheet can outlive a catalogue refresh. Apply the
+        // latest row only when it describes the requested version.
+        if let latest = product(id), preview.toVersion == latest.latestVersion, !latest.downloadable {
+            lifecycleErrors[id] = ProductHubCatalogue.unavailableReason(latest)
+            return false
+        }
         operations[id] = .updating
         lifecycleErrors[id] = nil
+        let epoch = catalogueEpoch
         let islandToken = beginIslandOperation(id)
         defer {
-            operations[id] = nil
+            if epoch == catalogueEpoch { operations[id] = nil }
             ModulaToastCenter.shared.endSession(id: "module.\(id)", token: islandToken)
         }
         let verb = preview.isDowngrade ? "downgrade" : "update"
         do {
+            let binding = try await session(for: epoch)
             // The review sheet fetched this plan moments ago and the user
             // consented to exactly it; re-fetching it here cost a round trip
             // on every switch. The server still enforces the lock
@@ -1212,15 +1322,20 @@ final class ProductHubStore {
             } else {
                 discovered = try await preparePackagePlan(id, version: preview.toVersion)
             }
+            try await checkSession(binding, epoch: epoch)
             guard discovered?.lockSha256 == approvedPlan?.lockSha256 else {
                 lifecycleErrors[id] = "The package download plan changed. Review its size and dependencies again."
                 return false
             }
+            guard preview.reviewedBy == binding else { throw APIError.accountChanged }
+            guard preview.moduleId == id, preview.allowed, preview.blockers.isEmpty else { throw APIError.invalidResponse }
+            try validateOffer(id, version: preview.toVersion, plan: approvedPlan, binding: binding)
             let issued = try await client.switchModuleVersion(
                 id, version: preview.toVersion, approvedPermissions: preview.requiresConsent,
                 acknowledgeDowngradeRisk: preview.dataSchemaOlder, idempotencyKey: Self.key("version", id),
                 packageLockSha256: approvedPlan?.lockSha256,
-                cachedPublicDigests: approvedPlan?.reusedDigests ?? [])
+                cachedPublicDigests: approvedPlan?.reusedDigests ?? [], expectedAccount: binding)
+            try await checkSession(binding, epoch: epoch)
             // The registry must issue the descriptor the user confirmed, byte for byte.
             guard let issued, issued.computedSha256 == issued.descriptorSha256,
                   issued.descriptorSha256 == preview.descriptor.descriptorSha256 else {
@@ -1228,10 +1343,12 @@ final class ProductHubStore {
             }
             verifiedDescriptors[id] = issued
             let target = preview.toVersion
-            let settled = try await settle(id) { $0?.isRunnable == true && $0?.version == target }
+            let settled = try await settle(id, binding: binding, epoch: epoch, enableIfDisabled: true) { $0?.isRunnable == true && $0?.version == target }
+            try await checkSession(binding, epoch: epoch)
             if settled {
                 if let approvedPlan { packagePlans[id] = approvedPlan }
                 await activateVerifiedFrontend(id)
+                try await checkSession(binding, epoch: epoch)
                 if let approvedPlan {
                     guard accountID != nil, packageInstallMatches(plan: approvedPlan, moduleID: id) else {
                         lifecycleErrors[id] = "The signed update could not be activated on this device. Its previous verified content remains available."
@@ -1240,12 +1357,14 @@ final class ProductHubStore {
                 }
             }
             await loadVersions(id)
-            return settled
+            return epoch == catalogueEpoch && settled
         } catch let error as InstallDescriptorVerificationError {
+            guard epoch == catalogueEpoch else { return false }
             lifecycleErrors[id] = error.errorDescription
             await refreshInstallations()
             return false
         } catch {
+            guard epoch == catalogueEpoch else { return false }
             lifecycleErrors[id] = Self.message(error, verb: verb)
             await refreshInstallations()
             return false
@@ -1276,27 +1395,32 @@ final class ProductHubStore {
         guard operations[id] == nil else { return .failed }
         operations[id] = .uninstalling
         lifecycleErrors[id] = nil
+        let epoch = catalogueEpoch
         let islandToken = beginIslandOperation(id)
         defer {
-            operations[id] = nil
+            if epoch == catalogueEpoch { operations[id] = nil }
             ModulaToastCenter.shared.endSession(id: "module.\(id)", token: islandToken)
         }
         do {
+            let binding = try await session(for: epoch)
             if let activation, let accountID,
                WebGameSessionPins.shared.contains(activation.store.moduleRoot(accountID: accountID, moduleId: id)) {
                 throw ModuleActivationError.activeSession
             }
+            pendingDeletes[id] = nil
             let key = idempotencyKey ?? Self.key("uninstall", id)
-            let outcome = await ModuleUninstallFlow(client: client).requestUninstall(
+            let outcome = await ModuleUninstallFlow(client: client, expectedAccount: binding).requestUninstall(
                 moduleID: id,
                 choice: choice,
                 confirmDelete: confirmDelete,
                 idempotencyKey: key
             )
+            try await checkSession(binding, epoch: epoch)
             switch outcome {
             case .succeeded:
-                return await finishUninstall(id)
+                return await finishUninstall(id, binding: binding, epoch: epoch)
             case .needsPasswordStepUp:
+                pendingDeletes[id] = (key, binding)
                 return .needsStepUp(idempotencyKey: key)
             case .failed(let message):
                 lifecycleErrors[id] = message
@@ -1308,6 +1432,7 @@ final class ProductHubStore {
                 return .failed
             }
         } catch {
+            guard epoch == catalogueEpoch else { return .failed }
             lifecycleErrors[id] = Self.message(error, verb: "remove")
             await refreshInstallations()
             return .failed
@@ -1328,21 +1453,31 @@ final class ProductHubStore {
         guard operations[id] == nil else { return .failed("This module is already being updated. Try again in a moment.") }
         operations[id] = .uninstalling
         lifecycleErrors[id] = nil
+        let epoch = catalogueEpoch
         let islandToken = beginIslandOperation(id)
         defer {
-            operations[id] = nil
+            if epoch == catalogueEpoch { operations[id] = nil }
             ModulaToastCenter.shared.endSession(id: "module.\(id)", token: islandToken)
         }
-        let outcome = await ModuleUninstallFlow(client: client).submitStepUpAndRetryDelete(
+        guard let pending = pendingDeletes[id], pending.key == idempotencyKey,
+              await client.isCurrent(pending.binding), epoch == catalogueEpoch else {
+            return .failed(APIError.accountChanged.userFacingMessage)
+        }
+        let binding = pending.binding
+        let outcome = await ModuleUninstallFlow(client: client, expectedAccount: binding).submitStepUpAndRetryDelete(
             moduleID: id,
             credential: credential,
             confirmDelete: true,
             idempotencyKey: idempotencyKey,
             isReprompt: isReprompt
         )
+        guard await client.isCurrent(binding), epoch == catalogueEpoch else {
+            return .failed(APIError.accountChanged.userFacingMessage)
+        }
         switch outcome {
         case .succeeded:
-            let removed = await finishUninstall(id)
+            pendingDeletes[id] = nil
+            let removed = await finishUninstall(id, binding: binding, epoch: epoch)
             return removed == .removed ? .succeeded : .failed("The module was uninstalled on the server, but this device couldn’t finish removing it. Pull to refresh and try again.")
         case .passwordRejected, .rateLimited, .unavailable, .needsPasswordStepUp, .needsTOTP, .needsSignInAgain:
             await refreshInstallations()
@@ -1358,9 +1493,10 @@ final class ProductHubStore {
         }
     }
 
-    private func finishUninstall(_ id: String) async -> UninstallResult {
+    private func finishUninstall(_ id: String, binding: GreenfieldClient.AccountBinding, epoch: UUID) async -> UninstallResult {
         do {
-            let removed = try await settle(id) { $0 == nil || $0?.isPresent == false }
+            let removed = try await settle(id, binding: binding, epoch: epoch, enableIfDisabled: false) { $0 == nil || $0?.isPresent == false }
+            try await checkSession(binding, epoch: epoch)
             if removed, let activation, let accountID {
                 try activation.store.removeModule(accountID: accountID, moduleId: id)
             }
@@ -1370,6 +1506,7 @@ final class ProductHubStore {
             restoreLocalDevelopmentInstallations()
             return removed ? .removed : .failed
         } catch {
+            guard epoch == catalogueEpoch else { return .failed }
             lifecycleErrors[id] = Self.message(error, verb: "remove")
             await refreshInstallations()
             return .failed
@@ -1393,8 +1530,10 @@ final class ProductHubStore {
         }
         let account = accountID ?? "local-dev"
         do {
+            try checkLocalDevelopmentSlots(id, account: account, store: activation.store)
             try activation.removeLocalModule(accountID: account, moduleId: id)
             installations[id] = nil
+            rememberGrants([], moduleId: id)
             return true
         } catch {
             lifecycleErrors[id] = "Couldn’t remove the module. Try again."
@@ -1410,7 +1549,8 @@ final class ProductHubStore {
     /// unusable descriptor fetch — is resolved against the full installed
     /// list, exactly as before; the common path (install settles in a few
     /// polls) never fetches the full list at all.
-    private func settle(_ id: String, until done: (ModuleInstallation?) -> Bool) async throws -> Bool {
+    private func settle(_ id: String, binding: GreenfieldClient.AccountBinding, epoch: UUID,
+                        enableIfDisabled: Bool, until done: (ModuleInstallation?) -> Bool) async throws -> Bool {
         var enableRequested = false
         var delay = settlePollInterval
         for attempt in 0..<settleAttempts {
@@ -1418,10 +1558,12 @@ final class ProductHubStore {
                 try await Task.sleep(for: delay)
                 delay = min(delay + delay, .milliseconds(2400))
             }
+            try await checkSession(binding, epoch: epoch)
             var current: ModuleInstallation?
             var needsList = false
             do {
-                let descriptor = try await client.installedDistributionDescriptor(id)
+                let descriptor = try await client.installedDistributionDescriptor(id, expectedAccount: binding)
+                try await checkSession(binding, epoch: epoch)
                 current = Self.installation(fromDescriptor: descriptor, moduleId: id)
                 if let current {
                     installations[id] = current
@@ -1431,16 +1573,17 @@ final class ProductHubStore {
                     needsList = true
                 }
             } catch APIError.rejected(404, _) {
-                // No descriptor: the installation is gone.
-                installations[id] = nil
-                restoreLocalDevelopmentInstallations()
-                if done(nil) { return true }
+                // Older servers can lack this endpoint. Only the installed
+                // list can distinguish that from a completed removal.
+                try await checkSession(binding, epoch: epoch)
                 needsList = true
             } catch {
+                try await checkSession(binding, epoch: epoch)
                 needsList = true
             }
             if needsList || current?.needsEnable == true {
-                let items = try await client.installedModules()
+                let items = try await client.installedModules(expectedAccount: binding)
+                try await checkSession(binding, epoch: epoch)
                 installations = Dictionary(items.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
                 restoreLocalDevelopmentInstallations()
                 let listed = installations[id]
@@ -1449,9 +1592,10 @@ final class ProductHubStore {
                     lifecycleErrors[id] = "The module couldn’t be set up (\(listed?.status ?? "failed")). Try again."
                     return false
                 }
-                if listed?.needsEnable == true, !enableRequested {
+                if enableIfDisabled, listed?.needsEnable == true, !enableRequested {
                     enableRequested = true
-                    try await client.enableModule(id, idempotencyKey: Self.key("enable", id))
+                    try await client.enableModule(id, idempotencyKey: Self.key("enable", id), expectedAccount: binding)
+                    try await checkSession(binding, epoch: epoch)
                 }
             }
         }
@@ -1464,7 +1608,7 @@ final class ProductHubStore {
     /// descriptor carries no lifecycle failure state. Returns nil when the
     /// descriptor is not for this module.
     private nonisolated static func installation(fromDescriptor descriptor: JSONValue, moduleId: String) -> ModuleInstallation? {
-        guard descriptor["moduleId"]?.string == moduleId else { return nil }
+        guard descriptor["moduleId"]?.string == moduleId, descriptor["enabled"]?.bool != nil else { return nil }
         return ModuleInstallation(
             moduleId: moduleId,
             status: descriptor["enabled"]?.bool == true ? "enabled" : "installedDisabled",
@@ -1525,6 +1669,7 @@ final class ProductHubStore {
     /// pass through — no second trust source. Installing never applies;
     /// an update waits as pending until the person chooses it.
     private func installVerifiedTheme(_ id: String, version: String) async {
+        let epoch = catalogueEpoch
         guard let appearance, let plan = packagePlans[id], let root = plan.package(id),
               root.category == "theme" else {
             lifecycleErrors[id] = "Review this theme’s package plan before downloading it."
@@ -1538,12 +1683,14 @@ final class ProductHubStore {
                 ref: root.downloadRef, expectedSha256: root.sha256,
                 maximumBytes: WebGamePackage.maximumCompressedBytes)
             let package = try ThemeContentPackage(archive: archive, expectedSha256: root.sha256)
+            guard epoch == catalogueEpoch else { return }
             try appearance.installDownloadedTheme(
                 data: package.themeJSON, expectedSHA256: package.themeSHA256,
                 expectedID: root.id, expectedVersion: root.version,
                 trustVerified: true, revoked: false)
             lifecycleErrors[id] = nil
         } catch {
+            guard epoch == catalogueEpoch else { return }
             lifecycleErrors[id] = "The verified theme package could not be downloaded and validated."
         }
     }
@@ -1551,6 +1698,7 @@ final class ProductHubStore {
     /// Cache-first activation of a verified Product UI frontend. Bundled RN modules stay
     /// runnable if no frontend artifact is published.
     func activateVerifiedFrontend(_ id: String, accountID: String? = nil) async {
+        let epoch = catalogueEpoch
         guard let activation else { return }
         let installation = installations[id]
         let version = installation?.version ?? product(id)?.latestVersion
@@ -1593,7 +1741,7 @@ final class ProductHubStore {
            fetched.productId == id, fetched.version == version {
             hosted = fetched
         }
-        guard let account = accountID ?? self.accountID else { return }
+        guard epoch == catalogueEpoch, let account = accountID ?? self.accountID else { return }
         var gameSha256: String?
         var runtimePackage: PackageInstallPlan.Package?
         var gameReleaseID: String?
@@ -1684,6 +1832,7 @@ final class ProductHubStore {
                             lifecycleErrors[id] = "Review this game’s package download plan before installing its runtime."
                             return
                         }
+                        guard epoch == catalogueEpoch else { return }
                         packagePlans[id] = plan
                         runtimePackage = runtime
                     } catch APIError.rejected(404, "NOT_FOUND") {
@@ -1797,6 +1946,7 @@ final class ProductHubStore {
             collections: ["item"]
         )
         do {
+            guard epoch == catalogueEpoch else { return }
             try activation.stageVerified(
                 accountID: account, moduleId: id, version: version,
                 releaseId: gameReleaseID ?? moduleReleaseID ?? descriptor?.registryReleaseId ?? "\(id)@\(version)",
@@ -1870,13 +2020,90 @@ final class ProductHubStore {
         }
     }
 
+    /// Studio projects, Debug RN imports and registry installations share the cache.
+    /// A matching product identifier alone does not make a slot a Studio build.
+    private static func isLocalDevelopmentBuild(_ release: ModuleCachedRelease) -> Bool {
+        release.descriptor == nil && release.releaseId == "local:\(release.moduleId)@\(release.version)"
+            && release.frontendMediaType == ProductUIDocument.mediaType
+            && release.hostManifest.id == release.moduleId && release.hostManifest.version == release.version
+            && release.hostManifest.runtime == (release.gameSha256 == nil ? "declarative" : "web-game")
+            && release.modulePackageSha256 == nil && release.panelPackageSha256 == nil
+            && release.runtimeSha256 == nil
+    }
+
+    private func checkLocalDevelopmentSlots(_ id: String, account: String, store: ModuleArtifactStore) throws {
+        for slot in [ModuleCacheSlot.active, .previousGood, .staged] {
+            let path = store.slotURL(accountID: account, moduleId: id, slot: slot)
+            guard FileManager.default.fileExists(atPath: path.path) else { continue }
+            guard let release = store.release(in: slot, accountID: account, moduleId: id),
+                  Self.isLocalDevelopmentBuild(release) else {
+                throw DeveloperModuleError.invalid(["Another installation uses this identifier. Choose a different local identifier."])
+            }
+        }
+    }
+
+    struct LocalRestore: Equatable {
+        let account: String
+        let moduleID: String
+        let currentVersion: String
+        let currentDigest: String
+        let version: String
+        let digest: String
+    }
+
+    func previousStudioBuild(_ id: String, account: String) -> LocalRestore? {
+        guard accountID == account, product(id)?.betaClassification == "local-development",
+              installations[id]?.isRunnable == true, operations[id] == nil,
+              let activation, let current = activation.active(accountID: account, moduleId: id),
+              let previous = activation.store.release(in: .previousGood, accountID: account, moduleId: id),
+              Self.isLocalDevelopmentBuild(current), Self.isLocalDevelopmentBuild(previous),
+              current.gameSha256 == nil, previous.gameSha256 == nil,
+              current.version == installations[id]?.version,
+              current.version != previous.version
+        else { return nil }
+        return LocalRestore(account: account, moduleID: id, currentVersion: current.version,
+                            currentDigest: current.frontendSha256, version: previous.version,
+                            digest: previous.frontendSha256)
+    }
+
+    /// The generic recovery path may return ACTIVE when there is no previous copy.
+    /// A user-requested restore must actually switch to the exact build they saw.
+    func restoreStudioBuild(_ target: LocalRestore) throws {
+        let id = target.moduleID
+        guard let activation, previousStudioBuild(id, account: target.account) == target,
+              let previous = activation.store.release(in: .previousGood, accountID: target.account, moduleId: id)
+        else { throw DeveloperModuleError.invalid(["The installation changed. Check its current version before restoring."]) }
+        try checkLocalDevelopmentSlots(id, account: target.account, store: activation.store)
+        let permissions = previous.hostManifest.permissions
+        guard Set(permissions).isSubset(of: Set(reviewedGrants[id] ?? [])) else {
+            throw ModuleActivationError.permissionReviewRequired
+        }
+        try verifyLocalTrust(moduleId: id, version: previous.version)
+        let data = try activation.store.frontendData(for: previous)
+        guard data == Self.localDevFrontend(moduleId: id, version: previous.version, roots: localDevRoots)
+        else { throw ModuleActivationError.digestMismatch("previous local build") }
+        let document = try ProductUIDocument.parse(data: data, productId: id, version: previous.version)
+        guard SemverRange.satisfies(ModuleRuntimeController.productUIHostVersion, range: document.hostRuntimeRange),
+              document.requiredCapabilities.allSatisfy(ModuleCapabilityBroker.hostSupports)
+        else { throw ModuleActivationError.incompatible }
+        guard let restored = try activation.rollback(accountID: target.account, moduleId: id, reason: "developer-studio"),
+              restored.releaseId == previous.releaseId, restored.frontendSha256 == target.digest
+        else { throw ModuleActivationError.activationHealth }
+        installations[id] = ModuleInstallation(moduleId: id, status: "enabled", version: restored.version)
+        rememberGrants(permissions, moduleId: id)
+        lifecycleErrors[id] = nil
+    }
+
     /// Installs a signed local development package without GreenField. This is
     /// kept separate from the registry path and never marks a QA release trusted.
     func installLocalDevelopment(_ id: String, permissions: [String], version: String? = nil) async -> Bool? {
         let chosen = version
             ?? localDevVersions[id]?.last
             ?? product(id)?.latestVersion
-        guard let chosen, let bytes = Self.localDevFrontend(moduleId: id, version: chosen, roots: localDevRoots) else {
+        lifecycleErrors[id] = nil
+        guard product(id)?.betaClassification == "local-development", let chosen,
+              let bytes = Self.localDevFrontend(moduleId: id, version: chosen, roots: localDevRoots) else {
+            lifecycleErrors[id] = "This local build is missing. Save and check the project in Developer Studio."
             return nil
         }
         guard let activation else { return false }
@@ -1901,15 +2128,24 @@ final class ProductHubStore {
             minBridgeVersion: "0.1.0", collections: ["item"]
         )
         do {
+            try checkLocalDevelopmentSlots(id, account: account, store: activation.store)
             try verifyLocalTrust(moduleId: id, version: chosen)
             let frontendDigest = VerifiedFrontendSelection.sha256(bytes)
-            try activation.stageVerified(
-                accountID: account, moduleId: id, version: chosen, releaseId: "local:\(id)@\(chosen)",
-                frontend: bytes, frontendSha256: frontendDigest, mediaType: ProductUIDocument.mediaType,
-                hostManifest: manifest, descriptor: nil,
-                gameArchive: gameArchive?.0, gameSha256: gameArchive?.1
-            )
-            _ = try activation.activate(accountID: account, moduleId: id)
+            // Reinstalling identical bytes must not destroy the previous build.
+            let unchanged = activation.active(accountID: account, moduleId: id).map { active in
+                gameArchive == nil && active.gameSha256 == nil && active.version == chosen
+                    && active.frontendSha256 == frontendDigest && active.hostManifest.permissions == permissions
+                    && (try? activation.store.frontendData(for: active)) == bytes
+            } ?? false
+            if !unchanged {
+                try activation.stageVerified(
+                    accountID: account, moduleId: id, version: chosen, releaseId: "local:\(id)@\(chosen)",
+                    frontend: bytes, frontendSha256: frontendDigest, mediaType: ProductUIDocument.mediaType,
+                    hostManifest: manifest, descriptor: nil,
+                    gameArchive: gameArchive?.0, gameSha256: gameArchive?.1
+                )
+                _ = try activation.activate(accountID: account, moduleId: id)
+            }
             activation.reviews.record(ModulePermissionReview(
                 moduleId: id, releaseId: "local:\(id)@\(chosen)", descriptorRevision: "local",
                 granted: permissions, denied: [], reviewedAt: Date()
@@ -2831,7 +3067,10 @@ struct ProductHubView: View {
             } else {
                 ForEach(sections) { section in
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        ModulaSectionHeader(title: section.title, subtitle: section.subtitle)
+                        // The selected district already names its shelf above the sort control.
+                        if !spinePresent || session.kind.map({ section.id == "kind." + $0 }) != true {
+                            ModulaSectionHeader(title: section.title, subtitle: section.subtitle)
+                        }
                         ForEach(section.items) { item in
                             ProductHubItemCard(item: item, launches: section.launches,
                                                gubicStore: gubic, showsActions: true, onOpen: open)

@@ -1273,7 +1273,7 @@ struct ExpandableTabBar: View {
             if app.auth.isSignedIn {
                 await app.actingActor.loadPagesIfNeeded()
                 let client = app.client
-                focusSession.transport = { @MainActor (method, path, body) in
+                focusSession.transport = { @MainActor method, path, body in
                     try await client.authenticatedJSON(method, path: path, body: body)
                 }
                 await focusSession.load()

@@ -181,6 +181,22 @@ enum ModuleVersion {
 /// build cannot verify is refused at review with the real reason — the
 /// button never guesses from an id.
 enum ModuleHostRuntime {
+    enum Restriction: LocalizedError, Equatable {
+        case downloadedReactNative
+        var errorDescription: String? {
+            "This version uses React Native. This build of Modula can’t run downloaded React Native packages."
+        }
+    }
+
+    /// The public listing can only restrict an offer. It cannot grant
+    /// execution or prove that a downloaded package is first-party.
+    static func restriction(for listing: ModuleListing?, moduleID: String, version: String?) -> Restriction? {
+        guard let listing, listing.moduleId == moduleID,
+              version == nil || listing.latestVersion == version,
+              listing.usesReactNative, !RNContributionPolicy.allows(.thirdPartyDownloaded) else { return nil }
+        return .downloadedReactNative
+    }
+
     /// Kinds with a complete native package verifier in this build.
     static let packagedKinds: Set<String> = ["module", "game", "panel", "theme"]
 
@@ -226,6 +242,7 @@ struct ModuleDetailPresentation: Equatable {
     var bundled: Bool
     var bundledVersion: String?
     var signedIn: Bool = true
+    var latestRestriction: ModuleHostRuntime.Restriction? = nil
 
     var installed: Bool { installation?.isPresent == true }
 
@@ -250,6 +267,7 @@ struct ModuleDetailPresentation: Equatable {
                 }
             }
             guard ModuleHostRuntime.canRun(product, hasBundledCode: bundled) else { return .unavailable }
+            if latestRestriction != nil, installation.version == product.latestVersion { return .unavailable }
             if updateAvailable { return .update }
             return .open
         }
@@ -257,6 +275,7 @@ struct ModuleDetailPresentation: Equatable {
         if status.contains("incompatible") { return .incompatible }
         if status.contains("coming") || product.status.lowercased() == "planned" { return .comingSoon }
         if !product.downloadable { return .notAvailable }
+        if latestRestriction != nil { return .unavailable }
         guard ModuleHostRuntime.canRun(product, hasBundledCode: bundled) else { return .unavailable }
         return signedIn ? .install : .signIn
     }
@@ -267,7 +286,7 @@ struct ModuleDetailPresentation: Equatable {
     /// the registry's decision (`ModulaHost.version`), not a comparison
     /// with the bundled module code's version label.
     var updateAvailable: Bool {
-        guard product.downloadable,
+        guard latestRestriction == nil, product.downloadable,
               let current = installation?.version, let latest = product.latestVersion else { return false }
         return ModuleVersion.isOlder(current, than: latest)
     }
@@ -278,7 +297,7 @@ struct ModuleDetailPresentation: Equatable {
         var values: [String] = []
         if !product.productKind.isEmpty { values.append(product.productKind.capitalized) }
         values.append(contentsOf: product.platforms.map { $0.uppercased() == "IOS" ? "iOS" : $0.capitalized })
-        if product.downloadable, ModuleHostRuntime.canRun(product, hasBundledCode: bundled) { values.append("Installable") }
+        if latestRestriction == nil, product.downloadable, ModuleHostRuntime.canRun(product, hasBundledCode: bundled) { values.append("Installable") }
         return values
     }
 }
@@ -316,6 +335,7 @@ struct ModuleListing: Equatable, Sendable {
     var publisherName: String?
     var publisherWebsite: URL?
     var latestVersion: String?
+    var usesReactNative: Bool
     var trust: String?
     var category: String?
     var ageRating: String?
@@ -349,6 +369,12 @@ struct ModuleListing: Equatable, Sendable {
         publisherName = json["publisher"]?["displayName"]?.string
         publisherWebsite = Self.https(json["publisher"]?["website"]?.string)
         latestVersion = json["latestVersion"]?.string
+        usesReactNative = [json["manifest"], json["product"], json].contains { source in
+            let frontend = source?["frontend"]
+            return source?["frontendMode"]?.string == "react-native"
+                || frontend?["mode"]?.string == "react-native"
+                || frontend?["mediaType"]?.string == RNContributionPackage.mediaType
+        }
         trust = json["trust"]?.string
         let market = json["marketplace"]
         func declared(_ key: String) -> JSONValue? {
